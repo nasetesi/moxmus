@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2.5.0: Forgot password. Same card style as the sign-in screen. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/fp_root" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/login_bg">
+<ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+        android:gravity="center" android:paddingLeft="20dp" android:paddingRight="20dp" android:paddingTop="56dp" android:paddingBottom="32dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:background="@drawable/auth_card" android:paddingLeft="24dp" android:paddingRight="24dp" android:paddingTop="28dp" android:paddingBottom="28dp">
+            <ImageView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center_horizontal"
+                android:maxWidth="260dp" android:adjustViewBounds="true" android:scaleType="fitCenter" android:src="@drawable/logo_full" android:contentDescription="@string/app_name" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:gravity="center"
+                android:text="Forgot your password?" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold" />
+            <TextView android:id="@+id/fp_info" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:textColor="@color/muted" android:textSize="14sp" />
+            <TextView android:id="@+id/fp_for" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/text" android:textSize="14sp" />
+
+            <LinearLayout android:id="@+id/fp_stage1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <LinearLayout android:id="@+id/fp_ident_box" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="Username or email" android:textColor="@color/muted" android:textSize="13sp" />
+                    <EditText android:id="@+id/fp_ident" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:background="@drawable/auth_input" android:paddingLeft="12dp" android:paddingRight="12dp" android:singleLine="true" android:textColor="@color/text" android:textColorHint="@color/muted" android:textSize="16sp" android:textCursorDrawable="@null" android:inputType="textEmailAddress|textNoSuggestions" android:imeOptions="actionDone" android:autofillHints="username" android:importantForAutofill="yes" />
+                </LinearLayout>
+                <Button android:id="@+id/fp_send" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="16dp" android:text="Send reset email" android:textAllCaps="false"
+                    android:textSize="16sp" android:textStyle="bold" android:textColor="#FFFFFF" android:background="@drawable/auth_btn" android:stateListAnimator="@null" android:visibility="gone" />
+                <Button android:id="@+id/fp_havecode" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="10dp" android:text="I have a code" android:textAllCaps="false"
+                    android:textSize="15sp" android:textColor="@color/text" android:background="@drawable/btn_ghost" android:stateListAnimator="@null" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/fp_stage2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="Code (8 letters)" android:textColor="@color/muted" android:textSize="13sp" />
+                <EditText android:id="@+id/fp_code" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:background="@drawable/auth_input" android:paddingLeft="12dp" android:paddingRight="12dp" android:singleLine="true" android:textColor="@color/text" android:textColorHint="@color/muted" android:textSize="16sp" android:textCursorDrawable="@null" android:inputType="textCapCharacters|textNoSuggestions" android:maxLength="9" android:imeOptions="actionNext" android:importantForAutofill="no" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="New password (8+ characters)" android:textColor="@color/muted" android:textSize="13sp" />
+                <EditText android:id="@+id/fp_pw1" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:background="@drawable/auth_input" android:paddingLeft="12dp" android:paddingRight="12dp" android:singleLine="true" android:textColor="@color/text" android:textColorHint="@color/muted" android:textSize="16sp" android:textCursorDrawable="@null" android:inputType="textPassword" android:imeOptions="actionNext" android:autofillHints="newPassword" android:importantForAutofill="yes" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="Repeat password" android:textColor="@color/muted" android:textSize="13sp" />
+                <EditText android:id="@+id/fp_pw2" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="6dp" android:background="@drawable/auth_input" android:paddingLeft="12dp" android:paddingRight="12dp" android:singleLine="true" android:textColor="@color/text" android:textColorHint="@color/muted" android:textSize="16sp" android:textCursorDrawable="@null" android:inputType="textPassword" android:imeOptions="actionDone" android:autofillHints="newPassword" android:importantForAutofill="yes" />
+                <Button android:id="@+id/fp_reset" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="16dp" android:text="Save password" android:textAllCaps="false"
+                    android:textSize="16sp" android:textStyle="bold" android:textColor="#FFFFFF" android:background="@drawable/auth_btn" android:stateListAnimator="@null" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/fp_ok" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:textColor="@color/ok" android:textSize="14sp" />
+            <TextView android:id="@+id/fp_error" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:minHeight="18dp" android:textColor="@color/bad" android:textSize="14sp" />
+            <Button android:id="@+id/fp_back" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="8dp" android:text="Back to sign in" android:textAllCaps="false"
+                android:textSize="15sp" android:textColor="@color/text" android:background="@drawable/btn_ghost" android:stateListAnimator="@null" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
+</FrameLayout>

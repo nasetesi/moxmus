@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
-from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed
+from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset
 from .version import __version__
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -27,6 +27,12 @@ app = FastAPI(title="Movinite", version=__version__, docs_url=None, redoc_url=No
 app.add_middleware(guard.Guard)    # 1.9: per-library access + Activity > Now playing
 app.include_router(offline.router)  # 2.0: devices, offline grants, sync, Settings > Downloads
 _stop = False
+
+
+@app.exception_handler(auth.MustChangePassword)
+async def _must_change_handler(request: Request, exc):
+    """2.7: a session with a temporary password may only change it; apps look for code=must_change_pw."""
+    return JSONResponse({"detail": exc.detail, "code": "must_change_pw"}, status_code=403)
 
 
 @app.on_event("startup")
@@ -99,7 +105,8 @@ def movinite_discover(request: Request):
 @app.get("/api/setup-status")
 def setup_status():
     n = db.row("SELECT COUNT(*) AS n FROM users")["n"]
-    return {"needs_setup": n == 0, "version": __version__}
+    return {"needs_setup": n == 0, "version": __version__,
+            "mail_configured": pwreset.mail_ready(), "password_reset": pwreset.mode()}
 
 
 @app.post("/api/setup")
@@ -234,6 +241,7 @@ def me(u=Depends(auth.require_user)):
             "role_label": auth.ROLE_LABEL.get(role), "email": u.get("email"),
             "all_libraries": u.get("libs") is None, "session_id": u.get("sid"),
             "must_change_pw": bool(u["must_change_pw"]), "version": __version__, "show_status": _status_visible(u),
+            "password_changed_at": (db.row("SELECT password_changed_at p FROM users WHERE id=?", (u["id"],)) or {}).get("p"),
             "can_download": offline.can_download(u) and offline.cfg("offline_enabled"),
             "auto_skip_intro": bool(u.get("auto_skip_intro")),
             "auto_skip_credits": bool(u.get("auto_skip_credits"))}
@@ -253,16 +261,79 @@ def system_status(u=Depends(auth.require_user)):
 
 @app.post("/api/me/password")
 def change_my_password(request: Request, response: Response, body: dict = Body(...), u=Depends(auth.require_user)):
+    """2.7: sign_out_others (default true) ends every other device; this one gets a fresh session. The new session
+    is also returned as `token` (Roku and the apps cannot read Set-Cookie reliably)."""
+    ip = netutil.client_ip(request)
+    if not auth.login_allowed(ip):
+        raise HTTPException(429, "Too many failed attempts; wait 5 minutes")
     full = db.row("SELECT * FROM users WHERE id=?", (u["id"],))
     if not auth.check_pw(body.get("current_password") or "", full["pw_hash"]):
+        auth.login_failed(ip)
         raise HTTPException(400, "Current password is wrong")
     new = body.get("new_password") or ""
     if len(new) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
-    auth.set_password(u["id"], new)
-    _set_cookie(request, response, _new_session(request, u["id"]))
-    useractivity.record("password_changed", user=u, ip=netutil.client_ip(request))
-    return {"ok": True}
+    others = body.get("sign_out_others", True) not in (False, 0, "0", "false", "off", "no")
+    old_sid = u.get("sid")
+    auth.set_password(u["id"], new, must_change=False, keep_all=not others)
+    tok = _new_session(request, u["id"])
+    if not others and old_sid:
+        auth.end_session_by_id(u["id"], old_sid)       # this device's old session is replaced by the new one
+    _set_cookie(request, response, tok)
+    useractivity.record("password_changed", user=u, ip=ip, device=auth._device_name(request.headers.get("user-agent")),
+                        detail={"method": "self", "signed_out_others": others})
+    return {"ok": True, "token": tok, "username": u["username"]}
+
+
+@app.put("/api/me/email")
+def change_my_email(request: Request, body: dict = Body(...), u=Depends(auth.require_user)):
+    """2.7: add, change or remove your own email (needed for Forgot password). Needs the current password."""
+    ip = netutil.client_ip(request)
+    if not auth.login_allowed(ip):
+        raise HTTPException(429, "Too many failed attempts; wait 5 minutes")
+    full = db.row("SELECT * FROM users WHERE id=?", (u["id"],))
+    if not auth.check_pw(body.get("current_password") or "", full["pw_hash"]):
+        auth.login_failed(ip)
+        raise HTTPException(400, "Current password is wrong")
+    email = (body.get("email") or "").strip() or None
+    if email and not invites.valid_email(email):
+        raise HTTPException(400, "Enter a valid email address")
+    if email and db.row("SELECT id FROM users WHERE email=? AND id<>?", (email, u["id"])):
+        raise HTTPException(409, "Someone already has that email")
+    with db.tx() as c:
+        c.execute("UPDATE users SET email=? WHERE id=?", (email, u["id"]))
+    auth.invalidate_cache()
+    useractivity.record("email_changed", user=u, ip=ip, detail={"removed": email is None})
+    return {"ok": True, "email": email}
+
+
+# ---- 2.7: forgot password (public) ----
+@app.post("/api/password-reset")
+def password_reset_request(request: Request, body: dict = Body(default={})):
+    try:
+        return pwreset.request_reset((body or {}).get("username") or (body or {}).get("email") or "",
+                                     netutil.client_ip(request), request.headers.get("user-agent"))
+    except pwreset.ResetError as e:
+        raise HTTPException(e.status, e.msg)
+
+
+@app.get("/api/password-reset/{token}")
+def password_reset_preview(token: str, request: Request):
+    try:
+        return pwreset.preview(token, netutil.client_ip(request))
+    except pwreset.ResetError as e:
+        raise HTTPException(e.status, e.msg)
+
+
+@app.post("/api/password-reset/{token}/confirm")
+def password_reset_confirm(token: str, request: Request, response: Response, body: dict = Body(...)):
+    try:
+        uid, name, tok = pwreset.confirm(token, (body or {}).get("new_password") or "", netutil.client_ip(request),
+                                         request.headers.get("user-agent"))
+    except pwreset.ResetError as e:
+        raise HTTPException(e.status, e.msg)
+    _set_cookie(request, response, tok)
+    return {"ok": True, "token": tok, "username": name}
 
 
 @app.put("/api/me/prefs")
@@ -334,7 +405,7 @@ def add_user(body: dict = Body(...), u=Depends(auth.require_admin)):
         raise HTTPException(409, "Someone already has that email")
     libs = None if role == "admin" else _parse_libs(body)
     uid = auth.create_user(username, password, role=role, email=email, all_libraries=libs is None, libraries=libs,
-                           invited_by=u["id"])
+                           invited_by=u["id"], must_change=True)       # 2.7: the first sign-in must choose a new password
     useractivity.record("user_created", user=u, detail={"username": username, "role": role})
     return {"id": uid}
 
@@ -421,16 +492,32 @@ def delete_user(uid: int, u=Depends(auth.require_admin)):
 
 
 @app.post("/api/users/{uid}/password")
-def reset_user_password(uid: int, body: dict = Body(...), u=Depends(auth.require_admin)):
-    pw = body.get("password") or ""
-    if len(pw) < 8:
-        raise HTTPException(400, "Password must be at least 8 characters")
+def reset_user_password(uid: int, request: Request, body: dict = Body(...), u=Depends(auth.require_admin)):
+    """Set a temporary password. 2.7: send generate=true to have the server make one (returned once, never logged)."""
     t = db.row("SELECT id, username FROM users WHERE id=?", (uid,))
     if not t:
         raise HTTPException(404, "No such user")
-    auth.set_password(uid, pw, must_change=uid != u["id"])
-    useractivity.record("password_reset", user=u, detail={"username": t["username"]})
-    return {"ok": True}
+    generated = bool(body.get("generate")) and not body.get("password")
+    pw = pwreset.generate_temp_password() if generated else (body.get("password") or "")
+    if len(pw) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    me = uid == u["id"]
+    auth.set_password(uid, pw, must_change=not me, keep_sid=u.get("sid") if me else None)
+    useractivity.record("password_reset", user=u, ip=netutil.client_ip(request),
+                        detail={"username": t["username"], "method": "admin_temporary"})
+    out = {"ok": True, "must_change_pw": not me}
+    if generated:
+        out["temporary_password"] = pw
+    return out
+
+
+@app.post("/api/users/{uid}/password-reset")
+def admin_password_reset_link(uid: int, request: Request, body: dict = Body(default={}), u=Depends(auth.require_admin)):
+    """2.7: a 24-hour reset link and 8-character code for the person; optionally emailed."""
+    t = db.row("SELECT id, username, email FROM users WHERE id=?", (uid,))
+    if not t:
+        raise HTTPException(404, "No such user")
+    return pwreset.admin_link(u, t, bool((body or {}).get("send")), _base_url(request), netutil.client_ip(request))
 
 
 # ---- 1.9: signed-in devices
@@ -487,30 +574,66 @@ def list_invites(u=Depends(auth.require_admin)):
             "expiry_choices": invites.EXPIRY_CHOICES}
 
 
+SHARE_KEYS = ("max_quality", "max_streams", "max_streams_per_user", "max_mbps", "allow_transcode", "perms")
+
+
+def _invite_share_body(body, libs):
+    """The share-code options of a combined / server-only invite."""
+    sb = {k: body[k] for k in SHARE_KEYS if k in body}
+    share_libs = body.get("share_libraries")
+    if share_libs is None:
+        share_libs = libs if libs is not None else [r["id"] for r in db.rows("SELECT id FROM libraries")]
+    sb["libraries"] = share_libs
+    return sb
+
+
 @app.post("/api/invites")
 def create_invite(request: Request, body: dict = Body(...), u=Depends(auth.require_admin)):
+    kind = body.get("kind") if body.get("kind") in invites.KINDS else "account"
     libs = None if body.get("all_libraries", True) in (True, 1, "1", "true") else (body.get("libraries") or [])
+    days = int(body.get("days") or 7)
+    base = _base_url(request)
     try:
-        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "",
-                                  int(body.get("days") or 7))
+        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "", days, kind)
     except invites.InviteError as e:
         _inv_err(e)
-    out = invites.deliver(u, iid, tok, _base_url(request)) if body.get("send", True) else \
-        {"sent": False, "via": "link", "manual": True, "link": invites.link_for(_base_url(request), tok)}
+    share = None
+    if kind in ("both", "server"):
+        try:
+            share = invites.attach_share(u, iid, (body.get("email") or "").strip(), base, _invite_share_body(body, libs),
+                                         days if days in invites.EXPIRY_CHOICES else 7)
+        except HTTPException:
+            invites.revoke(u, iid)
+            raise
+    if body.get("send", True):
+        out = invites.deliver(u, iid, tok, base, share)
+    else:
+        out = {"sent": False, "via": "link", "manual": True,
+               "link": share["link"] if (share and kind == "server") else invites.link_for(base, tok)}
+        if share:
+            out["share"] = {"code": share["code"], "link": share["link"], "fingerprint": share["fingerprint"],
+                            "expires_at": share["expires_at"], "id": share["id"]}
     out["id"] = iid
+    out["kind"] = kind
     return out
 
 
 @app.post("/api/invites/{iid}/resend")
 def resend_invite(iid: int, request: Request, body: dict = Body(default={}), u=Depends(auth.require_admin)):
+    base = _base_url(request)
     try:
-        tok = invites.renew(u, iid)
+        tok, share = invites.renew(u, iid, base)
     except invites.InviteError as e:
         _inv_err(e)
+    inv = db.row("SELECT kind FROM invites WHERE id=?", (iid,))
     if body.get("send", True):
-        out = invites.deliver(u, iid, tok, _base_url(request))
+        out = invites.deliver(u, iid, tok, base, share)
     else:
-        out = {"sent": False, "via": "link", "manual": True, "link": invites.link_for(_base_url(request), tok)}
+        out = {"sent": False, "via": "link", "manual": True,
+               "link": share["link"] if (share and inv["kind"] == "server") else invites.link_for(base, tok)}
+        if share:
+            out["share"] = {"code": share["code"], "link": share["link"], "fingerprint": share["fingerprint"],
+                            "expires_at": share["expires_at"], "id": share["id"]}
     out["id"] = iid
     return out
 
@@ -3272,16 +3395,9 @@ async def _asset_cache_headers(request: Request, call_next):
 
 
 # ---- 2.1 library sharing (federation) ---------------------------------------
-def _base_url(request: Request) -> str:
-    # Prefer the public origin the client used (trusting the already-configured proxy headers).
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-    return "%s://%s" % (proto, host)
-
-
 @app.get("/api/fed/hello")
-def fed_hello(c: str = ""):
-    return fed.hello_public(c)
+def fed_hello(request: Request, c: str = ""):
+    return fed.hello_public(c, ip=netutil.client_ip(request))
 
 
 @app.post("/api/fed/pair")
@@ -3352,6 +3468,13 @@ async def fed_leave(request: Request):
     return fed.leave_incoming(peer)
 
 
+@app.post("/api/fed/revoked")
+async def fed_revoked(request: Request):
+    raw = await request.body()
+    peer, _hid, _pub = fed.verify_signed(request, raw, require_peer=True)
+    return fed.revoked_by_remote(peer)
+
+
 @app.get("/api/sharing")
 def sharing_overview(u=Depends(auth.require_admin)):
     return {
@@ -3402,6 +3525,16 @@ def sharing_stop(peer_id: int, body: dict = Body(None), u=Depends(auth.require_a
 @app.put("/api/sharing/peers/{peer_id}/grants")
 def sharing_grants(peer_id: int, body: dict = Body(...), u=Depends(auth.require_admin)):
     return fed.set_grants(u, peer_id, body.get("grants") or [])
+
+
+@app.post("/api/sharing/peers/{peer_id}/dismiss")
+def sharing_dismiss(peer_id: int, u=Depends(auth.require_admin)):
+    return fed.dismiss_peer(u, peer_id)
+
+
+@app.put("/api/sharing/peers/{peer_id}/names")
+def sharing_names(peer_id: int, body: dict = Body(...), u=Depends(auth.require_admin)):
+    return fed.set_expose_names(u, peer_id, bool(body.get("expose_names")))
 
 
 @app.put("/api/sharing/peers/{peer_id}/proxy")

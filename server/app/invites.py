@@ -5,6 +5,8 @@
 - sent from the inviting admin's own Gmail when it is connected (gmail.py); otherwise the admin gets a
   Copy link / QR code to share it themselves
 - accepting creates the account and signs the person in; wrong / used / expired links all get the same message
+- 2.7: an invite has a kind. account (the 1.9 behaviour), server (only a share code for the person's own Movinite
+  server) or both (one email with the code and the account link; whichever is used first retires the other).
 """
 import hashlib
 import html as _html
@@ -18,6 +20,7 @@ from urllib.parse import urlparse
 from . import auth, db, gmail, settings, useractivity
 
 EXPIRY_CHOICES = {1: "24 hours", 3: "3 days", 7: "7 days", 30: "30 days"}
+KINDS = ("account", "both", "server")
 INVALID = "This invite isn't valid any more. Ask the person who invited you for a new one."
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 
@@ -52,48 +55,96 @@ def _libs_for(ids):
     return sorted({int(x) for x in ids if int(x) in ok})
 
 
-def create(admin, email, role="view", libraries=None, note="", days=7):
+def create(admin, email, role="view", libraries=None, note="", days=7, kind="account"):
     email = (email or "").strip()
     if not valid_email(email):
         raise InviteError("Enter a valid email address")
     role = role if role in ("view", "download") else "view"
-    if db.row("SELECT id FROM users WHERE email=?", (email,)):
+    kind = kind if kind in KINDS else "account"
+    # a server-only invite is for someone who may already have an account here: only the account paths check
+    if kind != "server" and db.row("SELECT id FROM users WHERE email=?", (email,)):
         raise InviteError("Someone with that email already has an account", 409)
     days = int(days) if int(days or 7) in EXPIRY_CHOICES else 7
     libs = _libs_for(libraries)
-    if libs is not None and not libs:
+    if libs is not None and not libs and kind != "server":
         raise InviteError("Pick at least one library, or choose All libraries")
     note = (note or "").strip()[:500]
     tok = secrets.token_urlsafe(32)
     now = int(time.time())
     with db.tx() as c:
         # a fresh invite to the same address replaces any pending one
+        old = c.execute("SELECT share_code_id FROM invites WHERE email=? AND accepted_at IS NULL AND revoked_at IS NULL "
+                        "AND share_code_id IS NOT NULL", (email,)).fetchall()
+        for o in old:   # the replaced invite's share code stops working too
+            c.execute("UPDATE share_codes SET revoked_at=? WHERE id=? AND used_at IS NULL AND revoked_at IS NULL", (now, o[0]))
         c.execute("UPDATE invites SET revoked_at=? WHERE email=? AND accepted_at IS NULL AND revoked_at IS NULL", (now, email))
-        cur = c.execute("INSERT INTO invites(token_hash,email,role,libraries,note,created_by,created_at,expires_at) "
-                        "VALUES(?,?,?,?,?,?,?,?)", (thash(tok), email, role, json.dumps(libs) if libs is not None else None,
-                                                     note or None, admin["id"], now, now + days * 86400))
+        cur = c.execute("INSERT INTO invites(token_hash,email,role,libraries,note,created_by,created_at,expires_at,kind) "
+                        "VALUES(?,?,?,?,?,?,?,?,?)", (thash(tok), email, role, json.dumps(libs) if libs is not None else None,
+                                                       note or None, admin["id"], now, now + days * 86400, kind))
         iid = cur.lastrowid
-    useractivity.record("invite_created", user=admin, detail={"email": email, "role": role, "days": days})
+    useractivity.record("invite_created", user=admin, detail={"email": email, "role": role, "days": days, "kind": kind})
     return iid, tok
 
 
-def renew(admin, iid):
+def attach_share(admin, iid, email, base_url, share_body, days):
+    """Create the share code that goes in the same email and remember it on the invite."""
+    from . import fed
+    body = dict(share_body or {})
+    body["ttl"] = int(days) * 86400
+    body.setdefault("label", "Invite for %s" % email)
+    share = fed.create_share_code(admin, body, base_url, invite_id=iid, email=email)
+    with db.tx() as c:
+        c.execute("UPDATE invites SET share_code_id=? WHERE id=?", (share["id"], iid))
+    return share
+
+
+def _retire_share(iid, c=None):
+    def _go(cc):
+        cc.execute("UPDATE share_codes SET revoked_at=? WHERE invite_id=? AND used_at IS NULL AND revoked_at IS NULL",
+                   (int(time.time()), iid))
+    if c is not None:
+        _go(c)
+    else:
+        with db.tx() as cc:
+            _go(cc)
+
+
+def renew(admin, iid, base_url=""):
+    """Resend: a fresh link (and, for a share invite, a fresh code; the old one stops working). Returns (token, share)."""
     inv = db.row("SELECT * FROM invites WHERE id=?", (iid,))
     if not inv or inv["accepted_at"]:
         raise InviteError("That invite can't be resent", 404)
     tok = secrets.token_urlsafe(32)
     now = int(time.time())
     days = max(1, round((inv["expires_at"] - inv["created_at"]) / 86400))
+    share = None
+    if inv.get("kind") in ("both", "server"):
+        old = db.row("SELECT * FROM share_codes WHERE id=?", (inv.get("share_code_id"),)) if inv.get("share_code_id") else None
+        body = {}
+        if old:
+            body = {"libraries": json.loads(old["libraries"] or "[]"), "perms": old["perms"]}
+            try:
+                body.update(json.loads(old["limits"] or "{}"))
+            except Exception:
+                pass
+            body.pop("can_download", None)
+        if not body.get("libraries"):
+            body["libraries"] = [r["id"] for r in db.rows("SELECT id FROM libraries")]
+        _retire_share(iid)
     with db.tx() as c:
         c.execute("UPDATE invites SET token_hash=?, created_at=?, expires_at=?, revoked_at=NULL, send_error=NULL WHERE id=?",
                   (thash(tok), now, now + days * 86400, iid))
-    return tok
+    if inv.get("kind") in ("both", "server"):
+        share = attach_share(admin, iid, inv["email"], base_url, body, days)
+    return tok, share
 
 
 def revoke(admin, iid):
     with db.tx() as c:
         n = c.execute("UPDATE invites SET revoked_at=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL",
                       (int(time.time()), iid)).rowcount
+        if n:
+            _retire_share(iid, c)
     if n:
         inv = db.row("SELECT email FROM invites WHERE id=?", (iid,))
         useractivity.record("invite_revoked", user=admin, detail={"email": inv and inv["email"]})
@@ -114,6 +165,8 @@ def state(inv, now=None):
 def list_all():
     names = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM libraries")}
     users = {r["id"]: r["username"] for r in db.rows("SELECT id, username FROM users")}
+    peers = {r["id"]: r["name"] for r in db.rows("SELECT id, name FROM peers")}
+    codes = {r["id"]: r for r in db.rows("SELECT id, used_at, revoked_at, expires_at FROM share_codes")}
     out = []
     for r in db.rows("SELECT * FROM invites ORDER BY created_at DESC LIMIT 500"):
         r.pop("token_hash", None)
@@ -123,6 +176,10 @@ def list_all():
         r["state"] = state(r)
         r["created_by_name"] = users.get(r.get("created_by"))
         r["accepted_username"] = users.get(r.get("accepted_user_id"))
+        r["accepted_peer"] = peers.get(r.get("accepted_peer_id"))
+        sc = codes.get(r.get("share_code_id"))
+        r["share_state"] = None if not sc else ("used" if sc["used_at"] else ("revoked" if sc["revoked_at"] else
+                                                 ("expired" if sc["expires_at"] <= time.time() else "pending")))
         out.append(r)
     return out
 
@@ -131,7 +188,7 @@ def lookup(tok):
     if not tok or len(tok) > 200:
         return None
     inv = db.row("SELECT * FROM invites WHERE token_hash=?", (thash(tok),))
-    if not inv or state(inv) != "pending":
+    if not inv or state(inv) != "pending" or inv.get("kind") == "server":
         return None
     return inv
 
@@ -165,8 +222,9 @@ def accept(tok, username, password):
     libs = json.loads(inv["libraries"]) if inv.get("libraries") else None
     now = int(time.time())
     with db.tx() as c:   # claim the invite first so a double submit can't create two accounts
-        n = c.execute("UPDATE invites SET accepted_at=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>?",
-                      (now, inv["id"], now)).rowcount
+        n = c.execute("UPDATE invites SET accepted_at=?, accepted_via='account' WHERE id=? AND accepted_at IS NULL "
+                      "AND revoked_at IS NULL AND expires_at>?", (now, inv["id"], now)).rowcount
+
     if not n:
         raise InviteError(INVALID, 404)
     try:
@@ -174,10 +232,11 @@ def accept(tok, username, password):
                                libraries=libs, invited_by=inv["created_by"])
     except Exception:
         with db.tx() as c:
-            c.execute("UPDATE invites SET accepted_at=NULL WHERE id=?", (inv["id"],))
+            c.execute("UPDATE invites SET accepted_at=NULL, accepted_via=NULL WHERE id=?", (inv["id"],))
         raise
     with db.tx() as c:
         c.execute("UPDATE invites SET accepted_user_id=? WHERE id=?", (uid, inv["id"]))
+        _retire_share(inv["id"], c)          # the other path of a combined invite stops working
     useractivity.record("invite_accepted", user={"id": uid, "username": username}, detail={"email": inv["email"], "role": inv["role"]})
     return uid
 
@@ -191,29 +250,48 @@ def _fmt_expiry(ts):
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
 
-def compose(inv, link, sender_name, base_url):
-    """Returns (subject, text, html) for one invite."""
+def compose(inv, link, sender_name, base_url, share=None):
+    """Returns (subject, text, html) for one invite. share: the share-code dict (fed.create_share_code) when the invite
+    also, or only, carries a code for the person's own Movinite server."""
     p = urlparse(base_url)
     host = p.netloc or base_url
     who = (sender_name or "").strip() or "Someone you know"
     first = who.split()[0] if who != "Someone you know" else who
+    kind = inv.get("kind") or "account"
     libs = json.loads(inv["libraries"]) if inv.get("libraries") else None
     names = [r["name"] for r in db.rows("SELECT name FROM libraries WHERE id IN (%s) ORDER BY name" % ",".join(str(int(i)) for i in libs))] if libs else []
+    if share and kind == "server":
+        names = [l["name"] for l in share.get("libraries") or []]
     role_txt = "watch, and download for offline viewing" if inv["role"] == "download" else "watch"
     lib_txt = ", ".join(names) if names else "all of the libraries"
     exp = _fmt_expiry(inv["expires_at"])
     note = (inv.get("note") or "").strip()
-    subject = "%s invited you to their Movinite" % first
-    text = ["Hi,", "",
-            "%s invited you to watch movies and shows on %s (%s)." % (who, server_name(), host), ""]
+    subject = "%s invited you to their Movinite" % first if kind != "server" else "%s shared their Movinite library with you" % first
+    text = ["Hi,", ""]
+    if kind == "server":
+        text += ["%s shared the libraries on %s (%s) with your own Movinite server." % (who, server_name(), host), ""]
+    else:
+        text += ["%s invited you to watch movies and shows on %s (%s)." % (who, server_name(), host), ""]
     if note:
         text += ["Their note:", ""] + ["  > " + ln for ln in note.splitlines()] + [""]
-    text += ["You'll be able to %s: %s." % (role_txt, lib_txt), "",
-             "Accept the invite:", link, "",
-             "This link works once and expires on %s." % exp, "",
+    sh_link = (share or {}).get("link") or ""
+    if share:
+        text += ["IF YOU RUN YOUR OWN MOVINITE SERVER" if kind == "both" else "ADD IT TO YOUR SERVER",
+                 "Add %s to your server. You don't need an account on theirs." % lib_txt,
+                 "  Code: %s" % share["code"],
+                 "  Or open: %s" % sh_link,
+                 "  This server's fingerprint: %s (check it matches when you add it)" % share["fingerprint"],
+                 "  In your own Movinite: Sharing > Add a shared server.", ""]
+    if kind != "server":
+        text += ["IF YOU DON'T HAVE A SERVER" if kind == "both" else "ACCEPT THE INVITE",
+                 "You'll be able to %s: %s." % (role_txt, lib_txt),
+                 "Create your login: %s" % link, ""]
+    text += ["This %s expires on %s. %s" % ("invite" if kind != "server" else "code", exp,
+                                            "Use one of the two; using one turns the other off." if kind == "both" else
+                                            ("The link works once." if kind != "server" else "The code works once.")), "",
              "--",
              "You got this because %s entered your address. If you weren't expecting it, you can ignore this email; "
-             "nothing happens unless you open the link." % who]
+             "nothing happens unless you use the link or code." % who]
     e = _html.escape
     note_html = ""
     if note:
@@ -221,38 +299,61 @@ def compose(inv, link, sender_name, base_url):
                      'padding:12px 16px;border-radius:8px;color:#e9e3f5;font-size:15px;line-height:1.5;white-space:pre-wrap">'
                      '%s</div></td></tr>' % e(note))
     logo = base_url.rstrip("/") + "/static/logo-full.png"
+    blocks = ""
+    if share:
+        blocks += """<tr><td style="padding:0 32px 6px;color:#e9e3f5;font-size:14px;font-weight:600">%(h)s</td></tr>
+<tr><td style="padding:0 32px 10px;color:#bfb4d6;font-size:14px;line-height:1.5">Add <b style="color:#e9e3f5">%(libs)s</b> to your server. You don't need an account on theirs.</td></tr>
+<tr><td align="center" style="padding:0 32px 10px"><div style="display:inline-block;background:#0d0a14;border:1px solid #2a2140;border-radius:10px;padding:12px 22px;color:#f3eefc;font-size:24px;letter-spacing:3px;font-family:Consolas,Menlo,monospace">%(code)s</div></td></tr>
+<tr><td align="center" style="padding:0 32px 10px"><a href="%(shlink)s" style="display:inline-block;background:#8424EA;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:13px 28px;border-radius:10px">Add to my server</a></td></tr>
+<tr><td style="padding:0 32px 18px;color:#8f84a8;font-size:12px;line-height:1.5">This server's fingerprint is <span style="font-family:Consolas,Menlo,monospace;color:#bfb4d6">%(fp)s</span>. Check that it matches when you add it. In your own Movinite: Sharing, then Add a shared server.</td></tr>
+""" % {"h": e("If you run your own Movinite server" if kind == "both" else "Add it to your server"), "libs": e(lib_txt),
+       "code": e(share["code"]), "shlink": e(sh_link), "fp": e(share["fingerprint"])}
+    if kind != "server":
+        blocks += """<tr><td style="padding:0 32px 6px;color:#e9e3f5;font-size:14px;font-weight:600">%(h)s</td></tr>
+<tr><td style="padding:0 32px 14px;color:#bfb4d6;font-size:14px;line-height:1.5">You'll be able to %(role)s: <b style="color:#e9e3f5">%(libs)s</b>.</td></tr>
+<tr><td align="center" style="padding:0 32px 18px"><a href="%(link)s" style="display:inline-block;background:%(bg)s;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:13px 28px;border-radius:10px">%(btn)s</a></td></tr>
+<tr><td style="padding:0 32px 8px;color:#8f84a8;font-size:12px;line-height:1.5;word-break:break-all">Or open this link: <a href="%(link)s" style="color:#B07CFF">%(link)s</a></td></tr>
+""" % {"h": e("If you don't have a server" if kind == "both" else "Accept the invite"), "role": e(role_txt),
+       "libs": e(lib_txt), "link": e(link), "bg": "#3a2a5c" if kind == "both" else "#8424EA",
+       "btn": "Create my login" if kind == "both" else "Accept invite"}
+    title = ("%s shared their library with you" if kind == "server" else "%s invited you to %s") % ((e(who),) if kind == "server" else (e(who), e(server_name())))
     html = """<!doctype html><html><body style="margin:0;padding:0;background:#0d0a14">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:#0d0a14;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%%;background:#151020;border:1px solid #2a2140;border-radius:16px;font-family:Segoe UI,Helvetica,Arial,sans-serif">
 <tr><td align="center" style="padding:28px 32px 8px"><img src="%(logo)s" width="180" alt="Movinite" style="display:block;border:0;max-width:180px;height:auto;color:#B07CFF;font-size:24px;font-weight:700"></td></tr>
-<tr><td style="padding:8px 32px 6px;color:#f3eefc;font-size:20px;font-weight:600">%(who)s invited you to %(server)s</td></tr>
-<tr><td style="padding:0 32px 18px;color:#bfb4d6;font-size:15px;line-height:1.5">Watch movies and shows on <span style="color:#B07CFF">%(host)s</span>.</td></tr>
+<tr><td style="padding:8px 32px 6px;color:#f3eefc;font-size:20px;font-weight:600">%(title)s</td></tr>
+<tr><td style="padding:0 32px 18px;color:#bfb4d6;font-size:15px;line-height:1.5">Movies and shows on <span style="color:#B07CFF">%(host)s</span>.</td></tr>
 %(note)s
-<tr><td style="padding:0 32px 22px;color:#bfb4d6;font-size:14px;line-height:1.5">You'll be able to %(role)s: <b style="color:#e9e3f5">%(libs)s</b>.</td></tr>
-<tr><td align="center" style="padding:0 32px 18px"><a href="%(link)s" style="display:inline-block;background:#8424EA;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:13px 28px;border-radius:10px">Accept invite</a></td></tr>
-<tr><td style="padding:0 32px 8px;color:#8f84a8;font-size:12px;line-height:1.5;word-break:break-all">Or open this link: <a href="%(link)s" style="color:#B07CFF">%(link)s</a></td></tr>
-<tr><td style="padding:0 32px 22px;color:#8f84a8;font-size:12px">This link works once and expires on %(exp)s.</td></tr>
-<tr><td style="padding:16px 32px 26px;border-top:1px solid #2a2140;color:#6f6688;font-size:11px;line-height:1.5">You got this because %(who)s entered your address. If you weren't expecting it, you can ignore this email; nothing happens unless you open the link.</td></tr>
-</table></td></tr></table></body></html>""" % {"logo": e(logo), "who": e(who), "server": e(server_name()), "host": e(host),
-                                                 "note": note_html, "role": e(role_txt), "libs": e(lib_txt), "link": e(link), "exp": e(exp)}
+%(blocks)s
+<tr><td style="padding:0 32px 22px;color:#8f84a8;font-size:12px">This %(what)s expires on %(exp)s.%(both)s</td></tr>
+<tr><td style="padding:16px 32px 26px;border-top:1px solid #2a2140;color:#6f6688;font-size:11px;line-height:1.5">You got this because %(who)s entered your address. If you weren't expecting it, you can ignore this email; nothing happens unless you use the link or code.</td></tr>
+</table></td></tr></table></body></html>""" % {"logo": e(logo), "who": e(who), "title": title, "host": e(host), "note": note_html,
+                                                 "blocks": blocks, "exp": e(exp), "what": "code" if kind == "server" else "invite",
+                                                 "both": " Use one of the two; using one turns the other off." if kind == "both" else ""}
     return subject, "\n".join(text) + "\n", html
 
 
-def deliver(admin, iid, tok, base_url):
+def deliver(admin, iid, tok, base_url, share=None):
     """Email the invite (SMTP / Gmail app password by default, or Connect Gmail when chosen under Advanced).
-    Returns {"sent": bool, "via", "error", "link"}; without email set up, or on any failure, the link is returned
-    so the admin can share it (copy / QR)."""
+    Returns {"sent": bool, "via", "error", "link"}; without email set up, or on any failure, the link (and the share
+    code) is returned so the admin can pass it on (copy / QR)."""
     from . import mailer
     inv = db.row("SELECT * FROM invites WHERE id=?", (iid,))
     link = link_for(base_url, tok)
+    extra = {}
+    if share:
+        extra = {"share": {"code": share["code"], "link": share["link"], "fingerprint": share["fingerprint"],
+                           "expires_at": share["expires_at"], "id": share["id"]}}
+    if inv.get("kind") == "server" and share:
+        link = share["link"]
     how = mailer.active(admin)
     snd = mailer.sender(admin)
     if not how:
         with db.tx() as c:
             c.execute("UPDATE invites SET sent_via='link' WHERE id=?", (iid,))
-        return {"sent": False, "via": "link", "error": None, "link": link, "mail": snd["status"], "method": snd["method"]}
+        return {"sent": False, "via": "link", "error": None, "link": link, "mail": snd["status"], "method": snd["method"], **extra}
     name = snd.get("from_name") or admin.get("username")
-    subject, text, html = compose(inv, link, name, base_url)
+    subject, text, html = compose(inv, link_for(base_url, tok), name, base_url, share)
     try:
         if how == "gmail_oauth":
             gmail.send(admin["id"], inv["email"], subject, text, html, msgid_domain=urlparse(base_url).hostname)
@@ -264,9 +365,10 @@ def deliver(admin, iid, tok, base_url):
         useractivity.record("invite_send_failed", user=admin, detail={"email": inv["email"], "reason": e.code, "via": how})
         if e.reconnect:
             useractivity.record("gmail_error" if how == "gmail_oauth" else "email_error", user=admin, detail={"reason": e.code})
-        return {"sent": False, "via": "link", "error": e.message, "reconnect": e.reconnect, "link": link, "method": how}
+        return {"sent": False, "via": "link", "error": e.message, "reconnect": e.reconnect, "link": link, "method": how, **extra}
     with db.tx() as c:
         c.execute("UPDATE invites SET sent_at=?, sent_via=?, send_error=NULL, send_count=send_count+1 WHERE id=?",
                   (int(time.time()), "gmail" if how == "gmail_oauth" else "email", iid))
-    useractivity.record("invite_sent", user=admin, detail={"email": inv["email"], "via": how, "from": snd.get("from_addr")})
-    return {"sent": True, "via": how, "from": snd.get("from_addr"), "from_name": name, "link": link}
+    useractivity.record("invite_sent", user=admin, detail={"email": inv["email"], "via": how, "from": snd.get("from_addr"),
+                                                           "kind": inv.get("kind") or "account"})
+    return {"sent": True, "via": how, "from": snd.get("from_addr"), "from_name": name, "link": link, **extra}

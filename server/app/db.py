@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from . import config
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 SCHEMA = """
 -- 1.4: categories
@@ -341,6 +341,33 @@ CREATE TABLE IF NOT EXISTS remote_items (
 CREATE INDEX IF NOT EXISTS remote_items_lib ON remote_items(remote_library_id, sort_title);
 CREATE INDEX IF NOT EXISTS remote_items_title ON remote_items(title);
 
+-- 2.7: password reset (link + short TV code) and live peer streams (schema 16)
+CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT UNIQUE,          -- sha256("pwreset1:" + url token); the raw token only lives in the email / link
+    code_hash TEXT UNIQUE,           -- sha256("pwreset1:" + 8-character code)
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    created_by INTEGER,              -- NULL = forgot password; otherwise the admin's user id
+    kind TEXT NOT NULL,              -- forgot | admin_link | admin_email
+    request_ip TEXT
+);
+CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id, used_at, expires_at);
+CREATE TABLE IF NOT EXISTS peer_streams (
+    jti TEXT PRIMARY KEY,
+    peer_id INTEGER NOT NULL,
+    remote_user TEXT,
+    display TEXT,
+    item_id INTEGER,
+    profile TEXT,
+    started_at INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    ended_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS peer_streams_peer ON peer_streams(peer_id, last_seen);
+
 -- 2.5: watch progress for titles from a shared (remote) server (schema 15)
 CREATE TABLE IF NOT EXISTS remote_progress (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -487,6 +514,22 @@ ADDED_COLUMNS = [
     ("remote_items", "season_poster", "TEXT"),
     ("remote_items", "show_title", "TEXT"),
     ("remote_items", "show_backdrop", "TEXT"),
+
+    # 2.7 (schema 16): password reset + server sharing by code
+    ("users", "password_changed_at", "INTEGER"),
+    ("invites", "kind", "TEXT NOT NULL DEFAULT 'account'"),      # account | both | server
+    ("invites", "share_code_id", "INTEGER"),
+    ("invites", "accepted_via", "TEXT"),                         # account | server
+    ("invites", "accepted_peer_id", "INTEGER"),
+    ("share_codes", "invite_id", "INTEGER"),
+    ("share_codes", "email", "TEXT"),
+    ("share_codes", "hash_v", "INTEGER NOT NULL DEFAULT 1"),     # 1 = plain sha256 (2.1-2.6), 2 = keyed HMAC
+    ("share_codes", "shared_by", "TEXT"),
+    ("peers", "shared_by", "TEXT"),
+    ("peers", "remote_state", "TEXT NOT NULL DEFAULT 'ok'"),     # ok | revoked_by_remote | identity_changed | unreachable
+    ("peers", "expose_names", "INTEGER NOT NULL DEFAULT 1"),
+    ("peers", "ticket_epoch", "INTEGER NOT NULL DEFAULT 0"),
+    ("peer_grants", "max_streams_per_user", "INTEGER DEFAULT 1"),
 ]
 
 
@@ -516,6 +559,8 @@ def migrate():
             _backup_db(c, 14)             # 2.3: snapshot before intro markers / auto-skip prefs (idempotent)
         if old_pre and int(old_pre[0]) < 15:
             _backup_db(c, 15)             # 2.5: snapshot before shared-title watch progress (idempotent)
+        if old_pre and int(old_pre[0]) < 16:
+            _backup_db(c, 16)             # 2.7: snapshot before password reset / sharing-by-code (idempotent)
         c.executescript(SCHEMA)
         for table, col, typ in ADDED_COLUMNS:
             have = {r[1] for r in c.execute("PRAGMA table_info(%s)" % table)}

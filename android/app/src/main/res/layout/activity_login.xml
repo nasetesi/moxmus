@@ -45,6 +45,9 @@
                 <ProgressBar android:id="@+id/busy" android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center_vertical|end"
                     android:layout_marginEnd="14dp" android:indeterminateTint="#FFFFFF" android:visibility="gone" android:elevation="4dp" />
             </FrameLayout>
+            <Button android:id="@+id/forgot" android:layout_width="match_parent" android:layout_height="48dp" android:layout_marginTop="10dp"
+                android:text="Forgot password?" android:textAllCaps="false" android:textSize="15sp" android:textColor="@color/text"
+                android:background="@drawable/btn_ghost" android:stateListAnimator="@null" />
         </LinearLayout>
         <TextView android:id="@+id/server_line" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="20dp"
             android:gravity="center" android:textColor="@color/muted" android:textSize="12sp" android:alpha="0.7" />

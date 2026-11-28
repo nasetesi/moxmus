@@ -1045,6 +1045,21 @@ def session_id(item_id, profile, audio_idx, user_id, player_id="", surr=0, burn=
     return hashlib.sha1(("%s|%s|%s|%s|%s|%s|%s|%s" % (item_id, profile, audio_idx, user_id, normalize_player(player_id), surr, burn, acopy)).encode()).hexdigest()[:16]
 
 
+PEER_PLAYER_PREFIX = "fedpeer-"        # 2.7: player ids of streams for another Movinite server's people
+PEER_LIVE_S = 45
+
+
+def peers_blocked():
+    """2.7: True when a new shared-server stream must wait so local viewers keep a free transcode slot.
+    Live streams are never killed by this; it only refuses to start another one for a peer."""
+    now = time.time()
+    cap = max_transcodes()
+    live = [x for x in list(_sessions.values())
+            if not getattr(x, "destroyed", False) and now - (x.last_access or 0) < PEER_LIVE_S]
+    reserve = 1 if cap > 1 else 0
+    return len(live) >= cap - reserve
+
+
 def max_transcodes():
     """Server-wide cap (hardware and software). Setting overrides MS_MAX_TRANSCODES (default 4)."""
     try:
@@ -1197,7 +1212,16 @@ def get_session(item, profile, audio_idx, user_id, player_id="", surr=0, burn=0,
                     _sessions.pop(k, None)
             cap = max_transcodes()
             if _sessions and len(_sessions) >= cap:
-                oldest = min(_sessions.values(), key=lambda x: x.last_access)
+                # 2.7: local viewers win. A shared-server (fedpeer-) stream is evicted before a local one, and a peer
+                # stream never evicts a local session.
+                peer_s = [x for x in _sessions.values() if (getattr(x, "player_id", "") or "").startswith(PEER_PLAYER_PREFIX)]
+                if pid.startswith(PEER_PLAYER_PREFIX):
+                    if not peer_s:
+                        raise ValueError("This server is busy with its own viewers, try again soon")
+                    pool = peer_s
+                else:
+                    pool = peer_s or list(_sessions.values())
+                oldest = min(pool, key=lambda x: x.last_access)
                 log.warning("transcode cap reached (%d of %d), evicting %s (%s, idle %ds)",
                             len(_sessions), cap, oldest.sid, oldest.item.get("title") or "?",
                             int(time.time() - oldest.last_access))

@@ -19,7 +19,8 @@ from . import db, settings
 log = logging.getLogger("media-server")
 
 KINDS = {
-    "signin": ("login", "login_failed", "logout", "password_changed", "session_revoked", "signed_out_everywhere"),
+    "signin": ("login", "login_failed", "logout", "password_changed", "session_revoked", "signed_out_everywhere",
+               "password_reset_requested", "password_reset_completed", "email_changed"),
     "playback": ("play_start", "play_stop"),
     "accounts": ("invite_created", "invite_sent", "invite_send_failed", "invite_accepted", "invite_revoked",
                  "user_created", "user_deleted", "role_changed", "libraries_changed", "user_disabled", "user_enabled",
@@ -27,6 +28,9 @@ KINDS = {
     "downloads": ("device_registered", "device_revoked", "download_requested", "download_ready", "download_started",
                   "download_complete", "download_deleted", "download_revoked", "download_failed"),
     "server": ("library_added", "library_removed", "scan_started", "settings_changed", "server_started"),
+    # 2.7: sharing with other Movinite servers
+    "shared": ("share_code", "share_invite", "share_pair", "share_accept", "share_play", "share_stop", "share_remove",
+               "share_revoked", "share_left", "share_blocked"),
 }
 KIND_GROUP = {k: g for g, ks in KINDS.items() for k in ks}
 RETENTION_CHOICES = (30, 90, 180, 365, 0)    # 0 = keep forever
@@ -52,6 +56,10 @@ def record(kind, user=None, item=None, ip=None, device=None, detail=None, actor=
     try:
         uid = user_id if user_id is not None else ((user or {}).get("id"))
         name = actor or (user or {}).get("username")
+        if isinstance(name, dict):                 # 2.7: a whole user dict here once wedged the activity writer
+            name = name.get("username")
+        if name is not None and not isinstance(name, str):
+            name = str(name)
         ev = (int(time.time()), uid, name, kind,
               (item or {}).get("id"), (item or {}).get("library_id"), _title(item),
               ip, device, json.dumps(detail, separators=(",", ":")) if detail else None)

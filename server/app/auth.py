@@ -68,11 +68,18 @@ def create_user(username, password, is_admin=False, must_change=False, role=None
     return uid
 
 
-def set_password(user_id, password, must_change=False):
+def set_password(user_id, password, must_change=False, keep_sid=None, keep_all=False):
+    """Set a new password. Every session of the user ends, except (2.7) the one whose 16-character id is keep_sid."""
+    now = int(time.time())
     with db.tx() as c:
-        c.execute("UPDATE users SET pw_hash=?, must_change_pw=? WHERE id=?",
-                  (hash_pw(password), 1 if must_change else 0, user_id))
-        c.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        c.execute("UPDATE users SET pw_hash=?, must_change_pw=?, password_changed_at=? WHERE id=?",
+                  (hash_pw(password), 1 if must_change else 0, now, user_id))
+        if keep_all:
+            pass
+        elif keep_sid:
+            c.execute("DELETE FROM sessions WHERE user_id=? AND substr(token,1,16)<>?", (user_id, keep_sid))
+        else:
+            c.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
     invalidate_cache()
 
 
@@ -235,10 +242,23 @@ def user_from_request(request: Request):
                            netutil.client_ip(request), request.headers.get("user-agent"))
 
 
+class MustChangePassword(HTTPException):
+    """2.7: a session whose account still has must_change_pw may only change the password (server-side)."""
+
+    def __init__(self):
+        super().__init__(403, "Choose a new password to continue.")
+
+
+# the only API calls a must_change_pw session may make: (method, path)
+MUST_CHANGE_OK = {("GET", "/api/me"), ("POST", "/api/me/password"), ("GET", "/api/me/sessions"), ("POST", "/api/logout")}
+
+
 def require_user(request: Request):
     u = user_from_request(request)
     if not u:
         raise HTTPException(401, "Not signed in")
+    if u.get("must_change_pw") and (request.method.upper(), request.url.path.rstrip("/") or "/") not in MUST_CHANGE_OK:
+        raise MustChangePassword()
     return u
 
 

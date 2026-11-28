@@ -411,6 +411,15 @@ final class Offline {
         return r;
     }
 
+    /** True when the 2.6.10+ server is holding a prepare because someone is watching. */
+    static boolean waitingForPlayback(JSONObject g) {
+        if (g == null) return false;
+        if ("waiting_for_playback".equals(g.optString("state"))) return true;
+        if (g.optBoolean("waiting_for_playback")) return true;
+        JSONObject job = g.optJSONObject("job");
+        return job != null && job.optBoolean("waiting_for_playback");
+    }
+
     JSONObject download(long itemId, String profile, int audio, String fallbackTitle) throws Exception {
         ensureDevice();
         JSONObject b = new JSONObject().put("item_id", itemId).put("audio", audio);
@@ -431,7 +440,7 @@ final class Offline {
         v.put("sha", g.isNull("sha256") ? null : g.optString("sha256"));
         v.put("token", token);
         v.put("exp", exp);
-        v.put("state", "preparing".equals(g.optString("state")) ? "preparing" : "queued");
+        v.put("state", waitingForPlayback(g) ? "waiting_for_playback" : ("preparing".equals(g.optString("state")) ? "preparing" : "queued"));
         v.put("created", now());
         v.put("dir", new File(baseDir(), String.valueOf(gid)).getPath());
         JSONObject job = g.optJSONObject("job");
@@ -622,11 +631,14 @@ final class Offline {
             ContentValues v = new ContentValues();
             JSONObject job = g.optJSONObject("job");
             if (job != null) { v.put("prep", job.optDouble("progress", 0)); v.put("queue", job.optInt("position", 0)); }
-            if ("preparing".equals(local) && ("ready".equals(g.optString("state")) || "downloaded".equals(g.optString("state")))) {
+            if (("preparing".equals(local) || "waiting_for_playback".equals(local)) && ("ready".equals(g.optString("state")) || "downloaded".equals(g.optString("state")))) {
                 v.put("state", "queued");
                 v.put("bytes", g.optLong("bytes"));
                 db.w().update("dl", v, "gid=?", new String[]{String.valueOf(gid)});
                 enqueue(gid, 0);
+            } else if (waitingForPlayback(g) && ("preparing".equals(local) || "waiting_for_playback".equals(local) || "queued".equals(local))) {
+                v.put("state", "waiting_for_playback");
+                db.w().update("dl", v, "gid=?", new String[]{String.valueOf(gid)});
             } else if (v.size() > 0) db.w().update("dl", v, "gid=?", new String[]{String.valueOf(gid)});
         }
         Unlock.rearmIfNeeded(app);
