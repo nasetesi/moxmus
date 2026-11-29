@@ -438,7 +438,7 @@ def create_share_code(admin, body: dict, base_url: str = "", invite_id=None, ema
         except (TypeError, ValueError):
             return d
     limits = {
-        "max_quality": body.get("max_quality") or "1080p",
+        "max_quality": (str(body.get("max_quality") or "1080p").lower() if str(body.get("max_quality") or "1080p").lower() in QUALITIES else "1080p"),
         "max_streams": _int(body.get("max_streams"), 2, 1, 20),
         "max_streams_per_user": _int(body.get("max_streams_per_user"), 1, 1, 10),
         "max_mbps": _int(body.get("max_mbps"), 20, 1, 1000),
@@ -650,8 +650,11 @@ def accept_share(admin, body: dict):
     link = (body.get("link") or "").strip()
     expect_fp = (body.get("expect_fp") or "").strip().upper()
     source = (body.get("source") or "").strip().lower()
-    if link and not url:
-        url, lcode, lfp = _parse_share_link(link)
+    if link:
+        # 2.7.3: parse the link even when the page also sends the address (the Accept click sends both; 2.7.2 and before
+        # skipped the link then, had no code, and answered "Paste the share link ...")
+        purl, lcode, lfp = _parse_share_link(link)
+        url = url or purl
         code = code or lcode
         expect_fp = expect_fp or lfp.upper()
         source = source or "link"
@@ -853,6 +856,10 @@ def fed_item(peer, item_id: int) -> dict:
     # 2.7.1: cast, directors, writers and similar titles for the other server's details page. Names only (no photos or
     # person pages cross servers); similar titles are this library's item ids, which the other server maps to its copy.
     out.update(_credits_for_peer(dict(it)))
+    try:
+        out["play"] = play_offer(dict(it), dict(_grant(peer["id"], it["library_id"]) or {}))
+    except Exception:
+        log.debug("play offer", exc_info=True)
     return out
 
 
@@ -867,7 +874,10 @@ def _credits_for_peer(it: dict) -> dict:
         fp = CREDIT_PROVIDERS.get("people")
         if fp:
             pp = fp(it) or {}
-            out["cast"] = [{"name": str(x["name"])[:120], "character": (str(x.get("character"))[:120] if x.get("character") else None)}
+            # 2.7.2: "pid" + "photo" let the other server ask for the picture (signed) without any person page
+            out["cast"] = [{"name": str(x["name"])[:120], "character": (str(x.get("character"))[:120] if x.get("character") else None),
+                            "pid": (int(x["id"]) if x.get("id") is not None and x.get("has_photo") else None),
+                            "photo": bool(x.get("has_photo") and x.get("id") is not None)}
                            for x in (pp.get("cast") or [])[:20] if x.get("name")]
             out["directors"] = [{"name": str(x["name"])[:120]} for x in (pp.get("directors") or [])[:6] if x.get("name")]
             out["writers"] = [{"name": str(x["name"])[:120]} for x in (pp.get("writers") or [])[:6] if x.get("name")]
@@ -889,6 +899,7 @@ def _grant_ok_item(x) -> bool:
 
 _extras = {}               # (peer_id, remote_item_id) -> (fetched_at, data)
 EXTRAS_TTL = 6 * 3600
+PLAY_TTL = 60
 
 
 def remote_extras(ri: dict) -> dict:
@@ -900,7 +911,8 @@ def remote_extras(ri: dict) -> dict:
         return {}
     key = (peer["id"], int(ri["remote_item_id"]))
     hit = _extras.get(key)
-    if hit and time.time() - hit[0] < EXTRAS_TTL:
+    # credits keep for hours; the play offer follows the sharing server's grant (Edit share), so it is re-asked each minute
+    if hit and time.time() - hit[0] < (PLAY_TTL if hit[1].get("play") is not None else EXTRAS_TTL):
         return hit[1]
     try:
         _st, data, _h = call(peer["url"], "GET", "/api/fed/items/%d" % int(ri["remote_item_id"]), timeout=4)
@@ -912,17 +924,46 @@ def remote_extras(ri: dict) -> dict:
     for k in ("cast", "directors", "writers"):
         for x in (data.get(k) or [])[:20]:
             if isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"].strip():
-                clean[k].append({"name": x["name"][:120], "character": (x.get("character") or None)
-                                 if isinstance(x.get("character"), str) else None})
+                ent = {"name": x["name"][:120], "character": (x.get("character") or None)
+                       if isinstance(x.get("character"), str) else None}
+                if k == "cast":
+                    try:
+                        ent["pid"] = int(x["pid"]) if x.get("photo") and x.get("pid") is not None else None
+                    except (TypeError, ValueError):
+                        ent["pid"] = None
+                clean[k].append(ent)
     for x in (data.get("similar") or [])[:20]:
         try:
             clean["similar"].append({"id": int(x["id"]), "reason": str(x.get("reason") or "")[:80]})
         except (KeyError, TypeError, ValueError):
             continue
+    clean["play"] = _clean_offer(data.get("play"))
     if len(_extras) > 2000:
         _extras.clear()
     _extras[key] = (time.time(), clean)
     return clean
+
+
+def _clean_offer(o):
+    """The other server's play offer, checked: only known quality names, flags and short strings. None when absent
+    (an older server) so the viewer keeps its default list."""
+    if not isinstance(o, dict):
+        return None
+    ok_std = [p for p in ("1080p", "720p", "480p", "360p")]
+    out = {"profiles": [p for p in (o.get("profiles") or []) if p in ok_std],
+           "hires": [p for p in (o.get("hires") or []) if p in ("2160p", "1440p")],
+           "remux": bool(o.get("remux")),
+           "remux_codec": o.get("remux_codec") if o.get("remux_codec") in ("h264", "hevc") else "",
+           "hdr": str(o.get("hdr") or "")[:24], "hires_kbps": {}}
+    for k, v in (o.get("hires_kbps") or {}).items() if isinstance(o.get("hires_kbps"), dict) else []:
+        if k in out["hires"] and isinstance(v, dict):
+            try:
+                out["hires_kbps"][k] = {"h264": int(v.get("h264") or 0), "hevc": int(v.get("hevc") or 0)}
+            except (TypeError, ValueError):
+                pass
+    if not out["remux"]:
+        out["remux_codec"] = ""
+    return out
 
 
 def _hello_identity(peer):
@@ -1061,6 +1102,58 @@ def fed_thumb(peer, name: str):
             from fastapi.responses import FileResponse
             return FileResponse(str(pth), media_type="image/jpeg" if name.endswith((".jpg", ".jpeg")) else "image/png")
     raise HTTPException(404)
+
+
+def fed_person_photo(peer, person_id: int):
+    """A: a cast member's photo for a signed-in peer, only for people in titles of libraries shared with that peer."""
+    from fastapi.responses import FileResponse
+    ok = db.row("SELECT 1 FROM movie_cast c JOIN items i ON i.tmdb_id=c.tmdb_id "
+                "JOIN peer_grants g ON g.library_id=i.library_id AND g.peer_id=? WHERE c.person_id=? LIMIT 1",
+                (peer["id"], int(person_id)))
+    if not ok:
+        raise HTTPException(404)
+    from . import tmdb
+    row = db.row("SELECT photo FROM people WHERE id=?", (int(person_id),))
+    name = row and row["photo"]
+    if not (name and (config.THUMB_DIR / name).is_file()):
+        name = tmdb.person_photo(int(person_id)) if settings.tmdb_enabled() else None
+    if not name or not (config.THUMB_DIR / name).is_file():
+        raise HTTPException(404)
+    return FileResponse(str(config.THUMB_DIR / name), media_type="image/jpeg",
+                        headers={"Cache-Control": "private, max-age=604800"})
+
+
+_photo_miss = {}           # (peer_id, person_id) -> time of the last failed fetch
+PHOTO_TTL = 30 * 86400
+
+
+def remote_person_photo(peer_id: int, person_id: int):
+    """B: the path of a cached cast photo from the sharing server (fetched once with the signed call, kept 30 days),
+    or None. Never raises for an offline sharer or an older version that has no photos."""
+    peer = db.row("SELECT * FROM peers WHERE id=?", (int(peer_id),))
+    if not peer or peer["status"] != "active" or not peer.get("url"):
+        return None
+    if not db.row("SELECT 1 FROM remote_libraries WHERE peer_id=? LIMIT 1", (peer["id"],)):
+        return None
+    folder = config.DATA_DIR / "peer-people"
+    path = folder / ("%d-%d.jpg" % (int(peer_id), int(person_id)))
+    if path.is_file() and time.time() - path.stat().st_mtime < PHOTO_TTL:
+        return path
+    if time.time() - _photo_miss.get((peer["id"], int(person_id)), 0) < 600:
+        return path if path.is_file() else None
+    try:
+        _st, data, _h = call(peer["url"], "GET", "/api/fed/people/%d/photo" % int(person_id), timeout=8)
+    except Exception:
+        _photo_miss[(peer["id"], int(person_id))] = time.time()
+        return path if path.is_file() else None
+    if not isinstance(data, (bytes, bytearray)) or not data[:3] == b"\xff\xd8\xff" or len(data) > 2_000_000:
+        _photo_miss[(peer["id"], int(person_id))] = time.time()
+        return path if path.is_file() else None
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(bytes(data))
+    tmp.replace(path)
+    return path
 
 
 def _cache_art(peer, name):
@@ -1456,9 +1549,39 @@ def _kbps(base):
     return vk + ak
 
 
-def _cap_profile(grant, profile: str) -> str:
-    """The quality a peer may get: not above the grant's max quality, and whose nominal bitrate fits max_mbps (2.7).
-    Returns a transcode profile name, or 'remux' (original quality, no transcode)."""
+def _real_kbps(it, base, vc=""):
+    """Video + audio kbps a transcode of this profile really uses (the source caps the high-res and now every
+    profile); the nominal profile rate when the item is unknown."""
+    from . import transcode as tc
+    if not it:
+        return _kbps(base)
+    return tc.video_kbps(it, base, vc == "hevc") + tc.PROFILES.get(base, tc.PROFILES["720p"])[2]
+
+
+def _remux_allowed(grant, it, cap_base, orig_ok) -> bool:
+    """2.7.3: the original (no re-encode) may be sent when the file can be remuxed, its keyframe plan is ready, and
+    either the grant allows original quality or the file already fits the grant's quality and rate."""
+    from . import transcode as tc
+    if not it or not tc.remux_ready(it):
+        return False
+    if orig_ok:
+        return True
+    if not tc.source_fits_cap(it, cap_base):
+        return False
+    try:
+        mbps = float(grant.get("max_mbps") or 0)
+    except (TypeError, ValueError):
+        mbps = 0
+    src = int((it.get("bitrate") or 0) / 1000)
+    return mbps <= 0 or (src > 0 and src <= mbps * 1000)
+
+
+def _cap_profile(grant, profile: str, it=None) -> str:
+    """The quality a peer may get: not above the grant's max quality, and whose bitrate fits max_mbps (2.7).
+    Returns a transcode profile name, or 'remux' (original quality, no transcode).
+    2.7.3: with the item, 'remux' is only returned when it can really be remuxed and the grant allows it (a file that
+    already fits the grant's quality counts), and the rate check uses the real, source-capped bitrate (2.7.2 compared
+    the nominal 25 Mbit/s of 4K with a 20 Mbit/s limit and quietly served 1440p to a server allowed 4K)."""
     from . import transcode as tc
     want = (profile or "1080p").lower()
     base, _, vc = want.partition(".")
@@ -1470,12 +1593,12 @@ def _cap_profile(grant, profile: str) -> str:
     if base == "4k":
         base = "2160p"
     if base in ("original", "direct", "remux"):
-        if orig_ok:
+        if _remux_allowed(grant, it, cap_base, orig_ok) if it else orig_ok:
             return "remux"
-        base, vc = cap_base, ""
+        base, vc = ("1080p" if orig_ok else cap_base), ""
     if not grant.get("allow_transcode"):
-        # nothing may be re-encoded: only the original, and only when the grant allows original quality
-        if orig_ok:
+        # nothing may be re-encoded: only the original, and only when it is allowed
+        if (_remux_allowed(grant, it, cap_base, orig_ok) if it else orig_ok):
             return "remux"
         raise HTTPException(409, "This server only shares originals, and this title's quality is capped")
     if base == "audio":
@@ -1490,11 +1613,55 @@ def _cap_profile(grant, profile: str) -> str:
         mbps = 0
     if mbps > 0:
         i = LADDER.index(base)
-        while i < len(LADDER) - 1 and _kbps(LADDER[i]) > mbps * 1000:
+        cur_vc = vc if (vc == "hevc" and tc.valid_profile(base + ".hevc")) else ""
+        while i < len(LADDER) - 1 and _real_kbps(it, LADDER[i], cur_vc) > mbps * 1000:
             i += 1
+            cur_vc = ""
         if LADDER[i] != base:
             base, vc = LADDER[i], ""
     return base + ("." + vc if vc == "hevc" and tc.valid_profile(base + ".hevc") else "")
+
+
+def play_offer(it, grant) -> dict:
+    """2.7.3: what this server will actually give a peer for this title (the viewing server shows exactly this):
+    the normal qualities up to the grant's cap, 2K / 4K when the grant allows them and this server has the hardware,
+    and the original (remux) when allowed. 2.7.2 showed a fixed 1080p / 720p / 480p list whatever the grant said."""
+    from . import transcode as tc, hwaccel
+    out = {"profiles": [], "hires": [], "remux": False, "remux_codec": "", "hdr": "", "hires_kbps": {}}
+    if not it or it.get("media_type") != "video":
+        return out
+    cap = (grant.get("max_quality") or "1080p").lower()
+    orig_ok = cap in ("original", "4k")
+    cap_base = "2160p" if orig_ok else cap.partition(".")[0]
+    if cap_base not in LADDER:
+        cap_base = "1080p"
+    try:
+        mbps = float(grant.get("max_mbps") or 0)
+    except (TypeError, ValueError):
+        mbps = 0
+    ranked = lambda b: QUALITY_RANK.get(b, 0) <= QUALITY_RANK.get(cap_base, 3)
+    fits = lambda b, vc="": mbps <= 0 or _real_kbps(it, b, vc) <= mbps * 1000
+    src_h = it.get("height") or 0
+    if grant.get("allow_transcode"):
+        out["profiles"] = [p for p, (h, _v, _a) in tc.PROFILES.items()
+                           if p != "audio" and p not in tc.HIRES and h <= max(src_h, 360) and ranked(p) and fits(p)] or []
+        if not out["profiles"] and ranked("480p"):
+            out["profiles"] = ["480p"]
+        try:
+            hw = bool(hwaccel.active()[0])
+        except Exception:
+            hw = False
+        if hw:
+            out["hires"] = [p for p in tc.HIRES if tc.hires_ok(it, p) and ranked(p) and (fits(p) or fits(p, "hevc"))]
+            out["hires_kbps"] = {p: {"h264": tc.video_kbps(it, p), "hevc": tc.video_kbps(it, p, True)} for p in out["hires"]}
+        try:
+            out["hdr"] = tc.hdr_info(it) or ""
+        except Exception:
+            out["hdr"] = ""
+    if _remux_allowed(grant, it, cap_base, orig_ok):
+        out["remux"] = True
+        out["remux_codec"] = tc.remux_codec(it)
+    return out
 
 
 def _tkey() -> bytes:
@@ -1594,7 +1761,7 @@ def issue_ticket(peer, body: dict) -> dict:
         raise
     except Exception:
         log.exception("peers_blocked")
-    profile = _cap_profile(grant, body.get("profile") or "1080p")
+    profile = _cap_profile(grant, body.get("profile") or "1080p", dict(it))
     now = int(time.time())
     jti = secrets.token_hex(8)
     payload = {"p": peer["id"], "i": item_id, "pr": profile, "ru": remote_user, "d": display, "e": now + TICKET_TTL,
@@ -1674,10 +1841,46 @@ def play_index(tok: str, request: Request):
     need_init = transcode.split_profile(t["profile"])[1] == "hevc" or (
         t["profile"] == "remux" and transcode.remux_codec(it) == "hevc")
     init = ("init.mp4?audio=0") if need_init else None
-    text = transcode.playlist(it, "?audio=0", None, init)
+    # 2.7.3: an H.264 remux is cut at the file's real keyframes, so the playlist must list those cut points. It used
+    # to list even 2-second pieces, so the viewer asked for segments the remux never made (fragLoadError after ~2 s).
+    bounds = transcode.remux_bounds(it) if (t["profile"] == "remux" and not need_init) else None
+    text = transcode.playlist(it, "?audio=0", bounds, init)
     text = _rewrite_playlist(text, "/api/fed/play/%s/" % tok)
     return PlainTextResponse(text, media_type="application/vnd.apple.mpegurl",
                              headers=_play_cors(request, no_store=True))
+
+
+def play_status(tok: str, request: Request):
+    """2.7.3: what this server is doing for one shared stream, for the viewing server's player overlay: the server's name,
+    whether it is a remux or a transcode (and the quality), the encoder actually in use (the video card or software),
+    and this server's own load. It starts nothing: a stream that has not begun yet just reports the plan."""
+    from . import transcode as tc, sysstat
+    t = get_ticket(tok)
+    prof = t["profile"]
+    pid = _peer_player(t["peer_id"], t.get("remote_user"), t.get("jti"))
+    sess = None
+    with tc._slock:
+        for x in tc._sessions.values():
+            if getattr(x, "player_id", "") == pid and x.item.get("id") == t["item_id"]:
+                sess = x
+                break
+    mode = "remux" if prof == "remux" else "transcode"
+    enc = None
+    if sess is not None:
+        enc = "copy" if mode == "remux" else (getattr(sess, "encoder", None) or "cpu")
+    elif mode == "remux":
+        enc = "copy"
+    try:
+        snap = sysstat.status()
+    except Exception:
+        snap = {}
+    hw = dict(snap.get("hw") or {})
+    out = {"ok": True, "server": server_name(), "version": __version__, "mode": mode, "profile": prof,
+           "encoder": enc, "running": bool(sess is not None and sess.running()),
+           "hw": {k: hw.get(k) for k in ("method", "label", "name", "mode", "streams")},
+           "cpu": snap.get("cpu"), "ncpu": snap.get("ncpu"),
+           "mem": {"used": (snap.get("mem") or {}).get("used", 0), "total": (snap.get("mem") or {}).get("total", 0)}}
+    return JSONResponse(out, headers=_play_cors(request, no_store=True))
 
 
 def _rewrite_playlist(text: str, prefix: str) -> str:
@@ -1778,6 +1981,10 @@ def start_remote_play(user, local_item_id: int, profile: str, request: Request, 
     if urlparse(peer["url"]).scheme == "http" and not is_lan_host(urlparse(peer["url"]).hostname or ""):
         use_proxy = True
     a_path = data.get("path") or ("/api/fed/play/%s/index.m3u8" % ticket)
+    with _ticket_lock:      # 2.7.3: so the player overlay can ask the sharing server what it is doing for this stream
+        _tickets["last:%s:%s" % (user["id"], int(local_item_id))] = {
+            "base": peer["url"].rstrip("/") + a_path.rsplit("/", 1)[0], "peer_id": peer["id"], "peer_name": peer.get("name"),
+            "profile": data.get("profile") or profile, "exp": int(time.time()) + TICKET_TTL}
     if use_proxy:
         src = "/api/sharing/proxy/%s/index.m3u8" % ticket
         # remember how to reach A
@@ -1788,6 +1995,25 @@ def start_remote_play(user, local_item_id: int, profile: str, request: Request, 
         src = peer["url"].rstrip("/") + a_path
     return {"src": src, "ticket": ticket, "proxy": use_proxy, "profile": data.get("profile") or profile,
             "peer_name": peer.get("name")}
+
+
+def remote_stream_status(user, item_id: int) -> dict:
+    """2.7.3: the viewing side of the player overlay for a shared title: who is sharing it and what that server is doing
+    for this stream (asked of the sharing server with the stream's own ticket; older servers have no answer)."""
+    with _ticket_lock:
+        meta = _tickets.get("last:%s:%s" % (user["id"], int(item_id)))
+    if not meta or meta["exp"] < time.time():
+        return {"shared": True, "peer_name": None, "remote": None}
+    out = {"shared": True, "peer_name": meta.get("peer_name"), "profile": meta.get("profile"), "remote": None}
+    req = urllib.request.Request(meta["base"] + "/status.json", headers={"User-Agent": "Movinite/%s" % __version__, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            d = json.loads(resp.read().decode())
+        if isinstance(d, dict) and d.get("ok"):
+            out["remote"] = d
+    except Exception:
+        pass
+    return out
 
 
 def proxy_part(ticket: str, name: str, request: Request):

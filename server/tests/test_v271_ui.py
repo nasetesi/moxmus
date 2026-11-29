@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -54,7 +55,10 @@ clip = media / "heat.mp4"
 subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast",
                 "-c:a", "aac", "-movflags", "+faststart", str(clip)], check=True)
-(media / "casino.mp4").write_bytes(clip.read_bytes())
+# Casino has a keyframe every second, so a remux plan can be made for it (2.7.3 remux test)
+subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-g", "24",
+                "-c:a", "aac", "-movflags", "+faststart", str(media / "casino.mp4")], check=True)
 (media / "ran.mp4").write_bytes(clip.read_bytes())
 (media / "own.mp4").write_bytes(clip.read_bytes())
 
@@ -77,6 +81,11 @@ with db.tx() as c:
     c.execute("INSERT INTO movie_cast(tmdb_id, person_id, character, ord) VALUES(949,1,'Vincent Hanna',0),(949,2,'Neil McCauley',1)")
     c.execute("INSERT INTO movie_crew(tmdb_id, person_id, job) VALUES(949,3,'director')")
     c.execute("INSERT INTO movie_recs(tmdb_id, rec_id, rank) VALUES(949,524,0)")
+    # 2.7.2: Al Pacino has a cached photo (no TMDB needed); Robert De Niro has none
+    from app import config as _cfg
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x336699:s=64x96", "-frames:v", "1",
+                    str(_cfg.THUMB_DIR / ("a" * 40 + ".jpg"))], check=True)
+    c.execute("UPDATE people SET profile_path='/pacino.jpg', photo=? WHERE id=1", ("a" * 40 + ".jpg",))
     for tid, t in ((949, "Heat"), (524, "Casino")):
         c.execute("INSERT OR IGNORE INTO metadata(kind, tmdb_id, title, year, fetched_at) VALUES('movie',?,?,1995,?)", (tid, t, now))
 try:
@@ -105,7 +114,8 @@ child_b = r"""
 import os, sys, time
 os.environ["MS_DATA_DIR"] = %r
 sys.path.insert(0, %r)
-from app import auth, db, keys, server, settings
+from app import auth, db, keys, server, settings, fed
+fed.check_link_url = lambda u: fed.check_peer_url(u, typed_by_admin=True)   # test servers talk plain http on 127.0.0.1
 db.migrate(); keys.ensure()
 auth.create_user("admin", "TestPass14!", is_admin=True)
 settings.put("server_name", "Harbor")
@@ -185,11 +195,24 @@ with sync_playwright() as pw:
     check(page.locator(".cast-strip a.person").count() == 0, "cast chips do not link to person pages")
     check("Casino" in page.inner_text(".strip.sim"), "similar movies show on a shared movie")
     check("Michael Mann" in page.inner_text(".credits-line"), "director shows")
-    page.click("#more")
-    menu = page.text_content("#more-menu")
-    check(page.locator("#more-menu .mi").count() >= 0 and all(x not in menu for x in ("Fix match", "Home rows", "+ Tag", "Artwork settings", "File info", "Download file")),
-          "the ... menu hides Fix match, Home rows, + Tag, Artwork settings (menu: %s)" % menu.replace("\n", " | ")[:120])
-    page.keyboard.press("Escape")
+    # 2.7.2: a shared title has nothing left for the "..." menu, so the button is not shown (2.7.1 showed an empty box)
+    check(page.locator("#more").count() == 0 and page.locator("#more-menu").count() == 0,
+          "a shared title shows no empty '...' menu")
+    check(page.locator("#watched").count() == 1, "the shared title still has Mark watched")
+    page.wait_for_function("document.querySelectorAll('.cast-strip img').length >= 1", timeout=10000)
+    page.wait_for_function("(function(){var i=document.querySelector('.cast-strip img'); return i && i.complete && i.naturalWidth>0;})()", timeout=10000)
+    chips = page.locator(".cast-strip .person")
+    check(chips.count() == 2 and chips.nth(0).locator("img").count() == 1 and chips.nth(1).locator("img").count() == 0,
+          "cast shows Al Pacino's picture, and initials for the one without a photo")
+    check(page.locator(".cast-strip img").first.get_attribute("src").startswith("/api/sharing/people/"),
+          "the picture comes through this server (%s)" % page.locator(".cast-strip img").first.get_attribute("src")[:50])
+    try:
+        urllib.request.urlopen(A + "/api/fed/people/1/photo", timeout=5)
+        direct = 200
+    except urllib.error.HTTPError as e:
+        direct = e.code
+    check(direct in (401, 403), "the sharing server will not give a cast photo to an unsigned caller (%s)" % direct)
+    page.evaluate("document.querySelector('#view').scrollTo && 0")
     page.screenshot(path=str(SHOTS / "shared-movie.png"))
     page.click("#play")
     try:
@@ -221,6 +244,131 @@ with sync_playwright() as pw:
     check(db.row("SELECT COUNT(*) n FROM activity WHERE kind='share_play'")["n"] >= 1, "the sharing server logged a share_play")
     page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
 
+    # 2.7.2: the real-world path. Between two https servers the browser talks to the sharing server directly (no relay),
+    # which is a cross-origin request. 2.7.1 asked hls.js for credentialed requests, the sharing server answers with
+    # "Access-Control-Allow-Origin: *", so the browser refused every playlist ("Network error, retrying").
+    print("recipient server: direct (not relayed) playback, a cross-origin stream")
+    import sqlite3
+    cx = sqlite3.connect(TMP + "/data-b/media-server.db")
+    cx.execute("UPDATE peers SET proxy=0")
+    cx.commit(); cx.close()
+    pre_reqs = len(reqs)
+    segs_ok = []
+    page.on("response", lambda r: segs_ok.append(r.url) if (r.status == 200 and r.url.startswith(A + "/api/fed/play/") and ".ts" in r.url) else None)
+    page.goto(B + "/#/item/%d" % heat["id"])
+    page.wait_for_selector("#play", timeout=15000)
+    page.click("#play")
+    page.wait_for_selector("#player:not(.hidden)", timeout=10000)
+    try:
+        page.wait_for_function("(function(){var v=document.querySelector('#video'); return v && (v.readyState>=2 || v.currentTime>0);})()", timeout=30000)
+        played2 = True
+    except Exception:
+        played2 = False
+    new_reqs = reqs[pre_reqs:]
+    check(any(r.startswith(A + "/api/fed/play/") and r.endswith("index.m3u8") for r in new_reqs) and not any("/api/sharing/proxy/" in r for r in new_reqs),
+          "this play went straight to the sharing server (no relay)")
+    check(len(segs_ok) >= 1, "the browser downloaded video segments from the sharing server (%d)" % len(segs_ok))
+    check(played2, "direct cross-origin playback has data (no 'Network error, retrying')")
+    if not played2:
+        print("    status:", page.inner_text("#pl-status")[:80] if page.locator("#pl-status").count() else "?")
+        for d in dbg[-10:]:
+            print("    debug:", d)
+    page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+
+    # 2.7.3: the quality list on a shared title comes from what the sharing server offers for that title and grant
+    # (2.7.2 and before showed a fixed 1080p / 720p / 480p list, so a 4K grant never showed a 4K or an Original option).
+    print("recipient server: the quality list follows the grant (4K, original)")
+    from app import hwaccel as _hw, transcode as _tc
+    peer_id = db.row("SELECT id FROM peers")["id"]
+    st = (media / "casino.mp4").stat()
+    with db.tx() as c:
+        c.execute("UPDATE items SET container='mov,mp4,m4a,3gp,3g2,mj2', pix_fmt='yuv420p', bitrate=800000, mtime=? WHERE title='Casino'", (int(st.st_mtime),))
+        c.execute("UPDATE items SET vcodec='hevc', width=3840, height=2160, bitrate=18000000 WHERE title='Ran'")
+    cas = dict(db.row("SELECT * FROM items WHERE title='Casino'"))
+    from app import preload as _pre
+    _busy, _pre.busy = _pre.busy, (lambda: False)          # the earlier play in this test would make the idle job wait
+    plan = _tc.remux_bounds(cas, probe=True)
+    _pre.busy = _busy
+    check(bool(plan), "the sharing server has a keyframe plan for Casino (remux ready)")
+    real_active = _hw.active
+    _hw.active = lambda: (True, "/dev/dri/renderD128")      # pretend this server has a GPU
+    grants = [{"library_id": g["library_id"]} for g in db.rows("SELECT library_id FROM peer_grants")]
+    for g in grants:
+        if g["library_id"] == LIB_C:
+            g["max_quality"] = "original"
+    api(A, "/api/sharing/peers/%d/grants" % peer_id, "PUT", {"grants": grants}, cja)
+    check(db.row("SELECT max_quality FROM peer_grants WHERE library_id=?", (LIB_C,))["max_quality"] == "original", "the share to the other server now allows original quality")
+    ran = next(i for i in api(B_API, "/api/libraries/%d/items" % next(l for l in api(B_API, "/api/libraries", cj=cjb) if l["id"] < 0 and l["name"] == "Classics")["id"], cj=cjb)["items"] if i["title"] == "Ran")
+    pbr = api(B_API, "/api/items/%d" % ran["id"], cj=cjb)["playback"]
+    check(pbr["hires"] == ["2160p", "1440p"], "the other server's details list 4K and 2K for a 4K title (%s)" % pbr["hires"])
+    page.goto(B + "/#/item/%d" % ran["id"])
+    page.wait_for_selector("#play", timeout=15000)
+    page.click("#play")
+    page.wait_for_selector("#player:not(.hidden)", timeout=10000)
+    opts = page.eval_on_selector_all("#pl-quality option", "els => els.map(e => e.textContent.trim())")
+    check(any("4K" in o or "2160" in o for o in opts) and any("2K" in o or "1440" in o for o in opts), "the quality list has 4K and 2K for a shared 4K title (%s)" % opts)
+    page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+    _hw.active = real_active
+    cas_b = next(i for i in api(B_API, "/api/libraries/%d/items" % mv["id"], cj=cjb)["items"] if i["title"] == "Casino")
+    pbc = api(B_API, "/api/items/%d" % cas_b["id"], cj=cjb)["playback"]
+    check(pbc["remux"] is True and pbc["remux_codec"] == "h264" and not pbc["hires"], "a web-playable film that fits the grant offers Original (remux), no 4K (%s)" % {k: pbc[k] for k in ("remux", "hires")})
+    page.goto(B + "/#/item/%d" % cas_b["id"])
+    page.wait_for_selector("#play", timeout=15000)
+    segs3 = []
+    page.on("response", lambda r: segs3.append(r.url) if (r.status == 200 and ("/api/fed/play/" in r.url or "/api/sharing/proxy/" in r.url) and (".ts" in r.url or ".m4s" in r.url or "init.mp4" in r.url)) else None)
+    page.click("#play")
+    page.wait_for_selector("#player:not(.hidden)", timeout=10000)
+    opts = page.eval_on_selector_all("#pl-quality option", "els => els.map(e => e.textContent.trim())")
+    check(any("remux" in o.lower() for o in opts), "the quality list has Original (remux) for a shared title (%s)" % opts)
+    try:
+        page.wait_for_function("(function(){var v=document.querySelector('#video'); return v && (v.readyState>=2 || v.currentTime>0);})()", timeout=30000)
+        rp = True
+    except Exception:
+        rp = False
+    prof = db.row("SELECT profile FROM peer_streams WHERE item_id=? ORDER BY started_at DESC LIMIT 1", (cas["id"],))
+    check(rp and prof and prof["profile"] == "remux", "the shared title plays as a remux, the video is not re-encoded (%s)" % (prof["profile"] if prof else None))
+    check(len(segs3) >= 1, "the remux's segments came from the sharing server (%d)" % len(segs3))
+    page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+
+    # 2.7.3: the player overlay on a shared title names the sharing server and shows ITS encoder, not this server's
+    page.goto(B + "/#/item/%d" % cas_b["id"])
+    page.wait_for_selector("#play", timeout=15000)
+    page.click("#play")
+    page.wait_for_selector("#player:not(.hidden)", timeout=10000)
+    try:
+        page.wait_for_function("(function(){var v=document.querySelector('#video'); return v && (v.readyState>=2 || v.currentTime>0);})()", timeout=30000)
+        page.wait_for_function("(function(){var e=document.querySelector('#pl-ss'); return e && /Shared from/.test(e.textContent) && /Copy/.test(e.textContent);})()", timeout=20000)
+        ov = True
+    except Exception:
+        ov = False
+    txt = page.evaluate("document.querySelector('#pl-ss') ? document.querySelector('#pl-ss').textContent.replace(/\\s+/g,' ') : ''")
+    check(ov, "the overlay says it is shared and shows the sharing server's encoder (%s)" % txt[:110])
+    check("North" in txt and "Remux" in txt and "no re-encode" in txt, "it names the sharing server (North), Remux, and no re-encode")
+    api_st = page.evaluate("fetch('/api/sharing/stream-status/%d').then(r => r.json())" % cas_b["id"])
+    check(api_st.get("peer_name") == "North" and (api_st.get("remote") or {}).get("mode") == "remux" and (api_st["remote"].get("encoder") == "copy"),
+          "the status answer carries the sharing server's report (%s)" % {k: (api_st.get("remote") or {}).get(k) for k in ("server", "mode", "encoder")})
+    time.sleep(7)                                                    # the 20 s clip must keep playing as a remux (no fallback)
+    still = page.evaluate("[document.getElementById('pl-quality').value, document.getElementById('toast').textContent, document.getElementById('video').currentTime]")
+    check(still[0] == "remux" and "Switching" not in still[1] and still[2] > 3, "the shared remux keeps playing past the first segments (%s)" % still)
+    page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+
+    # the same remux through this server's relay (a plain-http partner): the fMP4 init segment must resolve there too
+    cx = sqlite3.connect(TMP + "/data-b/media-server.db")
+    cx.execute("UPDATE peers SET proxy=1")
+    cx.commit(); cx.close()
+    n_before = len(segs3)
+    page.goto(B + "/#/item/%d" % cas_b["id"])
+    page.wait_for_selector("#play", timeout=15000)
+    page.click("#play")
+    page.wait_for_selector("#player:not(.hidden)", timeout=10000)
+    try:
+        page.wait_for_function("(function(){var v=document.querySelector('#video'); return v && (v.readyState>=2 || v.currentTime>0);})()", timeout=30000)
+        rp2 = True
+    except Exception:
+        rp2 = False
+    check(rp2 and any("/api/sharing/proxy/" in u for u in segs3[n_before:]), "the remux also plays through the relay (%d relayed requests)" % len([u for u in segs3[n_before:] if "/api/sharing/proxy/" in u]))
+    page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+
     print("recipient server: the dot, the Sharing page, the Invite dialog")
     page.goto(B + "/#/settings/sharing")
     page.wait_for_selector("[data-remote]", timeout=10000)
@@ -239,6 +387,13 @@ with sync_playwright() as pw:
 
     print("sharing server: Edit share, Account page")
     login(page, A)
+    local_heat = db.row("SELECT id FROM items WHERE title='Heat'")["id"]
+    page.goto(A + "/#/item/%d" % local_heat)
+    page.wait_for_selector("#more", timeout=15000)
+    page.click("#more")
+    check(page.is_visible("#more-menu") and page.locator("#more-menu .mi").count() >= 1 and "File info" in page.text_content("#more-menu"),
+          "an own title still has its '...' menu with items (%s)" % page.text_content("#more-menu").replace("\n", " | ")[:80])
+    page.keyboard.press("Escape")
     page.goto(A + "/#/settings/sharing")
     try:
         page.wait_for_selector("[data-edit]", timeout=10000)
@@ -268,6 +423,44 @@ with sync_playwright() as pw:
     box_bottom = page.evaluate("document.querySelector('.dev-list').getBoundingClientRect().bottom")
     check(n >= 6 and sc[0] > sc[1] and sc[2] == "auto" and box_bottom <= first3 + 12, "3 devices show, the rest scroll in the box (%s rows, %s)" % (n, sc))
     page.screenshot(path=str(SHOTS / "account-bottom.png"), full_page=True)
+    # 2.7.3: Add a shared library from a pasted link. Accept used to send the address but no code ("Paste the share link ...").
+    print("sharing server: Add a shared library by pasting a link, then Accept")
+    from app import fed as _fed
+    _fed.check_link_url = lambda u: _fed.check_peer_url(u, typed_by_admin=True)     # the test servers use plain http
+    lib_b = next(l for l in api(B_API, "/api/libraries", cj=cjb) if l["id"] > 0 and l["name"] == "Harbor Films")
+    mk = api(B_API, "/api/sharing/codes", "POST", {"libraries": [lib_b["id"]], "perms": "stream", "max_quality": "original"}, cjb)
+    check("/#/share/" in mk["link"], "the other server made a link (%s)" % mk["link"][:50])
+    page.goto(A + "/#/settings/sharing")
+    page.wait_for_selector("#share-add", timeout=10000)
+    page.click("#share-add")
+    page.fill("#share-in-link", mk["link"])
+    page.click("#share-preview")
+    page.wait_for_selector("#share-confirm", timeout=10000)
+    check("Harbor" in page.inner_text("#share-prev") and "Harbor Films" in page.inner_text("#share-prev"), "Continue shows who is sharing what (%s)" % page.inner_text("#share-prev").replace("\n", " ")[:80])
+    page.click("#share-confirm")
+    try:
+        page.wait_for_function("document.body.innerText.includes('Libraries added')", timeout=10000)
+        added = True
+    except Exception:
+        added = False
+    check(added, "Accept adds the library (no 'Paste the share link' error)")
+    check(db.row("SELECT COUNT(*) n FROM peers WHERE status='active' AND name='Harbor'")["n"] >= 1, "this server now has the other server as a partner")
+    toasts = page.inner_text("body")
+    check("Paste the share link" not in toasts, "no error toast")
+    # the Create-link panel: Copy link sits beside the link, with a gap (it used to touch the field)
+    page.reload()
+    page.wait_for_selector("#share-make", timeout=10000)
+    page.click("#share-make")
+    page.wait_for_selector("input[name=slib]")
+    qopts = page.eval_on_selector_all("#share-q option", "els => els.map(e => e.value)")
+    check("original" in qopts, "the share link dialog can allow Original / 4K (%s)" % qopts)
+    page.check("input[name=slib]")
+    page.select_option("#share-q", "original")
+    page.click("#share-go")
+    page.wait_for_selector("#share-copy", timeout=10000)
+    lb = page.evaluate("(function(){var a=document.querySelector('#share-link').getBoundingClientRect(), b=document.querySelector('#share-copy').getBoundingClientRect(); return [a.right, b.left, a.top, b.top, a.height, b.height];})()")
+    check(lb[1] - lb[0] >= 6 and abs(lb[2] - lb[3]) < 20, "Copy link is beside the field with a gap (%s px)" % round(lb[1] - lb[0]))
+    page.screenshot(path=str(SHOTS / "share-link.png"))
     check(not errors, "no JavaScript errors in the browser (%s)" % errors[:2])
     br.close()
 

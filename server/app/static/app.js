@@ -696,33 +696,62 @@ function frameStat() {
 }
 // 1.5.4: refresh the frame counter once a second while the controls (and so the pill) are showing
 setInterval(() => { if (P && document.getElementById("player") && document.getElementById("player").classList.contains("ov-on")) renderPlayerStat(); }, 1000);
+// 2.7.3: the overlay's view of a shared stream. `SYS.rd` is the answer from /api/sharing/stream-status (the sharing
+// server's own report). Returns { d, enc, cap, tip }: d has the same shape as the local status so the cells render alike.
+function sharedOverlay(PP) {
+  const rd = SYS.rd && SYS.rdFor === PP.it.id ? SYS.rd : null;
+  const r = rd && rd.remote;
+  const peer = (rd && rd.peer_name) || (r && r.server) || PP.it.peer_name || PP.it.source_name || "another server";
+  const mode = PP.mode;                                  // what this player asked for: direct / remux / a quality
+  let how = mode === "remux" ? "Remux" : mode === "direct" ? "Direct play" : mode ? qualName(mode) : "";
+  if (r && r.mode === "remux") how = "Remux";
+  const gpuOn = !!(r && r.encoder && r.encoder !== "cpu" && r.encoder !== "copy");
+  const label = r && r.hw ? (r.hw.label || "GPU") : "GPU";
+  const gname = r && r.hw ? shortGpuName(r.hw.name) : "";
+  let enc = "";
+  if (r) {
+    if (r.mode === "remux") enc = `<span class="k">Encoder</span><div class="row"><b>Copy</b></div><div class="ss-gpu-name muted">no re-encode</div>`;
+    else if (gpuOn) enc = `<span class="k">Encoder</span><div class="row"><span class="hw-badge" title="${esc(r.hw && r.hw.name || label)}">GPU</span> <b>${esc(label)}</b></div>${gname ? `<div class="ss-gpu-name muted">${esc(gname)}</div>` : ""}`;
+    else if (r.encoder === "cpu") enc = `<span class="k">Encoder</span><div class="row"><b>Software (CPU)</b></div>`;
+    else enc = `<span class="k">Encoder</span><div class="row"><b>${r.hw && r.hw.method ? "GPU ready" : "Software"}</b></div>`;
+  } else enc = `<span class="k">Encoder</span><div class="row"><b>—</b></div>`;
+  const cap = `Shared from ${peer}${how ? " · " + how : ""}`;
+  const tip = r ? `Shared from ${peer}${r.version ? " (v" + r.version + ")" : ""}. That server: CPU ${r.cpu == null ? "?" : Math.round(r.cpu) + "%"}, RAM ${fmtGB(r.mem.used)} of ${fmtGB(r.mem.total)} GB`
+    : `Shared from ${peer}. This is a shared title; the playing server's load is not available (it may need updating).`;
+  const d = r ? { cpu: r.cpu, ncpu: r.ncpu || 1, cores: [], mem: r.mem || { used: 0, total: 0 }, hw: r.hw || {} } : null;
+  return { d, enc, cap, tip };
+}
 function renderPlayerStat() {
   const el = document.getElementById("pl-ss"); if (!el) return;
   if (!P) { el.classList.add("hidden"); return; }
-  const d = SYS.d, fr = frameStat();
+  const fr = frameStat();
+  // 2.7.3: a title shared from another server. The numbers are THAT server's (its load, its video card or software
+  // encoder, remux or transcode and the quality) as it reports them for this stream, not this server's.
+  const shared = P && P.it && P.it.id < 0 ? sharedOverlay(P) : null;
+  const d = shared ? shared.d : SYS.d;
   const showSys = !!(d && ME && ME.show_status && P);
-  if (!showSys && !fr) { el.classList.add("hidden"); return; }
+  if (!showSys && !fr && !shared) { el.classList.add("hidden"); return; }
   if (!showSys) {
     el.className = "pl-ss pl-ss-fr";
-    el.innerHTML = fr.html;
-    el.title = "";
+    el.innerHTML = (shared ? `<span class="k pl-ss-shared" title="${esc(shared.tip)}">${esc(shared.cap)}</span>${fr ? " &nbsp;" : ""}` : "") + (fr ? fr.html : "");
+    el.title = shared ? shared.tip : "";
     el.classList.remove("hidden");
     return;
   }
   const memPct = d.mem.total ? 100 * d.mem.used / d.mem.total : 0;
   const cl = sysLevel(d.cpu, 60, 85), ml = sysLevel(memPct, 75, 90);
   const gpu = !!(d.hw && d.hw.streams);
-  const enc = gpu
+  const enc = shared ? shared.enc : gpu
     ? `<span class="k">Encoder</span><div class="row"><span class="hw-badge" title="${d.hw.streams} stream${d.hw.streams > 1 ? "s" : ""} on the video card (${esc(d.hw.label || "")})">GPU</span></div>`
     : (() => { const t = transcodeLabel(d, { parts: true }); return `<span class="k">Encoder</span><div class="row"><b>${t.main}</b></div>${t.name}`; })();
-  el.className = "pl-ss";
-  const qCap = P && P.cappedTo ? `Auto-capped to ${qualName(P.cappedTo)}` : (P && P.mode ? (P.mode === "direct" ? "Direct play" : P.mode === "remux" ? "Remux" : qualName(P.mode)) : "");
+  el.className = "pl-ss" + (shared ? " pl-ss-sh" : "");
+  const qCap = shared ? shared.cap : P && P.cappedTo ? `Auto-capped to ${qualName(P.cappedTo)}` : (P && P.mode ? (P.mode === "direct" ? "Direct play" : P.mode === "remux" ? "Remux" : qualName(P.mode)) : "");
   el.innerHTML = `<div class="pl-ss-cell"><span class="k">CPU</span><div class="row"><b class="${cl}">${cpuPct(d)}</b></div>${sysBar(d.cpu || 0, cl)}</div>
     <div class="pl-ss-cell"><span class="k">RAM</span><div class="row"><b class="${ml}">${fmtGB(d.mem.used)}/${fmtGB(d.mem.total, 0)} GB</b></div>${sysBar(memPct, ml)}</div>
     <div class="pl-ss-cell">${gpu ? enc : enc}</div>
     <div class="pl-ss-cell">${fr ? fr.cell : `<span class="k">Dropped</span><div class="row"><b>—</b></div>`}</div>
     ${qCap ? `<div class="pl-ss-cap">${qCap}</div>` : ""}`;
-  el.title = `Server CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB${gpu ? ` -- ${d.hw.streams} on the GPU (${d.hw.label || ""})` : ""}`;
+  el.title = shared ? shared.tip : `Server CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB${gpu ? ` -- ${d.hw.streams} on the GPU (${d.hw.label || ""})` : ""}`;
   el.classList.remove("hidden");
 }
 // read-only hook for tests (and a curious admin console): push numbers into the player panel
@@ -797,7 +826,14 @@ async function pollSysstat() {
   clearTimeout(SYS.timer); SYS.timer = null;
   if (!ME || !ME.show_status) { stopSysstat(); return; }
   if (document.hidden) return;   // resumes on visibilitychange
-  try { SYS.d = await api("/api/system/status", { noAuthRedirect: true }); renderSysstat(); }
+  try {
+    SYS.d = await api("/api/system/status", { noAuthRedirect: true });
+    if (P && P.it && P.it.id < 0) {       // 2.7.3: a shared title -> also ask the sharing server what it is doing
+      const id = P.it.id;
+      try { SYS.rd = await api("/api/sharing/stream-status/" + id, { noAuthRedirect: true }); SYS.rdFor = id; } catch (e2) { SYS.rd = null; }
+    } else SYS.rd = null;
+    renderSysstat();
+  }
   catch (e) { if (/admins/.test(e.message)) { ME.show_status = false; stopSysstat(); return; } }
   if (!document.hidden) SYS.timer = setTimeout(pollSysstat, 4000);
 }
@@ -2125,7 +2161,7 @@ async function viewItem(id) {
   const directors = it.directors || [], writers = it.writers || [], cast = it.cast || [], tags = it.tags || [];
   const credLine = isMovie && (directors.length || writers.length) ? `<div class="credits-line">${directors.length ? `<span><span class="muted">Directed by</span> ${directors.map(plink).join(", ")}</span>` : ""}${writers.length ? `<span><span class="muted">Written by</span> ${writers.map(plink).join(", ")}</span>` : ""}</div>` : "";
   const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<${p.id == null ? "span" : "a"} class="person"${p.id == null ? "" : ` href="#/person/${p.id}/${it.library_id}"`} title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
-      <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="/api/people/${p.id}/photo" onerror="this.remove()">` : ""}</div>
+      <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="${p.photo_url ? esc(p.photo_url) : "/api/people/" + p.id + "/photo"}" onerror="this.remove()">` : ""}</div>
       <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</${p.id == null ? "span" : "a"}>`).join("")}</div>`
     : `<div class="empty small">${it.is_remote ? "No cast information from " + esc(it.peer_name || "the other server") + " yet." : it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
   const simHtml = !isMovie ? "" : (it.similar || []).length ? `<div class="strip sim">${it.similar.map(x => cardItem(x, { reason: true })).join("")}</div>`
@@ -2148,7 +2184,8 @@ async function viewItem(id) {
     it.tmdb_url ? ml(esc(it.tmdb_url), "TMDB &#8599;", ' target="_blank" rel="noopener"') : "",
     it.is_remote ? "" : mi("fileinfo", "File info")].filter(Boolean);
   // 1.4.9: the "..." menu (and File info / Download) is for admins only
-  const moreMenu = !ME.is_admin ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
+  // 2.7.2: a shared title has no admin items and often no TMDB link; an empty "..." menu looked broken, so no button then
+  const moreMenu = (!ME.is_admin || !(adminItems.length || userItems.length)) ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
     <div class="more-menu" id="more-menu" role="menu" hidden>${adminItems.length ? `<div class="mh">Admin</div>${adminItems.join("")}<div class="msep"></div>` : ""}${userItems.join("")}</div></div>`;
   const fileInfoDlg = () => modal(`<h2>File info</h2>
     <div style="margin:4px 0 6px">${playChip}${it.match_status === "unmatched" ? ` <span class="chip" title="Fix match -> Automatic to use TMDB again">TMDB off for this title</span>` : ""}</div>
@@ -3291,7 +3328,7 @@ function bindSharing() {
         }});
         const link = r.link || "";
         $("#share-result").innerHTML = `<p>Send this link or the code <b class="share-code">${esc(r.code)}</b></p>
-          <p><input readonly value="${esc(link)}" style="width:100%" id="share-link"><button class="btn" id="share-copy">Copy link</button></p>
+          <div class="share-link-row" style="display:flex;gap:10px;align-items:center;margin:8px 0 12px"><input readonly value="${esc(link)}" style="flex:1;min-width:0" id="share-link"><button class="btn" id="share-copy" style="flex:none">Copy link</button></div>
           <p class="muted">This server's fingerprint is ${esc(r.fingerprint || "")}. The code expires in 48 hours and can be used once.</p>`;
         $("#share-copy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied"); } catch (_) { $("#share-link").select(); } };
       } catch (err) { toast(err.message || "Could not create a link", true); }
@@ -3323,7 +3360,7 @@ function bindSharing() {
         $("#share-confirm").onclick = async () => {
           try {
             await api("/api/sharing/accept", { method: "POST", body: {
-              link: $("#share-in-link").value, url: r.url || $("#share-in-url").value, code: $("#share-in-code").value,
+              link: $("#share-in-link").value, url: r.url || $("#share-in-url").value, code: r.code || $("#share-in-code").value,
               confirm: true, my_url: location.origin
             }});
             toast("Libraries added");
@@ -4613,6 +4650,7 @@ async function playItem(id, startAt, opts) {
   stopAudio();
   if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }   // 1.4.12: another film picked while one plays in picture-in-picture
   P = { it, start: startAt || 0, mode: null, audio: 0, lastSave: 0, triedDirect: false };
+  if (it.id < 0 && ME && ME.show_status) setTimeout(() => { if (P && P.it === it) pollSysstat(); }, 2500);   // 2.7.3: the sharing server's numbers for the overlay
   const pb = it.playback;
   // 2.7.1: a shared title (or an older server) may leave lists out; the player must never throw on that
   if (!Array.isArray(pb.profiles) || !pb.profiles.length) pb.profiles = it.is_remote ? ["1080p", "720p", "480p"] : ["480p"];
@@ -4682,6 +4720,15 @@ async function playItem(id, startAt, opts) {
   UP.reset();
   SK.reset();
   loadMarkers(it);
+}
+
+// 2.7.2: send the login cookie only to this server. A shared title played straight from the other server is a
+// cross-origin request, and that server answers "Access-Control-Allow-Origin: *", which browsers refuse for a
+// credentialed request (the player stuck on "Network error, retrying"). The play ticket in the URL is the credential there.
+function hlsXhrSetup(xhr, url) {
+  let same = true;
+  try { same = new URL(url, location.href).origin === location.origin; } catch (e) { same = true; }
+  xhr.withCredentials = same;
 }
 
 function setStatus(t) {
@@ -4841,7 +4888,7 @@ function startStream(mode, at) {
     const seg = (it.playback && it.playback.seg) || 2;
     const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
     if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: (xhr) => { xhr.withCredentials = true; } });
+      hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
       hls.on(Hls.Events.ERROR, (ev, data) => {
         if (data.fatal) {
           if (P && P.mode === "remux") { fallback("remux failed: " + data.details); return; }
@@ -5528,7 +5575,7 @@ async function loadTrack() {
   if (direct) audio.src = `/api/items/${t.id}/file`;
   else {
     const url = `/api/items/${t.id}/hls/audio/index.m3u8`;
-    if (window.Hls && Hls.isSupported()) { Q.hls = new Hls({ xhrSetup: (x) => { x.withCredentials = true; } }); Q.hls.loadSource(url); Q.hls.attachMedia(audio); }
+    if (window.Hls && Hls.isSupported()) { Q.hls = new Hls({ xhrSetup: hlsXhrSetup }); Q.hls.loadSource(url); Q.hls.attachMedia(audio); }
     else audio.src = url;
   }
   eqResume();

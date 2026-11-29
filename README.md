@@ -135,6 +135,8 @@ On servers with a supported video card, transcoding can run on the GPU.
 | ![Reset password dialog with temporary password, reset link and code, email the link, and type a password](docs/screenshots/2.7.0/web-reset-password.png) | |
 | **Edit what you share with a server (2.7.1)** | **Account page: 3 most recent devices and activity, at the bottom (2.7.1)** |
 | ![Edit sharing with a server: libraries ticked, best quality, streams at once, streams per person, allow transcoding](docs/screenshots/2.7.1/web-edit-share.png) | ![Signed-in devices and My recent activity at the bottom of My account, three rows each](docs/screenshots/2.7.1/web-account-bottom.png) |
+| **Create a share link: Copy link beside the link, Max quality up to Original / 4K (2.7.3)** | |
+| ![Settings: Shared with me and Share libraries with the link, the code and a Copy link button spaced from the field; Max quality set to Original / 4K](docs/screenshots/2.7.3/web-share-link.png) | |
 
 <p>
 <img src="docs/screenshots/phone-home.png" width="200" alt="Phone home">

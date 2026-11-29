@@ -64,6 +64,7 @@ HEVC_KBPS = {"2160p": 16000, "1440p": 8000}
 # output keep the 1.5.3 rule.  Values are the average (-b:v) in kbps; maxrate is 1.25x that and bufsize 2x maxrate.
 MODERN_CODECS = ("hevc", "h265", "av1", "vp9")
 MODERN_FACTOR = 1.8
+NONHIRES_FLOOR_KBPS = {"1080p": 3000, "720p": 1800, "480p": 900, "360p": 500}   # 2.7.3: lowest cap for a small source
 H264_FLOOR_KBPS = {"2160p": 12000, "1440p": 8000}   # 1080p and below already get the full profile rate
 CPU_FALLBACK_BOX = (1920, 1080)   # a 2K/4K H.264 stream that loses the GPU carries on at 1080p on the CPU
 
@@ -95,6 +96,19 @@ def video_kbps(item, base, hevc_out=False, cpu=False):
         if cpu:
             vk = min(vk, PROFILES["1080p"][1])
     return vk
+
+
+def source_cap_kbps(item, base):
+    """2.7.3: the most video kbps a (non-2K/4K) transcode needs: never much more than the file's own rate.
+    A 2 Mbit/s 1080p film used to be re-encoded at about 4 Mbit/s for "1080p" (nominal 8 Mbit/s scaled by the picture
+    height): twice the original for no visible gain, and more to send over a shared link. A GPU encoder needs about
+    1.5x an x264 rate for the same look, and an H.265 / AV1 / VP9 source about 1.8x as H.264; the floor keeps
+    small files watchable. None when the source rate is unknown."""
+    src_kbps = int((item.get("bitrate") or 0) / 1000)
+    if src_kbps <= 0 or base in HIRES:
+        return None
+    modern = (item.get("vcodec") or "").lower() in MODERN_CODECS
+    return max(NONHIRES_FLOOR_KBPS.get(base, 800), int(src_kbps * (MODERN_FACTOR if modern else 1.5)))
 
 
 def is_hires(profile):
@@ -639,6 +653,10 @@ class Session:
                 hk = max(600, int(vk * (src_h / maxh) ** 1.5))
             if box:
                 h, hk = box[1], vk
+            else:
+                cap_k = source_cap_kbps(it, self.base)      # 2.7.3: near the source's own bitrate, never double it
+                if cap_k:
+                    hk = min(hk, cap_k)
             hw = hwaccel.stage_args(self.hw[0], self.hw[1], self.stage, h, hk, self.rot,
                                     width=box[0] if box else None, codec="hevc" if self.hevc else "h264",
                                     hdr=hdr_kind(it), item=it)
@@ -660,6 +678,10 @@ class Session:
             h = min(maxh, src_h) if src_h else maxh
             if src_h and src_h < maxh and not box:
                 vk = max(600, int(vk * (src_h / maxh) ** 1.5))
+            if not box:
+                _ck = source_cap_kbps(it, self.base)      # 2.7.3: near the source's own rate
+                if _ck:
+                    vk = min(vk, _ck)
             ow, oh = hwaccel.output_size(it, h, box, getattr(self, "rot", 0))
             if hw:
                 base_vf = hw[1]
@@ -685,6 +707,10 @@ class Session:
             # scale bitrate down for small sources
             if src_h and src_h < maxh and not box:      # 1.5.4: 2K/4K already sized for the fitted box
                 vk = max(600, int(vk * (src_h / maxh) ** 1.5))
+            if not box:
+                _ck = source_cap_kbps(it, self.base)      # 2.7.3: near the source's own rate
+                if _ck:
+                    vk = min(vk, _ck)
             if box:
                 vf = hwaccel.software_scale(box[1], box[0], hdr=hdr_kind(it), item=it)
             else:

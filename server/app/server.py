@@ -2457,10 +2457,24 @@ def _remote_item_detail(item_id, u):
     # 2.7.1: cast, directors, writers and similar titles come from the sharing server (names only; no person pages)
     out["credits_remote"] = True
     ri = db.row("SELECT * FROM remote_items WHERE id=?", (-item_id,))
-    if ri and online and (ri.get("kind") or "movie") == "movie":
+    ex = {}
+    if ri and online:
         try:
             ex = fed.remote_extras(ri)
-            out["cast"] = [{"id": None, "name": x["name"], "character": x.get("character"), "has_photo": False}
+        except Exception:
+            log.debug("remote extras", exc_info=True)
+            ex = {}
+    # 2.7.3: the sharing server says what this person may play (its grant, its hardware); 2.7.2 showed a fixed list
+    pl = ex.get("play") if ex else None
+    if pl and (pl["profiles"] or pl["hires"] or pl["remux"]):
+        pbk = out["playback"]
+        pbk.update({"profiles": pl["profiles"], "hires": pl["hires"], "hires_kbps": pl["hires_kbps"], "hdr": pl["hdr"],
+                    "remux": pl["remux"], "remux_codec": pl["remux_codec"]})
+    if ri and online and (ri.get("kind") or "movie") == "movie":
+        try:
+            pr = db.row("SELECT peer_id FROM remote_libraries WHERE id=?", (ri["remote_library_id"],))
+            out["cast"] = [{"id": None, "name": x["name"], "character": x.get("character"), "has_photo": bool(x.get("pid") and pr),
+                            "photo_url": ("/api/sharing/people/%d/%d/photo" % (pr["peer_id"], x["pid"])) if (x.get("pid") and pr) else None}
                            for x in ex.get("cast") or []]
             out["directors"] = [{"id": None, "name": x["name"]} for x in ex.get("directors") or []]
             out["writers"] = [{"id": None, "name": x["name"]} for x in ex.get("writers") or []]
@@ -3472,6 +3486,21 @@ async def fed_item(item_id: int, request: Request):
     return fed.fed_item(peer, item_id)
 
 
+@app.get("/api/fed/people/{person_id}/photo")
+async def fed_person_photo(person_id: int, request: Request):
+    peer, _hid, _pub = fed.verify_signed(request, b"", require_peer=True)
+    return fed.fed_person_photo(peer, person_id)
+
+
+@app.get("/api/sharing/people/{peer_id}/{person_id}/photo")
+def sharing_person_photo(peer_id: int, person_id: int, u=Depends(auth.require_user)):
+    """2.7.2: a cast photo of a shared title, fetched from the sharing server and cached here."""
+    pth = fed.remote_person_photo(peer_id, person_id)
+    if not pth:
+        raise HTTPException(404)
+    return FileResponse(str(pth), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
+
 @app.get("/api/fed/thumb/{name}")
 async def fed_thumb(name: str, request: Request):
     peer, _hid, _pub = fed.verify_signed(request, b"", require_peer=True)
@@ -3492,6 +3521,11 @@ async def fed_tickets(request: Request):
 @app.options("/api/fed/play/{ticket}/{name:path}")
 def fed_play_options(ticket: str, name: str, request: Request):
     return fed.cors_preflight(request)
+
+
+@app.get("/api/fed/play/{ticket}/status.json")
+def fed_play_status(ticket: str, request: Request):
+    return fed.play_status(ticket, request)
 
 
 @app.get("/api/fed/play/{ticket}/index.m3u8")
@@ -3609,6 +3643,13 @@ def sharing_sync(lib_id: int, u=Depends(auth.require_admin)):
 @app.post("/api/sharing/play")
 def sharing_play(request: Request, body: dict = Body(...), u=Depends(auth.require_user)):
     return fed.start_remote_play(u, int(body.get("item_id") or 0), body.get("profile") or "1080p", request, _base_url(request))
+
+
+@app.get("/api/sharing/stream-status/{item_id}")
+def sharing_stream_status(item_id: int, u=Depends(auth.require_user)):
+    if not _status_visible(u):
+        raise HTTPException(403, "Server status is only shown to admins")
+    return fed.remote_stream_status(u, item_id)
 
 
 @app.get("/api/sharing/proxy/{ticket}/index.m3u8")

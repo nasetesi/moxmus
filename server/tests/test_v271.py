@@ -205,7 +205,7 @@ def up(url):
 
 
 check(up(BASE_A) and up(BASE_B), "both servers started")
-check(__version__ == "2.7.1", "version is 2.7.1 (%s)" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 7, 1), "version is 2.7.1 or later (%s)" % __version__)
 check(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"] == "16", "schema stays 16")
 ca = login(BASE_A, "admin", PW)
 cb = login(BASE_B, "admin", PW)
@@ -242,7 +242,7 @@ heat = next(i for i in items["items"] if i["title"] == "Heat")
 casino = next(i for i in items["items"] if i["title"] == "Casino")
 st, d = req(BASE_B, "/api/items/%d" % heat["id"], cookies=cb)
 pb = d.get("playback") or {}
-check(st == 200 and isinstance(pb.get("profiles"), list) and "720p" in pb["profiles"], "playback.profiles is a list (%s)" % pb.get("profiles"))
+check(st == 200 and isinstance(pb.get("profiles"), list) and len(pb["profiles"]) >= 1 and pb["profiles"][0] in ("720p", "480p", "360p"), "playback.profiles is a list (%s)" % pb.get("profiles"))
 need = ("hires", "audio_streams", "subtitles", "direct", "remux", "mime", "device_cap", "source_fits_cap", "hires_off", "src")
 check(all(k in pb for k in need), "every key the player reads is there (missing: %s)" % [k for k in need if k not in pb])
 check(not d.get("path") and not d.get("filename"), "no file path leaks")
