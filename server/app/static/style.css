@@ -1266,6 +1266,7 @@ html.mls-on #view{overflow:hidden}
 .ldot.on{background:var(--ok);box-shadow:0 0 0 2px rgba(63,185,80,.18)}
 .ldot.off{background:var(--bad);box-shadow:0 0 0 2px rgba(229,83,75,.22)}
 .ldot.warn{background:var(--warn);box-shadow:0 0 0 2px rgba(var(--warn-rgb),.2)}
+.ldot.stop{background:#6b7280;opacity:.7}
 .ldot.chk{background:#6b7280;animation:ldot-pulse 1.4s ease-in-out infinite}
 @keyframes ldot-pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.ldot.chk{animation:none}}
@@ -1444,6 +1445,7 @@ span.inv-warn{display:inline;padding:1px 8px;margin:0}
 details.add-user summary,details.inv-old summary{cursor:pointer;color:var(--text)}
 details.inv-old{margin-top:14px}
 .dev-list{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.capped3{padding-right:4px;scrollbar-width:thin}
 .dev-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
 .dev-row.cur{border-color:var(--glass-border);background:var(--glass-bg)}
 .dev-ic{width:34px;height:34px;flex:none;border-radius:9px;display:grid;place-items:center;background:var(--acc-tint);color:var(--acc-text)}

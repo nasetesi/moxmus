@@ -199,7 +199,7 @@ check(wait_up(BASE_B), "server B started")
 
 # ================================================================ version, schema, docs
 section("version, schema and migration 15 -> 16")
-check(__version__ == "2.7.0", "version is 2.7.0 (%s)" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 7, 0), "version is 2.7.0 or later (%s)" % __version__)
 src_db = (ROOT / "app/db.py").read_text()
 check("SCHEMA_VERSION = 16" in src_db and "_backup_db(c, 16)" in src_db, "SCHEMA_VERSION is 16 and migrate snapshots pre-schema16")
 v = db.row("SELECT value FROM meta WHERE key='schema_version'")
@@ -606,12 +606,12 @@ for _ in range(40):
 check(ok, "B is told straight away and greys the libraries out")
 st, libs, _, _ = req(BASE_B, "/api/libraries", cookies=cb)
 rr = [l for l in libs if (l.get("id") or 0) < 0]
-check(rr and rr[0].get("state") != "ok" and not rr[0].get("online"), "the library shows as stopped, not online")
+check(not rr, "2.7.1: the stopped libraries leave B at once (they used to linger greyed out until Remove)")
 st, r, _, _ = play(cbob)
-check(st in (403, 409, 502), "playing a stopped share gives a clear refusal (%s %s)" % (st, detail(r)[:100]))
+check(st in (403, 404, 409, 502), "playing a stopped share gives a clear refusal (%s %s)" % (st, detail(r)[:100]))
 st, r, _, _ = req(BASE_B, "/api/sharing/peers/%d/dismiss" % sh["peers"][0]["id"], "POST", {}, cookies=cb)
-st, libs, _, _ = req(BASE_B, "/api/libraries", cookies=cb)
-check(st == 200 and not [l for l in libs if (l.get("id") or 0) < 0], "Dismiss removes the stopped libraries from B")
+st, sh2, _, _ = req(BASE_B, "/api/sharing", cookies=cb)
+check(st == 200 and sh2["peers"][0]["remote_state"] == "ok", "Dismiss clears the notice")
 
 # ---------------------------------------------------------------- code limits, renew, revoke invite
 section("code limits, resend, revoke")
