@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PlayerScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" onChange="onParams" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="PlayerScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x000000FF" />
+    <PlayerVideo id="video" width="1920" height="1080" enableUI="false" notificationInterval="0.25" />
+    <Group id="wait" visible="true">
+      <Rectangle id="waitScrim" width="1920" height="1080" color="0x000000AA" />
+      <Poster id="ringTrack" translation="[860, 390]" width="200" height="200"
+              loadWidth="200" loadHeight="200"
+              uri="pkg:/images/ring/track.png" blendColor="0x8A8498FF" />
+      <Poster id="ringFill" translation="[860, 390]" width="200" height="200"
+              loadWidth="200" loadHeight="200"
+              uri="pkg:/images/ring/fill-00.png" blendColor="0x9637FAFF" visible="false" />
+      <Poster id="ringSpin" translation="[860, 390]" width="200" height="200"
+              loadWidth="200" loadHeight="200"
+              uri="pkg:/images/ring/spin.png" blendColor="0x9637FAFF"
+              scaleRotateCenter="[100, 100]" />
+      <Animation id="ringSpinAnim" duration="0.9" repeat="true" easeFunction="linear" optional="true">
+        <FloatFieldInterpolator key="[0.0, 1.0]" keyValue="[0.0, 360.0]" fieldToInterp="ringSpin.rotation" />
+      </Animation>
+      <Label id="waitLabel" translation="[160, 610]" width="1600" height="48" horizAlign="center"
+             font="font:MediumSystemFont" color="0xFFFFFFFF" text="Starting..." />
+    </Group>
+    <!-- Transparent HUD. The old slab was a hard-edged 0x000000CC rectangle; this is
+         a gradient scrim peaking at 0.72 so the picture stays visible behind it.
+         Nothing here is focusable - the chip row is driven by m.hudZone in
+         PlayerScreen.brs, which avoids adding a new SceneGraph focus surface. -->
+    <Group id="hud" visible="false">
+      <Poster id="hudScrim" uri="pkg:/images/player/hud-scrim.png" width="1920" height="330"
+              translation="[0, 750]" loadWidth="8" loadHeight="256" />
+      <Label id="hudTitle" translation="[96, 790]" width="1300" height="46" color="0xFFFFFFFF" text="" />
+      <Label id="hudMeta"  translation="[96, 842]" width="1300" height="32" color="0x8C92A0FF" text="" />
+
+      <Label id="hudTime"  translation="[96, 902]" width="420" height="34" color="0xB8BCC4FF" text="" />
+      <Label id="hudLeft"  translation="[1404, 902]" width="420" height="34" horizAlign="right" color="0xB8BCC4FF" text="" />
+      <Poster id="barBg" translation="[96, 948]" width="1728" height="8"
+              uri="pkg:/images/patches/round-4.9.png" blendColor="0xFFFFFF3C">
+        <Rectangle id="barFg" width="1" height="8" color="0x5B4A9AFF" />
+      </Poster>
+      <Poster id="barKnob" uri="pkg:/images/player/knob.png" width="22" height="22"
+              translation="[85, 941]" loadWidth="22" loadHeight="22" />
+
+      <!-- transport cluster, centred -->
+      <Poster id="tBack" uri="pkg:/images/player/back10.png" width="44" height="44"
+              translation="[838, 1000]" loadWidth="44" loadHeight="44" blendColor="0xB8BCC4FF" />
+      <Poster id="tPlayBg" uri="pkg:/images/patches/round-32.9.png" width="68" height="68"
+              translation="[926, 988]" blendColor="0xFFFFFFFF" />
+      <Poster id="tPlay" uri="pkg:/images/player/pause.png" width="40" height="40"
+              translation="[940, 1002]" loadWidth="40" loadHeight="40" blendColor="0x0F1115FF" />
+      <Poster id="tFwd" uri="pkg:/images/player/fwd10.png" width="44" height="44"
+              translation="[1038, 1000]" loadWidth="44" loadHeight="44" blendColor="0xB8BCC4FF" />
+
+      <!-- option chips -->
+      <Poster id="chipCapBg" uri="pkg:/images/patches/round-8.9.png" width="160" height="48"
+              translation="[1484, 998]" blendColor="0x232833C8" />
+      <Label  id="chipCap" translation="[1484, 998]" width="160" height="48" horizAlign="center" vertAlign="center"
+              color="0xE6E9EFFF" text="Captions" />
+      <Poster id="chipQBg" uri="pkg:/images/patches/round-8.9.png" width="160" height="48"
+              translation="[1664, 998]" blendColor="0x232833C8" />
+      <Label  id="chipQ" translation="[1664, 998]" width="160" height="48" horizAlign="center" vertAlign="center"
+              color="0xE6E9EFFF" text="Quality" />
+    </Group>
+    <!-- Captions picker. Titles can carry 20+ tracks, so cycling blind (and
+         restarting the stream on each step) was unusable. -->
+    <Group id="capMenu" visible="false">
+      <Rectangle width="1920" height="1080" color="0x0A0C1066" />
+      <Poster width="820" height="800" translation="[550, 140]"
+              uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24D2"/>
+      <Label id="capTitle" translation="[596, 176]" width="728" height="54" color="0xFFFFFFFF" text="Captions" />
+      <LabelList id="capList" translation="[584, 248]"
+                 itemSize="[752, 52]" numRows="9" itemSpacing="[0, 4]"
+                 color="0xC9CDD6FF" focusedColor="0x0F1115FF"
+                 focusBitmapUri="pkg:/images/patches/round-8.9.png"
+                 vertFocusAnimationStyle="fixedFocusWrap" />
+      <Label id="capHint" translation="[596, 862]" width="728" height="40" color="0x8C92A0FF"
+             text="OK  select      Back  close" />
+    </Group>
+    <!-- Quality picker. Same shape as the captions menu; opened with Up. -->
+    <Group id="qMenu" visible="false">
+      <Rectangle width="1920" height="1080" color="0x0A0C1066" />
+      <Poster width="820" height="560" translation="[550, 260]"
+              uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24D2"/>
+      <Label id="qTitle" translation="[596, 296]" width="728" height="54" color="0xFFFFFFFF" text="Quality" />
+      <LabelList id="qList" translation="[584, 368]"
+                 itemSize="[752, 52]" numRows="6" itemSpacing="[0, 4]"
+                 color="0xC9CDD6FF" focusedColor="0x0F1115FF"
+                 focusBitmapUri="pkg:/images/patches/round-8.9.png"
+                 vertFocusAnimationStyle="fixedFocusWrap" />
+      <Label id="qHint" translation="[596, 742]" width="728" height="40" color="0x8C92A0FF"
+             text="OK  select      Back  close" />
+    </Group>
+  </children>
+</component>

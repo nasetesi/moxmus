@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SearchScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="SearchScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <NavRail id="rail" current="search" />
+    <Label id="pageTitle" translation="[248, 26]" width="600" height="60" color="0xFFFFFFFF" text="Search" />
+    <KeyGrid id="keys" translation="[248, 104]" />
+    <!-- Result count sits on the results column, right-aligned to its edge. -->
+    <Label id="status" translation="[920, 40]" width="886" height="40" horizAlign="right"
+           color="0x8C92A0FF" text="" />
+    <Label id="hint" translation="[920, 300]" width="886" height="120" horizAlign="center" wrap="true"
+           color="0x6E7482FF" text="Type a title to search your libraries" />
+    <!-- Cell must match PosterItem (208x360). The old [192,300] clipped 16px of
+         width and 60px of height off every result. 4 x 208 + 3 x 18 = 886 from
+         x=920 -> 1806, inside the 1824 safe edge. Three 360-tall rows would reach
+         y=1220, so this is two rows (740 tall, ending at 840). -->
+    <MarkupGrid id="grid" translation="[920, 100]"
+                itemComponentName="PosterItem"
+                itemSize="[208, 360]"
+                itemSpacing="[18, 20]"
+                numColumns="4"
+                numRows="2"
+                drawFocusFeedback="false"
+                visible="false" />
+  </children>
+</component>

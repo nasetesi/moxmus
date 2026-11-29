@@ -1,0 +1,16 @@
+{
+  "rootDir": ".",
+  "files": [
+    "source/**/*",
+    "components/**/*",
+    "manifest",
+    "images/**/*",
+    "README.md"
+  ],
+  "diagnosticLevel": "warn",
+  "autoImportComponentScript": true,
+  "createPackage": true,
+  "sourceMap": false,
+  "stagingFolderPath": "out/staging",
+  "outFile": "out/movinite-roku-1.0.0.zip"
+}

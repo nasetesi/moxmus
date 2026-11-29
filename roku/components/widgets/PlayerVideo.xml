@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Video subclass used so the SCREEN, not the stock Video node, owns the remote.
+     A derived component's onKeyEvent runs before the base - but returning false
+     hands the key to the base Video, which eats OK, play/pause, left/right and the
+     trick-play keys for its own transport UI. With enableUI=false that UI is not
+     even drawn, so those presses silently did nothing visible and never reached
+     PlayerScreen.onKeyEvent. (That is why the HUD chips could not be activated:
+     OK never arrived.) Keys we own are re-raised on `screenKey` and swallowed. -->
+<component name="PlayerVideo" extends="Video">
+  <interface>
+    <field id="captionsKey" type="boolean" alwaysNotify="true" />
+    <field id="screenKey" type="string" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="PlayerVideo.brs" />
+</component>

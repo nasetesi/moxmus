@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Panel is 646 wide: 16 pad + a 614px letter row (10 x 56 + 9 x 6) + 16 pad.
+     At x=248 it ends at 894, clearing the results grid at x=920. The old 760
+     ran to 1008 and sat underneath the first column of posters. -->
+<component name="KeyGrid" extends="Group" focusable="true">
+  <interface>
+    <field id="text" type="string" value="" alwaysNotify="true" />
+    <field id="submit" type="boolean" alwaysNotify="true" />
+    <function name="refreshHighlight" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="KeyGrid.brs" />
+  <children>
+    <!-- Panel sits just above the page background rather than being a flat slab. -->
+    <Poster id="panel" width="646" height="428" uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24F8"/>
+
+    <!-- A real input field: inset well, search glyph, then the query. -->
+    <Poster id="field" width="614" height="64" translation="[16, 16]"
+            uri="pkg:/images/patches/round-8.9.png" blendColor="0x0C0E13FF"/>
+    <Poster id="fieldIcon" width="26" height="26" translation="[32, 35]"
+            uri="pkg:/images/icons/search.png" loadWidth="26" loadHeight="26" blendColor="0x7D8390FF"/>
+    <Label id="preview" translation="[72, 16]" width="542" height="64" vertAlign="center"
+           color="0xFFFFFFFF" text="" />
+
+    <LayoutGroup id="grid" translation="[16, 100]" layoutDirection="vert" itemSpacings="[8]" />
+  </children>
+</component>
