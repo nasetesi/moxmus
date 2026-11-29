@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.7.1 -- 2026-11-28
+Fixes from testing 2.7.0 sharing on two real servers (one on each side, sharing both ways). **No schema change (stays 16), no new client needed.** Nothing to configure: on the first start the server repairs the sharing rows that 2.7.0 left stuck.
+
+**Watching a shared title**
+- **Play works on a shared movie.** The details page of a shared title gave the player no list of qualities, so the web player threw an error on Play and did nothing. It now gets the full playback object (qualities 1080p / 720p / 480p; the sharing server still applies the quality and transcode limits it granted).
+- **Cast, directors, writers and "similar movies" show on shared titles.** The sharing server sends names (no photos or person pages) and the list of similar titles; they are kept for a few hours. A 2.7.0 sharer simply sends nothing. Shared titles never link to person pages.
+- **A proxied shared stream played its playlist and then nothing.** When this server relays a stream (a plain-http peer address), the segment addresses were rewritten wrongly and the query string was dropped, so every segment was a 404. Fixed (found by the new browser test).
+- **The "..." menu on a shared title** no longer offers Fix match, Home rows, + Tag, Artwork settings, Download file or File info; the server also refuses pin, tag and match calls for shared (negative) ids.
+
+**Stopping, leaving and removing: one direction at a time**
+- **One peer row serves both directions**, and 2.7.0 treated "leave" as cutting both. Now stopping what I share leaves what is shared *with* me alone (and the other way round); a server stays active while either side still shares.
+- **When the other server stops sharing, its libraries leave at once.** Before, they stayed (greyed, unplayable) until you pressed Remove. Now they are removed as soon as the notice arrives (or the next health check or sync notices), and the Sharing tab shows a dismissible "X stopped sharing with you" notice. A partial change (it took one library off) removes just that library.
+- **Remove sends one leave notice**, when the last library of that server goes (it used to send one per library; the second got a 403 and logged an ERROR traceback). A 403 "not active" on a leave is treated as done. Removing one of several libraries keeps it removed (a later sync does not bring it back); a new share code brings it back.
+- **Upgrade repair (runs at every start, safe to repeat):** a server that still shares libraries to this one but was marked revoked is made active again; libraries still listed from a server that told us it stopped sharing are removed (its notice stays until dismissed).
+
+**Edit a share**
+- **Edit button on each server in "Libraries I share"**: change which libraries, the best quality, streams for the server, streams per person and transcoding. Libraries you keep keep their other settings (2.7.0's `set_grants` reset streams-per-person to 1); libraries you take off end their running streams at once and tell the other server; ticking none stops sharing. Unknown libraries, qualities and shared-with-me ids are refused. Recorded in Activity ("Changed what is shared").
+
+**The dot beside a shared server**
+- **Green when it answers, red only when it cannot be reached, grey when sharing was stopped.** 2.7.0 never turned green (the state `ok` was not mapped) and went red when the other side removed its copy. A cheap signed check (`GET /api/fed/libraries`) runs in the background for each server that shares with this one: at most once a minute (30 s after a failure), started by the library list and the Sharing tab; it also notices a library added or removed and syncs. The dots refresh every 30 s in the open app.
+
+**Smaller**
+- **Invite someone and the share-limits picker list only this server's own libraries**, never libraries shared with it; the server drops shared (negative) ids from invites and share codes.
+- **Account tab:** Signed-in devices and My recent activity moved to the bottom of the page; each shows the 3 most recent and scrolls the rest.
+- **"synced 0.26799s ago"** on the Sharing page is rounded to whole seconds.
+- **Tests:** `tests/test_v271.py` (two servers sharing both ways, 70+ checks), `tests/test_v271_ui.py` (headless Chromium: click Play on a shared movie and see video data, cast and similar, the menu, Invite, Edit, the Account page); stale version pins in `test_v270.py` and `test_v2610.py` now say "or later", and `test_v270.py` expects libraries to leave at once.
+
 ## 2.7.0 -- 2026-11-28
 Two things people asked for: **invite another hoster's server with a code** (no account on yours), and **reset a forgotten password** from the screen. One schema change (15 to 16, a `media-server.db.pre-schema16` snapshot is written first). Android app 2.5.0 adds the Forgot password and "choose a new password" screens; older apps keep working (the server answers a temporary-password sign-in with a clear 403 `must_change_pw`).
 

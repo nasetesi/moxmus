@@ -45,7 +45,7 @@ def _clear_sessions():
 
 
 print("version")
-check(__version__ in ("2.6.10", "2.7.0"), "version is 2.6.10 or its successor 2.7.0, got %s" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 10), "version is 2.6.10 or later, got %s" % __version__)
 
 print("session_busy_s is configurable")
 _clear_sessions()

@@ -56,7 +56,12 @@ def _startup():
     preload.start_loop(lambda: _stop)          # 1.7.9: subtitle / remux / opening-clip caches
     threading.Thread(target=offline.loop, args=(lambda: _stop,), daemon=True, name="offline-jobs").start()   # 2.0
     threading.Thread(target=lambda: discover.start(lambda: _stop), daemon=True, name="mdns").start()          # 2.0.2
+    try:
+        fed.repair_peers()                          # 2.7.1: puts right rows that 2.7.0's stop/leave bugs left behind
+    except Exception:
+        log.exception("repair peers")
     threading.Thread(target=lambda: fed.sync_loop(lambda: _stop), daemon=True, name="fed-sync").start()      # 2.1
+    fed.health_refresh()                            # 2.7.1: first check of the servers that share with this one
     log.info("Movinite (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
 
 
@@ -1033,6 +1038,7 @@ def _lib_out(lib):
 def list_libraries(u=Depends(auth.require_user)):
     out = [_lib_out(l) for l in db.rows("SELECT * FROM libraries " + liborder.ORDER_SQL)]
     out.extend(fed.list_remote_libraries(user=u))
+    fed.health_refresh()          # 2.7.1: a cheap background check of the servers that share with this one (never blocks)
     return out
 
 
@@ -1726,6 +1732,8 @@ def pin_item(item_id: int, body: dict = Body(...), u=Depends(auth.require_admin)
     mode = int(body.get("mode") or 0)
     if row not in homerows.PIN_ROWS or mode not in (-1, 0, 1):
         raise HTTPException(400, "Bad row or mode")
+    if item_id < 0:
+        raise HTTPException(400, "Titles shared from another server can't be pinned or hidden here")
     _get_item(item_id)
     with db.tx() as c:
         if mode:
@@ -1763,6 +1771,8 @@ def apply_tags(body: dict = Body(...), u=Depends(auth.require_admin)):
     ids = [int(x) for x in (body.get("item_ids") or [])][:10000]
     if not ids:
         raise HTTPException(400, "No movies selected")
+    if any(i < 0 for i in ids):
+        raise HTTPException(400, "Titles shared from another server can't be tagged here")
     add = [_tag_id(n) for n in (body.get("add") or [])][:20]
     rem = [int(x) for x in (body.get("remove") or [])][:50]
     with db.tx() as c:
@@ -2416,9 +2426,15 @@ def _remote_item_detail(item_id, u):
     out["tags"] = []
     out["pins"] = {}
     out["tmdb_enabled"] = settings.tmdb_enabled()
-    out["playback"] = {"remote": True, "direct": False, "direct_maybe": False, "remux": False,
+    # 2.7.1: the web player reads every one of these (2.7.0 left out `profiles`, so Play threw and did nothing).
+    # The sharing server decides the real ceiling per grant (quality, transcoding allowed), so offer the usual ladder.
+    out["playback"] = {"remote": True, "direct": False, "direct_maybe": False, "remux": False, "remux_pending": False,
+                       "remux_codec": "", "mime": "video/mp4", "seg": transcode.SEG,
                        "src": "/api/items/%d/hls/1080p/index.m3u8" % item_id,
-                       "audio_streams": [], "subtitle_streams": [], "subtitles": []}
+                       "profiles": ["1080p", "720p", "480p"], "hires": [], "hires_off": None, "hdr": "",
+                       "hdr_tonemap": False, "hdr_passthrough": False, "hires_kbps": {},
+                       "audio_streams": [], "subtitle_streams": [], "subtitles": [], "image_subs": [],
+                       "device_cap": None, "source_fits_cap": True, "native": False, "passthrough_audio": []}
     rl = fed.get_remote_lib(it["library_id"], u)
     out["library"] = fed._remote_lib_out(rl) if rl else None
     p = fed.progress_for(u["id"], -item_id)
@@ -2438,6 +2454,28 @@ def _remote_item_detail(item_id, u):
     out["cast"] = []
     out["tags"] = out.get("tags") or []
     out["pins"] = out.get("pins") or {}
+    # 2.7.1: cast, directors, writers and similar titles come from the sharing server (names only; no person pages)
+    out["credits_remote"] = True
+    ri = db.row("SELECT * FROM remote_items WHERE id=?", (-item_id,))
+    if ri and online and (ri.get("kind") or "movie") == "movie":
+        try:
+            ex = fed.remote_extras(ri)
+            out["cast"] = [{"id": None, "name": x["name"], "character": x.get("character"), "has_photo": False}
+                           for x in ex.get("cast") or []]
+            out["directors"] = [{"id": None, "name": x["name"]} for x in ex.get("directors") or []]
+            out["writers"] = [{"id": None, "name": x["name"]} for x in ex.get("writers") or []]
+            ids = {x["id"]: x["reason"] for x in ex.get("similar") or []}
+            if ids:
+                rows = db.rows("SELECT * FROM remote_items WHERE remote_library_id=? AND remote_item_id IN (%s)"
+                               % ",".join("?" * len(ids)), [ri["remote_library_id"]] + list(ids))
+                by = {r["remote_item_id"]: r for r in rows}
+                for rid in ids:
+                    if rid in by and by[rid]["id"] != ri["id"]:
+                        li = fed.item_as_local(by[rid], rl)
+                        li["reason"] = ids[rid]
+                        out["similar"].append(li)
+        except Exception:
+            log.debug("remote credits", exc_info=True)
     return out
 
 
@@ -2630,6 +2668,9 @@ def _similar(it, user_id):
     for x in items:
         x["reason"] = reasons[x["id"]]
     return items
+
+
+fed.CREDIT_PROVIDERS.update({"people": _movie_people, "similar": _similar})     # 2.7.1: what a sharer sends with an item
 
 
 @app.get("/api/people/{person_id}/photo")
@@ -3208,6 +3249,8 @@ def tmdb_search(kind: str, q: str, year: int = 0, u=Depends(auth.require_admin))
 @app.post("/api/items/{item_id}/match")
 def match_item(item_id: int, body: dict = Body(...), u=Depends(auth.require_admin)):
     """body: {"tmdb_id": 603} to set a match, {"unmatch": true} to use file names, {"auto": true} to re-match."""
+    if item_id < 0:
+        raise HTTPException(400, "Titles shared from another server are matched on that server")
     it = _get_item(item_id)
     if it["kind"] == "episode":
         return match_show({"library_id": it["library_id"], "show": it["show"], **body}, u)
@@ -3477,6 +3520,7 @@ async def fed_revoked(request: Request):
 
 @app.get("/api/sharing")
 def sharing_overview(u=Depends(auth.require_admin)):
+    fed.health_refresh()
     return {
         "me": fed.identity_payload(),
         "peers": fed.list_peers(),
@@ -3514,6 +3558,7 @@ def sharing_accept(body: dict = Body(...), u=Depends(auth.require_admin)):
 
 @app.get("/api/sharing/peers")
 def sharing_peers(u=Depends(auth.require_admin)):
+    fed.health_refresh()
     return fed.list_peers()
 
 

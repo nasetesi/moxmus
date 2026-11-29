@@ -858,12 +858,13 @@ $("#activity").onclick = () => { location.hash = ME && ME.is_admin ? "#/settings
 
 // 1.6: a dot after each network-share library: green online, amber slow / not answering, red offline, grey checking.
 // Local-folder libraries get no dot.  The server checks the shares every ~45 s (cached; never remounts anything).
-function agoShort(s) { return s == null ? "" : s < 60 ? s + "s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; }
+function agoShort(s) { s = s == null ? s : Math.max(0, Math.round(s)); return s == null ? "" : s < 60 ? s + "s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; }
 function shareDot(l) {
   const h = l.health; if (!h) return "";
-  const cls = { online: "on", slow: "warn", stuck: "warn", offline: "off" }[h.state] || "chk";
+  const cls = { online: "on", slow: "warn", stuck: "warn", offline: "off", stopped: "stop" }[h.state] || "chk";
   const when = h.age_s != null ? " · checked " + agoShort(h.age_s) : "";
   const t = h.state === "online" ? "Share online" + when
+    : h.state === "stopped" ? (h.reason || "Sharing was stopped")
     : h.state === "offline" ? "Share offline: " + (h.reason || "unreachable") + when
     : h.state === "checking" ? "Checking the share…"
     : "Share " + (h.state === "slow" ? "slow" : "not responding") + ": " + (h.reason || "") + when;
@@ -890,7 +891,7 @@ function libGroups(libs) {
 }
 function libsGrouped(libs) { return (libs || LIBS).some(l => l.share_id || l.is_remote); }
 // the group's status = its worst library (they share one mount, so normally all the same)
-const HSEV = { offline: 4, stuck: 3, slow: 2, checking: 1, online: 0 };
+const HSEV = { offline: 4, stuck: 3, stopped: 3, slow: 2, checking: 1, online: 0 };
 function groupHealthLib(g) {
   let w = null;
   for (const l of g.libs) if (l.health && (!w || (HSEV[l.health.state] || 0) > (HSEV[w.health.state] || 0))) w = l;
@@ -916,7 +917,7 @@ async function refreshLibs() {
   $$(".lib-li[data-lib]").forEach(a => { const l = LIBS.find(x => x.id === +a.dataset.lib); const d = a.querySelector(".ldot-slot"); if (l && d) d.innerHTML = shareDot(l); });
 }
 // keep the dots fresh while the app is open (every 30 s, only when the tab is visible and someone is signed in)
-setInterval(() => { if (ME && !document.hidden && LIBS.some(l => l.share_id)) refreshLibs().catch(() => {}); }, 30000);
+setInterval(() => { if (ME && !document.hidden && LIBS.some(l => l.share_id || l.is_remote)) refreshLibs().catch(() => {}); }, 30000);
 
 // ---------------------------------------------------------------- router
 window.addEventListener("hashchange", route);
@@ -2114,21 +2115,21 @@ async function viewItem(id) {
     it.offline ? `<div class="vers off"><span class="ldot off"></span> ${it.fallback ? `This library's share is offline -- Play uses the copy in <b>${esc(it.fallback_library || "another library")}</b>.` : "This library's share is offline, and no other library has this title."}</div>` : "";
   const playChip = pb.direct ? `<span class="chip ok">Direct play</span>` : pb.direct_maybe ? `<span class="chip warn">Direct play if your browser supports it, else ${pb.remux ? "remux" : "transcode"}</span>`
     : pb.remux ? `<span class="chip ok" title="The video is copied as-is; only the container${it.acodec && !["aac", "mp3"].includes(it.acodec) ? " and audio" : ""} are converted">Remux (no video re-encode)</span>` : `<span class="chip warn">Will transcode</span>`;
-  const canMatch = ME.is_admin && (it.kind === "movie" || it.kind === "episode");
+  const canMatch = ME.is_admin && !it.is_remote && (it.kind === "movie" || it.kind === "episode");
   const auds = (pb.audio_streams || []).map(a => `${a.codec}${a.channels ? " " + a.channels + "ch" : ""}${a.lang ? " (" + a.lang + ")" : ""}`).join(", ");
   const isMovie = it.kind === "movie";
   if (isMovie && it.certification) sub.splice(it.year ? 1 : 0, 0, `<span class="chip cert" title="Age rating">${esc(it.certification)}</span>`);
   if (!it.duration && it.runtime) sub.splice(sub.length - (it.width ? 1 : 0), 0, fmtLen(it.runtime * 60));
   const chipsIt = Object.assign({}, it, { certification: isMovie ? null : it.certification });
-  const plink = (p) => `<a href="#/person/${p.id}/${it.library_id}">${esc(p.name)}</a>`;
+  const plink = (p) => p.id == null ? esc(p.name) : `<a href="#/person/${p.id}/${it.library_id}">${esc(p.name)}</a>`;
   const directors = it.directors || [], writers = it.writers || [], cast = it.cast || [], tags = it.tags || [];
   const credLine = isMovie && (directors.length || writers.length) ? `<div class="credits-line">${directors.length ? `<span><span class="muted">Directed by</span> ${directors.map(plink).join(", ")}</span>` : ""}${writers.length ? `<span><span class="muted">Written by</span> ${writers.map(plink).join(", ")}</span>` : ""}</div>` : "";
-  const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<a class="person" href="#/person/${p.id}/${it.library_id}" title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
+  const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<${p.id == null ? "span" : "a"} class="person"${p.id == null ? "" : ` href="#/person/${p.id}/${it.library_id}"`} title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
       <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="/api/people/${p.id}/photo" onerror="this.remove()">` : ""}</div>
-      <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</a>`).join("")}</div>`
-    : `<div class="empty small">${it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
+      <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</${p.id == null ? "span" : "a"}>`).join("")}</div>`
+    : `<div class="empty small">${it.is_remote ? "No cast information from " + esc(it.peer_name || "the other server") + " yet." : it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
   const simHtml = !isMovie ? "" : (it.similar || []).length ? `<div class="strip sim">${it.similar.map(x => cardItem(x, { reason: true })).join("")}</div>`
-    : `<div class="empty small">${it.tmdb ? "No similar movies in your library yet." : "Similar movies appear once this movie is matched on TMDB."}</div>`;
+    : `<div class="empty small">${it.is_remote ? "No similar titles from " + esc(it.peer_name || "the other server") + " yet." : it.tmdb ? "No similar movies in your library yet." : "Similar movies appear once this movie is matched on TMDB."}</div>`;
   // 1.4.5: File & playback and the Admin card are gone from the page; their actions live in the "..." menu
   const resLabel = it.width ? (resName(it.width, it.height)) : "";
   const reviewNote = it.needs_review && canMatch ? (it.match_status === "review" ? (it.match_note || "").replace(/([^.])$/, "$1.")
@@ -2139,13 +2140,13 @@ async function viewItem(id) {
     canMatch ? mi("fixmatch", it.kind === "episode" ? "Fix show match" : "Fix match", it.needs_review ? ` <span class="mbadge" title="${esc(reviewNote)}">Needs review</span>` : "") : "",
     it.needs_review && canMatch && it.match_candidate ? mi("accept-cand", `Accept suggestion: ${esc(it.match_candidate.title || "TMDB #" + it.match_candidate.id)}${it.match_candidate.year ? " (" + it.match_candidate.year + ")" : ""}`) : "",
     it.needs_review && canMatch && it.match_status === "matched" ? mi("confirm-match", "Match looks right") : "",
-    isMovie ? mi("homerows", "Home rows", Object.keys(it.pins || {}).length ? ` <span class="muted">(pinned / hidden)</span>` : "") : "",
-    isMovie ? mi("addtag2", "+ Tag") : "",
-    isMovie && it.library_id ? ml("#/settings/libraries", "Artwork settings", ' title="Artwork saving is set per library"') : ""].filter(Boolean);
+    isMovie && !it.is_remote ? mi("homerows", "Home rows", Object.keys(it.pins || {}).length ? ` <span class="muted">(pinned / hidden)</span>` : "") : "",
+    isMovie && !it.is_remote ? mi("addtag2", "+ Tag") : "",
+    isMovie && it.library_id && !it.is_remote ? ml("#/settings/libraries", "Artwork settings", ' title="Artwork saving is set per library"') : ""].filter(Boolean);
   const userItems = [
-    ml(`/api/items/${it.id}/file?download=1`, "Download file"),
+    it.is_remote ? "" : ml(`/api/items/${it.id}/file?download=1`, "Download file"),
     it.tmdb_url ? ml(esc(it.tmdb_url), "TMDB &#8599;", ' target="_blank" rel="noopener"') : "",
-    mi("fileinfo", "File info")].filter(Boolean);
+    it.is_remote ? "" : mi("fileinfo", "File info")].filter(Boolean);
   // 1.4.9: the "..." menu (and File info / Download) is for admins only
   const moreMenu = !ME.is_admin ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
     <div class="more-menu" id="more-menu" role="menu" hidden>${adminItems.length ? `<div class="mh">Admin</div>${adminItems.join("")}<div class="msep"></div>` : ""}${userItems.join("")}</div></div>`;
@@ -2588,7 +2589,7 @@ async function copyText(t, okMsg) {
 function libPicker(id, sel) {   // sel: null = all, or a list of library ids
   const all = sel == null;
   return `<div class="lib-pick" id="${id}"><label class="chk"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All libraries</b> <span class="help">(and any added later)</span></label>
-    <div class="lib-pick-list${all ? " off" : ""}">${LIBS.map(l => `<label class="chk"><input type="checkbox" data-lib="${l.id}" ${all || (sel || []).includes(l.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`).join("")}</div></div>`;
+    <div class="lib-pick-list${all ? " off" : ""}">${LIBS.filter(l => !l.is_remote).map(l => `<label class="chk"><input type="checkbox" data-lib="${l.id}" ${all || (sel || []).includes(l.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`).join("")}</div></div>`;
 }
 function bindLibPicker(id) {
   const root = $("#" + id); if (!root) return;
@@ -2912,7 +2913,7 @@ const UACT = {
   password_reset_requested: ["Asked to reset a password", "key"], password_reset_completed: ["Reset their password", "key"], email_changed: ["Changed their email", "mail"],
   share_code: ["Made a share code", "mail"], share_invite: ["Invited a server", "mail"], share_pair: ["Server connected with a code", "lib"], share_accept: ["Added a shared server", "lib"],
   share_play: ["Watched from this server", "play"], share_stop: ["Stopped sharing", "warn"], share_remove: ["Removed a shared library", "lib"],
-  share_revoked: ["A server stopped sharing with us", "warn"], share_left: ["A server left", "warn"], share_blocked: ["Refused a shared server", "warn"]
+  share_revoked: ["A server stopped sharing with us", "warn"], share_left: ["A server left", "warn"], share_edit: ["Changed what is shared", "lib"], share_blocked: ["Refused a shared server", "warn"]
 };
 const ACT_ICO = { dl: `<path d="M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M5 17v2h14v-2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`, play: `<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>`, stop: `<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>`,
   in: `<path d="M10 17l5-5-5-5M15 12H3M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`,
@@ -3018,8 +3019,16 @@ async function accountExtras(v) {
     <p class="help">Phones, tablets and browsers signed in to your account. Sign out any you don't recognise, then change your password.</p>${deviceRows(sess, false)}</div>
     <div class="panel" style="max-width:760px"><h3 style="margin-top:0">My recent activity</h3><div class="act-list">${act.events.length ? actDays(act.events) : `<div class="muted">Nothing yet.</div>`}</div>
     <p class="help">Admins can see activity on this server, including what you play. It is kept ${act.retention_days ? act.retention_days + " days" : "until an admin clears it"}.</p></div>`;
-  const ref = v.querySelector(".panel:nth-of-type(2)");
-  v.insertBefore(box, ref ? ref.nextSibling : null);
+  v.appendChild(box);            // 2.7.1: at the bottom of the page
+  // only the 3 most recent show; the rest scroll inside the box
+  const cap = (list, rowSel, n) => {
+    const rows = list ? [...list.querySelectorAll(rowSel)] : [];
+    if (rows.length <= n) return;
+    list.style.maxHeight = Math.max(60, Math.round(rows[n].getBoundingClientRect().top - list.getBoundingClientRect().top - 8)) + "px";
+    list.style.overflowY = "auto"; list.classList.add("capped3");
+  };
+  cap(box.querySelector(".dev-list"), ".dev-row", 3);
+  cap(box.querySelector(".act-list"), ".act-row", 3);
   if ($("#dv-others")) $("#dv-others").onclick = async () => { try { const r = await api("/api/me/sessions/others", { method: "POST" }); toast(`Signed out ${r.signed_out} other device${r.signed_out === 1 ? "" : "s"}`); route(); } catch (e) { toast(e.message, true); } };
   $$("[data-endsess]", box).forEach(b => b.onclick = async () => { try { await api("/api/me/sessions/" + b.dataset.endsess, { method: "DELETE" }); b.closest(".dev-row").remove(); toast("Signed out"); } catch (e) { toast(e.message, true); } });
 }
@@ -3145,6 +3154,7 @@ async function viewSharing() {
   const peers = d.peers || [];
   const codes = d.codes || [];
   const remote = d.remote || [];
+  const notices = peers.filter(p => p.remote_state === "revoked_by_remote" && !(p.remote || []).length);
   const outgoing = peers.filter(p => p.status === "active" && (p.direction === "outgoing" || p.direction === "both") && (p.grants || []).length);
   const fmtLim = (g) => [g.max_quality, g.max_streams ? g.max_streams + " streams" : "", g.max_streams_per_user ? g.max_streams_per_user + " per person" : "", g.can_download ? "downloads on" : "no downloads"].filter(Boolean).join(" · ");
   const peerCard = (p) => `<div class="panel share-card" data-peer="${p.id}">
@@ -3152,7 +3162,7 @@ async function viewSharing() {
       <span class="muted">${esc(p.fingerprint || "")}${p.live_streams ? " · " + p.live_streams + " live" : ""}</span></div>
     <p class="muted" style="margin:0 0 8px">${esc(p.url || "No address")} · ${esc(p.status)}</p>
     ${(p.grants || []).map(g => `<div class="share-grant">${esc(g.name)} <span class="muted">${esc(fmtLim(g))}</span></div>`).join("")}
-    <div class="row-head" style="margin-top:10px"><button class="btn danger" data-stop="${p.id}">Stop sharing</button></div>
+    <div class="row-head" style="margin-top:10px"><button class="btn" data-edit="${p.id}">Edit</button> <button class="btn danger" data-stop="${p.id}">Stop sharing</button></div>
   </div>`;
   const remCard = (r) => {
     const pp = peers.find(x => x.id === r.peer_id) || {};
@@ -3185,7 +3195,8 @@ async function viewSharing() {
     </div>
     <div class="panel"><div class="row-head"><h3 style="margin:0">Shared with me</h3>
       <button class="btn" id="share-add">Add a shared server</button></div>
-      ${remote.length ? remote.map(remCard).join("") : `<p class="muted">No libraries from other servers yet.</p>`}
+      ${notices.map(p => `<div class="inv-warn" data-notice="${p.id}"><b>${esc(p.name || "A server")} stopped sharing with you.</b> Its libraries were removed from this server. <button class="btn small" data-ndismiss="${p.id}">Dismiss</button></div>`).join("")}
+      ${remote.length ? remote.map(remCard).join("") : (notices.length ? "" : `<p class="muted">No libraries from other servers yet.</p>`)}
     </div>
     <div id="share-wiz"></div>`;
 }
@@ -3204,6 +3215,51 @@ function bindSharing() {
     if (!confirm("Remove the stopped libraries from this server?")) return;
     try { await api("/api/sharing/peers/" + b.dataset.rdismiss + "/dismiss", { method: "POST", body: {} }); toast("Removed"); redraw(); }
     catch (err) { toast(err.message || "Could not remove", true); }
+  });
+  $$("[data-ndismiss]").forEach(b => b.onclick = async () => {
+    try { await api("/api/sharing/peers/" + b.dataset.ndismiss + "/dismiss", { method: "POST", body: {} }); redraw(); }
+    catch (err) { toast(err.message || "Could not dismiss", true); }
+  });
+  $$("[data-edit]").forEach(b => b.onclick = async () => {
+    const d = await api("/api/sharing");
+    const p = (d.peers || []).find(x => x.id === +b.dataset.edit);
+    if (!p) return;
+    const g0 = (p.grants || [])[0] || {};
+    const have = new Set((p.grants || []).map(g => g.library_id));
+    const q0 = g0.max_quality || "1080p";
+    box.innerHTML = `<div class="panel" id="share-edit"><h3 style="margin-top:0">Edit sharing with ${esc(p.name || "this server")}</h3>
+      <p class="help">Change which libraries they can see, the most quality they get and how many streams they can run. People watching a library you take off are stopped right away.</p>
+      ${(d.libraries || []).map(l => `<label class="aw-row"><input type="checkbox" name="elib" value="${l.id}" ${have.has(l.id) ? "checked" : ""}> ${esc(l.name)}</label>`).join("") || "<p class='muted'>No libraries yet.</p>"}
+      <div class="form" style="max-width:560px;margin-top:10px">
+        <label for="se-q">Best quality</label><select id="se-q">${["1080p", "720p", "480p", "original"].map(q => `<option value="${q}" ${q === q0 ? "selected" : ""}>${q === "original" ? "Original / 4K" : q}</option>`).join("")}</select>
+        <label for="se-ms">Streams at once (whole server)</label><input type="number" id="se-ms" min="1" max="20" value="${g0.max_streams || 2}">
+        <label for="se-mu">Streams per person</label><input type="number" id="se-mu" min="1" max="10" value="${g0.max_streams_per_user || 1}">
+        <label class="chk"><input type="checkbox" id="se-tc" ${g0.allow_transcode === false ? "" : "checked"}> Allow transcoding</label>
+      </div>
+      <div class="err" id="se-err"></div>
+      <button class="btn" id="se-save">Save</button> <button class="btn ghost" id="se-cancel">Cancel</button></div>`;
+    $("#se-cancel").onclick = () => { box.innerHTML = ""; };
+    $("#se-save").onclick = async () => {
+      const ids = $$("input[name=elib]:checked").map(x => +x.value);
+      if (!ids.length && !confirm("No libraries ticked. That stops sharing with this server. Continue?")) return;
+      const changed = { max_quality: $("#se-q").value !== q0, max_streams: +$("#se-ms").value !== (g0.max_streams || 2),
+        max_streams_per_user: +$("#se-mu").value !== (g0.max_streams_per_user || 1), allow_transcode: $("#se-tc").checked !== (g0.allow_transcode !== false) };
+      const grants = ids.map(id => {
+        const o = { library_id: id };
+        const isNew = !have.has(id);
+        // a library that stays keeps its own settings unless the form changed that setting; new libraries take the form
+        if (isNew || changed.max_quality) o.max_quality = $("#se-q").value;
+        if (isNew || changed.max_streams) o.max_streams = +$("#se-ms").value || 2;
+        if (isNew || changed.max_streams_per_user) o.max_streams_per_user = +$("#se-mu").value || 1;
+        if (isNew || changed.allow_transcode) o.allow_transcode = $("#se-tc").checked;
+        return o;
+      });
+      try {
+        const r = await api("/api/sharing/peers/" + p.id + "/grants", { method: "PUT", body: { grants } });
+        toast(r.streams_ended ? `Saved. ${r.streams_ended} stream${r.streams_ended === 1 ? "" : "s"} ended` : "Saved");
+        redraw();
+      } catch (err) { $("#se-err").textContent = err.message || "Could not save"; }
+    };
   });
   $$("[data-names]").forEach(c => c.onchange = async () => {
     try { await api("/api/sharing/peers/" + c.dataset.names + "/names", { method: "PUT", body: { expose_names: c.checked } }); toast(c.checked ? "Names are shown" : "Names are hidden"); }
@@ -3504,7 +3560,7 @@ async function viewSettings(tab) {
     html += `<p class="help" style="max-width:560px">Sounds for posters and buttons are in <a style="color:var(--acc-text)" href="#/settings/sounds">Poster Sounds</a>.</p>`;
     v.innerHTML = html;
     $("#acct-page-logout").onclick = () => $("#logout").click();
-    accountExtras(v).then(() => accountDownloads(v)).catch(() => {});
+    accountDownloads(v).catch(() => {}).then(() => accountExtras(v)).catch(() => {});
     $("#qcap-on").onchange = () => { setQualityCap($("#qcap-on").checked); toast($("#qcap-on").checked ? "Quality will be capped to this screen" : "Screen cap off on this device"); };
     if ($("#d4k")) $("#d4k").onchange = () => { setDisplay4k($("#d4k").value); toast($("#d4k").value === "on" ? "This display is treated as 4K" : $("#d4k").value === "off" ? "This display is treated as 1080p or smaller" : "Display size is automatic"); };
     const saveSkip = async (el, key, onMsg, offMsg) => {
@@ -4558,6 +4614,9 @@ async function playItem(id, startAt, opts) {
   if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }   // 1.4.12: another film picked while one plays in picture-in-picture
   P = { it, start: startAt || 0, mode: null, audio: 0, lastSave: 0, triedDirect: false };
   const pb = it.playback;
+  // 2.7.1: a shared title (or an older server) may leave lists out; the player must never throw on that
+  if (!Array.isArray(pb.profiles) || !pb.profiles.length) pb.profiles = it.is_remote ? ["1080p", "720p", "480p"] : ["480p"];
+  for (const k of ["hires", "audio_streams", "subtitles"]) if (!Array.isArray(pb[k])) pb[k] = [];
   $("#pl-title").textContent = it.kind === "episode" ? `${it.show} · ${epCode(it)} · ${it.title}` : it.title + (it.year ? ` (${it.year})` : "");
   const dmode = canDirect(it);
   const q = $("#pl-quality");
