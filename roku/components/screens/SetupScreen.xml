@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SetupScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" onChange="onParams" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="SetupScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <Poster id="logo" uri="pkg:/images/logo.png" width="640" height="200" translation="[640, 160]" loadDisplayMode="scaleToFit" />
+    <Label translation="[0, 380]" width="1920" height="50" horizAlign="center" font="font:MediumSystemFont"
+           color="0xB8BCC4FF" text="Connect this Roku to your Movinite server" />
+    <Poster id="urlBox" translation="[460, 470]" width="1000" height="80" uri="pkg:/images/patches/round-8.9.png" blendColor="0x1A1D24FF">
+      <Label id="urlLabel" translation="[24, 0]" width="952" height="80" vertAlign="center"
+             font="font:MediumSystemFont" color="0xFFFFFFFF" text="" />
+    </Poster>
+    <LayoutGroup translation="[460, 580]" layoutDirection="horiz" itemSpacings="[24]">
+      <Group id="btnEdit" focusable="true">
+        <Poster id="editBg" width="320" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label width="320" height="64" horizAlign="center" vertAlign="center" text="Change address" font="font:MediumSystemFont" color="0xFFFFFFFF" />
+      </Group>
+      <Group id="btnConnect" focusable="true">
+        <Poster id="connectBg" width="240" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x5B4A9AFF"/>
+        <Label width="240" height="64" horizAlign="center" vertAlign="center" text="Connect" font="font:MediumBoldSystemFont" color="0xFFFFFFFF" />
+      </Group>
+    </LayoutGroup>
+    <Label id="error" translation="[160, 680]" width="1600" height="80" horizAlign="center" wrap="true"
+           font="font:SmallSystemFont" color="0xE07070FF" text="" />
+    <Label translation="[160, 900]" width="1600" height="80" horizAlign="center" wrap="true"
+           font="font:SmallSystemFont" color="0xB8BCC4FF"
+           text="Choose Change address and type your server address, for example https://movies.example.com, or a LAN address such as http://192.0.2.10:8099." />
+  </children>
+</component>

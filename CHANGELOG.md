@@ -32,6 +32,12 @@ An Android TV-only app update on top of 2.4.4 (versionCode 14). The native ExoPl
 - **The TV menu has four entries: Home, Search, Libraries and Settings.** My List, the account avatar, Activity, Downloads, Invites, Server status, Poster Sounds and the admin Settings pages are hidden on television. Libraries still opens the library list, which playback needs. The phone app is not affected.
 - **Settings shows the signed-in user, the server (name and address) and the app version (version name and build), with Change server and Sign out.** Change server opens the existing server picker and keeps the session if the address is the same server, or clears it if the host changes. Sign out asks for confirmation, ends the session, and returns to the TV sign-in screen. Back from Settings returns to Home. The remote can move between the two buttons; nothing is left unreachable.
 
+## Roku channel 1.0 -- 2026-11-28
+The sideloadable Roku channel is added under `roku/` (source of the 0.1.47 build, numbered 1.0 for its first publication). It signs in by phone code, shows Home, Libraries and Search, has a details page with resume, and plays HLS and Direct Play (with a fallback to transcoding), with captions. Needs a Movinite server 2.6.4 or newer. See [roku/README.md](roku/README.md) and [roku/CHANGELOG.md](roku/CHANGELOG.md).
+
+- **Not confirmed fully working and not in the Roku Channel Store.** It runs on three Roku TVs on a home network; remux is off; some timing and HUD details still need a human check. A built `.zip`, a developer password and signing keys are not part of the repository.
+- **No built-in server address.** The setup screen shows `https://movies.example.com` as a placeholder; type your own server's address.
+
 ## 2.6.8 -- 2026-11-27
 A fix on top of 2.6.7 so **remux delivery works for HEVC titles**. Schema stays at 15. No new client is needed; the Roku channel can re-enable remux with a one-line change (`RemuxEnabled()`), and the native Android TV player benefits with no APK change.
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="SettingsScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="SettingsScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <NavRail id="rail" current="settings"  />
+    <Label translation="[248, 80]" width="1600" height="60" text="Settings" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" />
+    <LayoutGroup id="menu" translation="[248, 200]" layoutDirection="vert" itemSpacings="[16]" />
+    <Label id="info" translation="[248, 700]" width="1500" height="300" wrap="true" font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
+  </children>
+</component>

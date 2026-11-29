@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="LibraryItem" extends="Group">
+  <interface>
+    <!-- 362x390: a 330x358 tile plus 16px padding so the 1.06 focus scale has room.
+         Shorter than the old 412 so two server groups fit on screen. -->
+    <field id="width" type="float" value="362" />
+    <field id="height" type="float" value="390" />
+    <field id="itemContent" type="node" onChange="onContent" />
+    <field id="itemHasFocus" type="boolean" onChange="onItemFocus" />
+    <field id="focusPercent" type="float" onChange="onFocusPct" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="LibraryItem.brs" />
+  <children>
+    <!-- Pivot is the tile centre [16+165, 16+179]. Scaled 1.06 the ring spans
+         1.9..360.1 x and 1.0..389.0 y, inside the item on every side. -->
+    <Group id="scaleGroup" scaleRotateCenter="[181, 195]">
+      <Rectangle id="ringOuter" width="338" height="366" color="0xFFFFFFFF" opacity="0" translation="[12,12]" />
+      <Rectangle id="tile" width="330" height="358" color="0x1A1D24FF" translation="[16,16]" />
+      <Poster id="art" width="330" height="358" translation="[16,16]"
+              loadDisplayMode="scaleToZoom" loadWidth="330" loadHeight="358" visible="false" />
+      <Rectangle id="scrim" width="330" height="178" translation="[16, 196]" color="0x0F1115E8" />
+      <Label id="kindLabel" translation="[34, 220]" width="294" height="30"
+             font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
+      <Label id="nameLabel" translation="[34, 252]" width="294" height="80"
+             font="font:MediumBoldSystemFont" color="0xFFFFFFFF" wrap="true" maxLines="2" text="" />
+      <Label id="countLabel" translation="[34, 336]" width="294" height="30"
+             font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
+    </Group>
+  </children>
+</component>

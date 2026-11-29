@@ -253,12 +253,19 @@ In **Settings > System > Trusted proxies**, list the proxy's address (for exampl
 
 ## Documentation
 
+- [roku/README.md](roku/README.md): the sideloadable Roku channel (build, sideload, known issues)
 - [server/README.md](server/README.md): full server guide (libraries, naming, TMDB, playback, shares, proxy, file locations)
 - [docs/gmail-setup.md](docs/gmail-setup.md): send invites from your Gmail (app password, or Connect Gmail)
 - [CHANGELOG.md](CHANGELOG.md) and [server/CHANGELOG.md](server/CHANGELOG.md)
 - [docs/android-signing.md](docs/android-signing.md): making a release key for the Android app
 - [docs/releasing.md](docs/releasing.md): building and publishing a release (GitHub Actions)
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+## Roku channel
+
+A sideloadable Roku channel for your Movinite server is in [`roku/`](roku/) (version 1.0). It signs in by phone code and plays your library
+on a Roku TV with Developer Mode on. It is **not confirmed fully working** and is not in the Roku Channel Store; see
+[roku/README.md](roku/README.md) to build and sideload it and for the known issues.
 
 ## License
 
