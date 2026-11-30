@@ -4,7 +4,7 @@ A sideloadable Roku channel for your own [Movinite](../README.md) server. Versio
 (`AppVersion()` 1.0.0, `manifest` 1.0.00000). It is the source of the 0.1.47 build, numbered 1.0
 for its first publication.
 
-The current channel in this folder is **1.0.20** (`AppVersion()` 1.0.20, manifest `build_version` 00020). The first public source release was 1.0.0.
+The current channel in this folder is **1.0.4** (`AppVersion()` 1.0.4, manifest `build_version` 00004). The first public source release was 1.0.0.
 
 **Status: runs on three Roku TVs on a home network, but it has not been confirmed fully working and is not in the Roku
 Channel Store.** It is sideloaded through Developer Mode. See [Known issues](#known-issues).

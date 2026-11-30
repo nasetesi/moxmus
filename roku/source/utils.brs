@@ -1,5 +1,5 @@
 function AppVersion() as String
-    return "1.0.20"
+    return "1.0.4"
 end function
 
 function DebugFocus() as Boolean

@@ -3,9 +3,12 @@
 Sideloaded channel, built from this folder. Server releases live in the repository's
 top-level `CHANGELOG.md`.
 
-## 1.0.20 (manifest 1.0.00020, `AppVersion()` 1.0.20) -- 2026-11-29
-Current channel source. Builds on the 1.0.0 public tree. Setup still uses the
-placeholder `https://movies.example.com` (or `http://192.0.2.10:8099` on a LAN).
+## 1.0.4 (manifest 1.0.00004, `AppVersion()` 1.0.4) -- 2026-11-29
+Current channel source. Builds on the 1.0.0 public tree. Numbered 1.0.4 to match
+the installed channel and to keep the third version number at or below .10; this
+source also includes later caption and hero fixes from private sideloads that had
+been numbered 1.0.5–1.0.20. Setup still uses the placeholder
+`https://movies.example.com` (or `http://192.0.2.10:8099` on a LAN).
 
 - **1.0.1–1.0.2:** Play from start is not overwritten by saved progress; mid-title
   HLS captions use `offset_ms` from the HLS start; player image assets are

@@ -1,7 +1,7 @@
 # Changelog
 
-## Server 2.8.4 + player 2.9.5 + Roku 1.0.20 -- 2026-11-29
-Current source in this branch: server **2.8.4** (schema 16), Android player **2.9.5** (`versionCode` 46), and the Roku channel **1.0.20**. Phone player 2.9.4 (`versionCode` 45) is the last user-verified mobile build and is included in the 2.9.5 source as its predecessor. No release tags, APKs or signing keys.
+## Server 2.8.4 + player 2.9.5 + Roku 1.0.4 -- 2026-11-29
+Current source in this branch: server **2.8.4** (schema 16), Android player **2.9.5** (`versionCode` 46), and the Roku channel **1.0.4**. Phone player 2.9.4 (`versionCode` 45) is the last user-verified mobile build and is included in the 2.9.5 source as its predecessor. No release tags, APKs or signing keys.
 
 ## Player 2.9.5 -- 2026-11-29
 Television-only follow-up after 2.9.4. Some 4K Android TVs report a 1080p UI composition size even when the panel is 4K, so the player sent a 1080p display cap and the server never offered 4K or 2K. On television only, 2.9.5 uses the larger of the Display mode and the system display size. Phone caps are unchanged. Play from start uses a distinct player token and `from_start=1` so a mid-title session is not reused. Quality and caption menus request focus after the sheet is laid out, so the D-pad OK key works. Tests: 151 × debug+release, 0 failed. Public package `org.movinite.app`.
@@ -24,8 +24,8 @@ The television native player uses the same Minimal chrome as the phone, adapted 
 ## Player 2.8.0–2.8.10 -- 2026-11-29
 Phone native-player work leading up to 2.9.0, including the Minimal chrome, transparent captions, skip-button fixes, a 4K transcode choice on high-resolution phones (`soft=2`), the Quality/Subtitles menu key, and StreamClock so a quality, audio or subtitle switch keeps the position. The public package name stays `org.movinite.app`. The television chrome in these builds stayed on the earlier layout until 2.9.0.
 
-## Roku 1.0.20 -- 2026-11-29
-Channel `AppVersion()` 1.0.20, manifest `build_version` 00020. Builds on 1.0.0 (already on `main` from PR #31). Highlights:
+## Roku 1.0.4 -- 2026-11-29
+Channel `AppVersion()` 1.0.4, manifest `build_version` 00004. Builds on 1.0.0 (already on `main` from PR #31). Numbered 1.0.4 to match the installed channel and to keep the third version number at or below .10. This source also includes later caption and hero fixes from private sideloads that had been numbered 1.0.5–1.0.20. Highlights:
 
 - **1.0.1–1.0.2:** Play from start is no longer overwritten by saved progress; mid-title HLS captions get `offset_ms` from the HLS start; player image assets are packaged; hero titles wrap; slimmer left rail.
 - **1.0.3:** HLS playback never sets `SubtitleConfig` (that caused a black screen). Text captions are drawn by an in-app WebVTT overlay in title time.

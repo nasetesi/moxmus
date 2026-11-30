@@ -272,7 +272,7 @@ In **Settings > System > Trusted proxies**, list the proxy's address (for exampl
 
 ## Roku channel
 
-A sideloadable Roku channel for your Movinite server is in [`roku/`](roku/) (version 1.0.20). It signs in by phone code and plays your library
+A sideloadable Roku channel for your Movinite server is in [`roku/`](roku/) (version 1.0.4). It signs in by phone code and plays your library
 on a Roku TV with Developer Mode on. It is not in the Roku Channel Store; see
 [roku/README.md](roku/README.md) to build and sideload it and for the known issues.
 
