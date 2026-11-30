@@ -29,6 +29,11 @@ the server's web app in a WebView, with picture-in-picture, rotate-to-full-scree
   a D-pad and include seek-bar thumbnails, Skip Intro / Credits, Up Next, and audio / subtitle / quality menus.
   The 2.0.2 app still works against a 2.4 server (in-page player). Optional `APPLICATION_ID` (or `-PapplicationIdOverride`)
   sets a private package name for a release you already install; the public source stays `org.movinite.app`.
+* **2.5.0 — Forgot password:** the Sign in screen has **Forgot password?** (the server emails a link and an 8-letter code, or tells
+  you to ask its admin when it cannot send email) and **I have a code** (type the 8 letters and a new password; this device is
+  signed in and the account's other devices are signed out). If you sign in with an admin's temporary password, the app opens
+  **Choose a new password** (with *Sign out my other devices*, on by default) before anything else. Needs server 2.7.0.
+  Adding a shared server by code is on the server's web Sharing page, which the app shows in its WebView.
 
 ## Build
 

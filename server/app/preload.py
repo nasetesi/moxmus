@@ -36,7 +36,25 @@ _job = {"kind": None, "proc": None}   # in-flight background ffmpeg/ffprobe
 # 2.6.2: direct play (/api/items/<id>/file) is not a transcode session, so busy()
 # used to stay false and background remux kept hammering the NAS.
 DIRECT_BUSY_S = 20.0
+# 2.6.10: a transcode/remux session is "busy" only while last_access is this fresh.
+# Ahead-paused or abandoned ffmpeg no longer blocks offline prepares or preload work.
+# Override with MS_SESSION_BUSY_S (seconds, 1–600). Playback still preempts via
+# yield_to_playback / offline.yield_now().
+SESSION_BUSY_S = 30.0
 _direct_until = 0.0
+
+
+def session_busy_s():
+    """Seconds of recent last_access that count a transcode session as busy."""
+    raw = os.environ.get("MS_SESSION_BUSY_S")
+    if raw not in (None, ""):
+        try:
+            n = float(raw)
+            if 1 <= n <= 600:
+                return n
+        except (TypeError, ValueError):
+            pass
+    return SESSION_BUSY_S
 
 
 def cache_gb():
@@ -69,14 +87,22 @@ def note_direct_play():
 
 
 def busy():
-    """True when a viewer is using a transcode/remux session (or one just started)."""
+    """True when a viewer is actively using a transcode/remux session, or Direct Play recently.
+
+    2.6.10: a live ffmpeg process (including one SIGSTOP'd by ahead-pause) does
+    not count as busy unless last_access is within session_busy_s() (default 30 s).
+    Abandoned or well-buffered paused sessions no longer block offline prepares.
+    A new segment request updates last_access and, through yield_to_playback,
+    pauses a running download job.
+    """
     now = time.time()
     if now < _direct_until:
         return True
+    window = session_busy_s()
     for s in list(transcode._sessions.values()):
         if getattr(s, "destroyed", False):
             continue
-        if s.running() or (now - (s.last_access or 0) < 20):
+        if now - (s.last_access or 0) < window:
             return True
     return False
 

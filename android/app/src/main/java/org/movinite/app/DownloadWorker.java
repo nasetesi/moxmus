@@ -73,9 +73,9 @@ public class DownloadWorker extends Worker {
         try {
             JSONObject g = off.call("GET", "/api/offline/grants/" + gid, null, true, true).json();
             String gs = g.optString("state");
-            if ("preparing".equals(gs)) {
+            if ("preparing".equals(gs) || Offline.waitingForPlayback(g)) {
                 ContentValues v = new ContentValues();
-                v.put("state", "preparing");
+                v.put("state", Offline.waitingForPlayback(g) ? "waiting_for_playback" : "preparing");
                 JSONObject job = g.optJSONObject("job");
                 if (job != null) {
                     v.put("prep", job.optDouble("progress", 0)); v.put("queue", job.optInt("position", 0));

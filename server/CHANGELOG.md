@@ -1,5 +1,68 @@
 # Changelog
 
+## 2.7.1 -- 2026-11-28
+Fixes from testing 2.7.0 sharing on two real servers (one on each side, sharing both ways). **No schema change (stays 16), no new client needed.** Nothing to configure: on the first start the server repairs the sharing rows that 2.7.0 left stuck.
+
+**Watching a shared title**
+- **Play works on a shared movie.** The details page of a shared title gave the player no list of qualities, so the web player threw an error on Play and did nothing. It now gets the full playback object (qualities 1080p / 720p / 480p; the sharing server still applies the quality and transcode limits it granted).
+- **Cast, directors, writers and "similar movies" show on shared titles.** The sharing server sends names (no photos or person pages) and the list of similar titles; they are kept for a few hours. A 2.7.0 sharer simply sends nothing. Shared titles never link to person pages.
+- **A proxied shared stream played its playlist and then nothing.** When this server relays a stream (a plain-http peer address), the segment addresses were rewritten wrongly and the query string was dropped, so every segment was a 404. Fixed (found by the new browser test).
+- **The "..." menu on a shared title** no longer offers Fix match, Home rows, + Tag, Artwork settings, Download file or File info; the server also refuses pin, tag and match calls for shared (negative) ids.
+
+**Stopping, leaving and removing: one direction at a time**
+- **One peer row serves both directions**, and 2.7.0 treated "leave" as cutting both. Now stopping what I share leaves what is shared *with* me alone (and the other way round); a server stays active while either side still shares.
+- **When the other server stops sharing, its libraries leave at once.** Before, they stayed (greyed, unplayable) until you pressed Remove. Now they are removed as soon as the notice arrives (or the next health check or sync notices), and the Sharing tab shows a dismissible "X stopped sharing with you" notice. A partial change (it took one library off) removes just that library.
+- **Remove sends one leave notice**, when the last library of that server goes (it used to send one per library; the second got a 403 and logged an ERROR traceback). A 403 "not active" on a leave is treated as done. Removing one of several libraries keeps it removed (a later sync does not bring it back); a new share code brings it back.
+- **Upgrade repair (runs at every start, safe to repeat):** a server that still shares libraries to this one but was marked revoked is made active again; libraries still listed from a server that told us it stopped sharing are removed (its notice stays until dismissed).
+
+**Edit a share**
+- **Edit button on each server in "Libraries I share"**: change which libraries, the best quality, streams for the server, streams per person and transcoding. Libraries you keep keep their other settings (2.7.0's `set_grants` reset streams-per-person to 1); libraries you take off end their running streams at once and tell the other server; ticking none stops sharing. Unknown libraries, qualities and shared-with-me ids are refused. Recorded in Activity ("Changed what is shared").
+
+**The dot beside a shared server**
+- **Green when it answers, red only when it cannot be reached, grey when sharing was stopped.** 2.7.0 never turned green (the state `ok` was not mapped) and went red when the other side removed its copy. A cheap signed check (`GET /api/fed/libraries`) runs in the background for each server that shares with this one: at most once a minute (30 s after a failure), started by the library list and the Sharing tab; it also notices a library added or removed and syncs. The dots refresh every 30 s in the open app.
+
+**Smaller**
+- **Invite someone and the share-limits picker list only this server's own libraries**, never libraries shared with it; the server drops shared (negative) ids from invites and share codes.
+- **Account tab:** Signed-in devices and My recent activity moved to the bottom of the page; each shows the 3 most recent and scrolls the rest.
+- **"synced 0.26799s ago"** on the Sharing page is rounded to whole seconds.
+- **Tests:** `tests/test_v271.py` (two servers sharing both ways, 70+ checks), `tests/test_v271_ui.py` (headless Chromium: click Play on a shared movie and see video data, cast and similar, the menu, Invite, Edit, the Account page); stale version pins in `test_v270.py` and `test_v2610.py` now say "or later", and `test_v270.py` expects libraries to leave at once.
+
+## 2.7.0 -- 2026-11-28
+Two things people asked for: **invite another hoster's server with a code** (no account on yours), and **reset a forgotten password** from the screen. One schema change (15 to 16, a `media-server.db.pre-schema16` snapshot is written first). Android app 2.5.0 adds the Forgot password and "choose a new password" screens; older apps keep working (the server answers a temporary-password sign-in with a clear 403 `must_change_pw`).
+
+**Invite a server (Settings > Users > Invite, or Sharing > Invite a server by email)**
+- **One email, two ways in.** An invite now has a kind: *login + server code* (default), *server code only*, or *login only* (the old behaviour). The email carries a 12-character code, an **Add to my server** button and this server's fingerprint, and (for the first kind) the usual account link. Using one path retires the other. Codes last 7 days (24 h to 30 days), work once, and are stored only as a keyed hash.
+- **The link opens a page on the sharer's server** (`/#/share/CODE`) that asks for the visitor's own server address and sends them there (`/#/add-share`). They sign in, see the libraries and the fingerprint (checked against the one in the invite) and press **Add to my server**. A redeemed code connects straight away and shows in Activity (kind "Shared servers").
+- **Safer pairing.** The reply to a redeem is signed by the sharer's key and checked against the server id; a server that answers with a different identity is refused, and later syncs notice an identity change. Wrong codes are limited per address and globally (then a 15-minute pause); the first redeem wins a race.
+- **Defaults for what is shared:** direct playback from the sharer's server, up to 1080p, 2 streams per server, 1 per person, no downloads. Quality and rate caps are enforced (`max_mbps` and "no transcode" used to be ignored). The sharer sees the visitor's name unless the other admin turns names off (opaque id otherwise).
+- **Stopping is immediate.** Revoking ends the other server's running streams, makes their tickets fail at once and tells them (they grey the library out with a Dismiss button). A leave or an identity change is shown on the Sharing page.
+
+**Sharing bugs fixed along the way**
+- **Catalog sync never stored items.** The `remote_items` insert had one `?` too many, so every sync failed after the libraries were listed and a shared library showed no titles. Fixed.
+- **A third play was refused for six hours.** Playback tickets and per-peer stream counts lived in memory with no end marker; they are now stateless HMAC tickets plus a `peer_streams` table, per-person limits are "newest wins", and restarting the server no longer kills a playing stream.
+- **Local-priority was a no-op.** A shared stream now never evicts a local one, and new shared streams wait when the server's transcode slots are nearly full.
+- **Remote plays were missing from Activity.** They are recorded ("<Name> via <Server>").
+- **Invite and share links ignored Settings > Email > Public address.** `server.py` defined `_base_url()` twice; the later one (Host-header based) won. The duplicate is gone.
+- **One bad Activity row could stop the activity log from writing.** A dict passed as `actor` made the batch insert fail forever; the writer now coerces it and the callers are fixed.
+
+**Reset a forgotten password**
+- **Forgot password?** on the sign-in screen (web, phone app, TV): username or email, one message with a link and an **8-letter code** for a TV, valid 1 hour, single use. The answer is the same whether or not the account exists. Mail goes out through the server-wide SMTP account and only when Settings > Email > Public address is set (a link is never built from an anonymous Host header). Without email set up the screen says to ask the admin.
+- **Admin: Reset password** (Settings > Users): a one-time **temporary password** (shown once, 14 characters, the person must choose their own at once), or a **reset link and code** (24 h, copy / QR / email). A reset signs the person out everywhere.
+- **Choosing a password:** *Sign out my other devices* (on by default) in My account and in the forced-change dialog; the device you are on stays signed in. `must_change_pw` is now enforced on the server: every endpoint except `GET /api/me`, `POST /api/me/password`, the device list and sign-out answers 403 `{"code":"must_change_pw"}` until a new password is set.
+- **Email on your own account** (My account > Email, needs your current password) so Forgot password works for you.
+- Limits: 5 requests per address per 15 min, 3 per account per hour, 10 wrong codes per address per 15 min (plus a global 200 per hour). Tokens and codes are stored only as hashes and never appear in Activity or logs.
+
+**Not in 2.7.0 (design 2.7.1)**: an approval mode for codes, blocking one visitor, a per-server activity page, downloads from shared servers, key rotation.
+
+**Tests:** `tests/test_v270.py` (two servers, a fake SMTP; 133 checks incl. the 15 to 16 migration from a real 2.6.10 database) and `tests/test_v270_ui.py` (23 checks in headless Chromium, skipped when Playwright is missing).
+
+## 2.6.10 -- 2026-11-27
+A fix on top of 2.6.9 so an offline download can start while a paused or abandoned transcode is still sitting on the server. Schema stays at 15. A 2.4.10 phone app (and this server’s Downloads page) show “Waiting until playback finishes” when a prepare is waiting on playback. Older apps keep seeing `state: preparing` and do not need an update — they must not receive a different `state`, or they mark the grant as failed.
+
+- **An ahead-paused or abandoned transcode no longer blocks offline prepares.** `preload.busy()` (and therefore the offline job loop) used to treat any live ffmpeg process as busy, including one SIGSTOP'd because it was already far enough ahead of the player, or left running after the client went away. A session now counts as busy only when `last_access` is within 30 seconds (override with `MS_SESSION_BUSY_S`, 1–600). Direct Play still uses its existing 20-second window. When someone actually starts watching, `yield_to_playback` / `offline.yield_now()` still pause a running download job and resume it after 10 seconds idle.
+- **The grant and status API sets `waiting_for_playback: true` when a queued job is waiting on playback.** The JSON `state` stays `preparing` (and the stored grant state stays `preparing`) because the 2.4.4 / 2.4.9 Android app treats any other `state` as a failed grant. `job.waiting_for_playback` is also set. Once playback is idle the flags go away and the encode can start. The Downloads page in this server shows “Waiting until playback finishes”; a 2.4.10 phone app does the same.
+- **Regression test:** `tests/test_v2610.py` pins the last-access busy window (including `MS_SESSION_BUSY_S`), and the grant JSON for queued, running, and ready grants.
+
 ## 2.6.9 -- 2026-11-27
 A fix on top of 2.6.8 so a mid-watch resume can start, and so an HEVC remux can start at all. Schema stays at 15. No new client is needed.
 

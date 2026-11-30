@@ -18,7 +18,9 @@ async function api(path, opts) {
   const ct = r.headers.get("content-type") || "";
   if (ct.includes("json")) data = await r.json(); else data = await r.text();
   if (!r.ok) { const msg = (data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : ("HTTP " + r.status);
-    const err = new Error(msg); err.status = r.status; if (data && data.code) err.code = data.code; throw err; }
+    const err = new Error(msg); err.status = r.status; if (data && data.code) err.code = data.code;
+    if (r.status === 403 && err.code === "must_change_pw" && !opts.noAuthRedirect && typeof forcePasswordChange === "function") forcePasswordChange();
+    throw err; }
   return data;
 }
 function toast(msg, bad) {
@@ -298,6 +300,7 @@ function showPasswordLogin(opts) {
     <label>Username</label><input type="text" id="lu" autocomplete="username" autofocus>
     <label>Password</label><input type="password" id="lp" autocomplete="current-password">
     <button class="btn" type="submit">Sign in</button>
+    <button type="button" class="btn ghost" id="pw-forgot" tabindex="0">Forgot password?</button>
     ${opts.tvBack ? `<button type="button" class="btn ghost" id="pair-back-code" tabindex="0">Back to the TV code</button>` : `<button type="button" class="btn ghost" id="pair-enter" tabindex="0">Approve a TV sign-in</button>`}
     <div id="pair-recent" class="pair-recent"></div>
     <div class="err" id="lerr"></div></form>`);
@@ -306,6 +309,7 @@ function showPasswordLogin(opts) {
     try { await api("/api/login", { method: "POST", body: { username: $("#lu").value, password: $("#lp").value }, noAuthRedirect: true }); afterLoginOrPair(); }
     catch (err) { $("#lerr").textContent = err.message; }
   };
+  $("#pw-forgot").onclick = () => showForgot();
   const back = $("#pair-back-code");
   if (back) back.onclick = () => showTvPairLogin();
   const enter = $("#pair-enter");
@@ -313,6 +317,76 @@ function showPasswordLogin(opts) {
   fillRecentServers($("#pair-recent"));
   focusAuth();
 }
+// ---- 2.7: forgot password / reset
+function authBrand() { return `<h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>`; }
+async function showForgot() {
+  stopPairPoll();
+  let mode = "ask_admin";
+  try { const st = await api("/api/setup-status", { noAuthRedirect: true }); mode = st.password_reset || "ask_admin"; } catch (e) { /* offline: show the safe text */ }
+  showAuth(`<form class="auth-box" id="forgotf">${authBrand()}<h2 class="auth-h">Forgot your password?</h2>
+    ${mode === "mail" ? `<p class="muted">Enter your username or email. If the account has an email address on file, we'll send a link and an 8-letter code. It works for one hour.</p>
+      <label for="fp-id">Username or email</label><input type="text" id="fp-id" autocomplete="username" autofocus>
+      <button class="btn" type="submit" id="fp-send">Send reset email</button>`
+    : `<p class="muted">This server can't send email yet. Ask the person who runs it to reset your password. They can do it in Settings, Users, and will give you a temporary password, or a link and an 8-letter code.</p>`}
+    <button type="button" class="btn ghost" id="fp-code" tabindex="0">I have a code</button>
+    <button type="button" class="btn ghost" id="fp-back" tabindex="0">Back to sign in</button>
+    <div class="ok-msg" id="fp-ok"></div><div class="err" id="lerr"></div></form>`);
+  $("#fp-back").onclick = () => showLogin();
+  $("#fp-code").onclick = () => showResetCode();
+  $("#forgotf").onsubmit = async (e) => {
+    e.preventDefault();
+    const id = ($("#fp-id") || {}).value || "";
+    if (!id.trim()) return;
+    $("#fp-send").disabled = true; $("#lerr").textContent = "";
+    try {
+      const r = await api("/api/password-reset", { method: "POST", body: { username: id.trim() }, noAuthRedirect: true });
+      $("#fp-ok").textContent = r.message + " Open the link in the email, or press I have a code and type the 8 letters.";
+    } catch (err) { $("#lerr").textContent = err.message; }
+    $("#fp-send").disabled = false;
+  };
+  focusAuth();
+}
+function showResetCode() {
+  stopPairPoll();
+  showAuth(`<form class="auth-box" id="rcf">${authBrand()}<h2 class="auth-h">Enter your reset code</h2>
+    <p class="muted">The 8 letters from the email, or from the person who runs this server.</p>
+    <label for="rc-in">Code</label><input type="text" id="rc-in" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus>
+    <button class="btn" type="submit">Continue</button>
+    <button type="button" class="btn ghost" id="rc-back" tabindex="0">Back</button>
+    <div class="err" id="lerr"></div></form>`);
+  $("#rc-back").onclick = () => showForgot();
+  $("#rcf").onsubmit = async (e) => { e.preventDefault(); const c = $("#rc-in").value.trim(); if (c) await showReset(c, true); };
+  focusAuth();
+}
+async function showReset(value, fromCode) {
+  stopAll(); stopPairPoll();
+  let p;
+  try { p = await api("/api/password-reset/" + enc(value), { noAuthRedirect: true }); }
+  catch (e) {
+    if (fromCode) { const le = $("#lerr"); if (le) { le.textContent = e.message; return; } }
+    showAuth(`<div class="auth-box">${authBrand()}<h2 class="auth-h">Reset link not valid</h2><p class="muted">${esc(e.message)}</p>
+      <button class="btn" id="rs-new">Ask for a new one</button><button class="btn ghost" id="rs-login">Go to sign in</button></div>`);
+    $("#rs-new").onclick = () => { history.replaceState(null, "", "/#/home"); showForgot(); };
+    $("#rs-login").onclick = () => { history.replaceState(null, "", "/#/home"); showLogin(); };
+    return;
+  }
+  showAuth(`<form class="auth-box" id="resetf">${authBrand()}<h2 class="auth-h">Choose a new password</h2>
+    <p class="muted">For <b>${esc(p.username)}</b>. You'll be signed out of your other devices.</p>
+    <label for="rs-p1">New password (8+ characters)</label><input type="password" id="rs-p1" autocomplete="new-password" autofocus>
+    <label for="rs-p2">Repeat password</label><input type="password" id="rs-p2" autocomplete="new-password">
+    <button class="btn" type="submit">Save password</button>
+    <div class="err" id="lerr"></div></form>`);
+  $("#resetf").onsubmit = async (e) => {
+    e.preventDefault();
+    if ($("#rs-p1").value !== $("#rs-p2").value) { $("#lerr").textContent = "Passwords do not match"; return; }
+    try {
+      await api("/api/password-reset/" + enc(value) + "/confirm", { method: "POST", body: { new_password: $("#rs-p1").value }, noAuthRedirect: true });
+      history.replaceState(null, "", "/#/home"); boot();
+    } catch (err) { $("#lerr").textContent = err.message; }
+  };
+  focusAuth();
+}
+
 function showTvPairLogin() {
   showAuth(`<div class="auth-box auth-tv-pair" id="pairf">
     <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
@@ -500,16 +574,18 @@ function showSetup() {
   };
 }
 function forcePasswordChange() {
+  if ($("#modal").dataset.locked) return;
   $("#modal").dataset.locked = "1";
   modal(`<h2>Choose a new password</h2><p class="muted">You signed in with a temporary password. Pick your own to continue.</p>
-    <div class="form"><label>Current password</label><input type="password" id="pc">
+    <div class="form"><label>Current (temporary) password</label><input type="password" id="pc" autocomplete="current-password">
     <label>New password</label><input type="password" id="pn" autocomplete="new-password">
-    <label>Repeat</label><input type="password" id="pn2" autocomplete="new-password"></div>
+    <label>Repeat</label><input type="password" id="pn2" autocomplete="new-password">
+    <label class="chk"><input type="checkbox" id="pso" checked> Sign out my other devices</label></div>
     <div class="err" id="perr"></div><div class="modal-actions"><button class="btn" id="psave">Save password</button></div>`);
   $("#psave").onclick = async () => {
     if ($("#pn").value !== $("#pn2").value) { $("#perr").textContent = "Passwords do not match"; return; }
-    try { await api("/api/me/password", { method: "POST", body: { current_password: $("#pc").value, new_password: $("#pn").value } });
-      delete $("#modal").dataset.locked; closeModal(); toast("Password changed"); }
+    try { await api("/api/me/password", { method: "POST", body: { current_password: $("#pc").value, new_password: $("#pn").value, sign_out_others: $("#pso").checked } });
+      delete $("#modal").dataset.locked; closeModal(); toast("Password changed"); location.reload(); }
     catch (err) { $("#perr").textContent = err.message; }
   };
 }
@@ -752,6 +828,10 @@ async function boot() {
   if (pairCode) { await showPairApprove(pairCode); return; }
   const inv = location.hash.match(/^#\/invite\/([A-Za-z0-9_-]{20,200})/);   // 1.9: invite link
   if (inv) { await showJoin(inv[1]); return; }
+  const rst = location.hash.match(/^#\/reset\/([A-Za-z0-9_-]{8,200})/);          // 2.7: password reset link
+  if (rst) { await showReset(rst[1]); return; }
+  const shr = location.hash.match(/^#\/share\/([A-Za-z0-9-]{12,20})/i);          // 2.7: a server-share link (this is the sharer's server)
+  if (shr) { await showShareLanding(shr[1].toUpperCase()); return; }
   try {
     const st = await api("/api/setup-status", { noAuthRedirect: true });
     if (st.needs_setup) { showSetup(); return; }
@@ -766,8 +846,8 @@ async function boot() {
   if (window.TV) TV.init();
   SFX.load(ME.username);
   $("#sndbtn").onclick = () => SFX.toggle();
+  if (ME.must_change_pw) { forcePasswordChange(); return; }
   await refreshLibs();
-  if (ME.must_change_pw) forcePasswordChange();
   route();
   pollActivity();
   pollSysstat();
@@ -778,12 +858,13 @@ $("#activity").onclick = () => { location.hash = ME && ME.is_admin ? "#/settings
 
 // 1.6: a dot after each network-share library: green online, amber slow / not answering, red offline, grey checking.
 // Local-folder libraries get no dot.  The server checks the shares every ~45 s (cached; never remounts anything).
-function agoShort(s) { return s == null ? "" : s < 60 ? s + "s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; }
+function agoShort(s) { s = s == null ? s : Math.max(0, Math.round(s)); return s == null ? "" : s < 60 ? s + "s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; }
 function shareDot(l) {
   const h = l.health; if (!h) return "";
-  const cls = { online: "on", slow: "warn", stuck: "warn", offline: "off" }[h.state] || "chk";
+  const cls = { online: "on", slow: "warn", stuck: "warn", offline: "off", stopped: "stop" }[h.state] || "chk";
   const when = h.age_s != null ? " · checked " + agoShort(h.age_s) : "";
   const t = h.state === "online" ? "Share online" + when
+    : h.state === "stopped" ? (h.reason || "Sharing was stopped")
     : h.state === "offline" ? "Share offline: " + (h.reason || "unreachable") + when
     : h.state === "checking" ? "Checking the share…"
     : "Share " + (h.state === "slow" ? "slow" : "not responding") + ": " + (h.reason || "") + when;
@@ -810,7 +891,7 @@ function libGroups(libs) {
 }
 function libsGrouped(libs) { return (libs || LIBS).some(l => l.share_id || l.is_remote); }
 // the group's status = its worst library (they share one mount, so normally all the same)
-const HSEV = { offline: 4, stuck: 3, slow: 2, checking: 1, online: 0 };
+const HSEV = { offline: 4, stuck: 3, stopped: 3, slow: 2, checking: 1, online: 0 };
 function groupHealthLib(g) {
   let w = null;
   for (const l of g.libs) if (l.health && (!w || (HSEV[l.health.state] || 0) > (HSEV[w.health.state] || 0))) w = l;
@@ -836,7 +917,7 @@ async function refreshLibs() {
   $$(".lib-li[data-lib]").forEach(a => { const l = LIBS.find(x => x.id === +a.dataset.lib); const d = a.querySelector(".ldot-slot"); if (l && d) d.innerHTML = shareDot(l); });
 }
 // keep the dots fresh while the app is open (every 30 s, only when the tab is visible and someone is signed in)
-setInterval(() => { if (ME && !document.hidden && LIBS.some(l => l.share_id)) refreshLibs().catch(() => {}); }, 30000);
+setInterval(() => { if (ME && !document.hidden && LIBS.some(l => l.share_id || l.is_remote)) refreshLibs().catch(() => {}); }, 30000);
 
 // ---------------------------------------------------------------- router
 window.addEventListener("hashchange", route);
@@ -993,6 +1074,7 @@ async function route() {
   clearDetailTop();
   clearInterval(route._poll); route._live = null; route._token = (route._token || 0) + 1;
   try {
+    if (/^add-share/.test(parts[0] || "")) { setActive("settings"); await viewAddShare(v); } else
     switch (parts[0]) {
       case "library": setActive("lib" + parts[1]);
         if (parts[2] === "collections") await viewCollections(+parts[1]);
@@ -2033,21 +2115,21 @@ async function viewItem(id) {
     it.offline ? `<div class="vers off"><span class="ldot off"></span> ${it.fallback ? `This library's share is offline -- Play uses the copy in <b>${esc(it.fallback_library || "another library")}</b>.` : "This library's share is offline, and no other library has this title."}</div>` : "";
   const playChip = pb.direct ? `<span class="chip ok">Direct play</span>` : pb.direct_maybe ? `<span class="chip warn">Direct play if your browser supports it, else ${pb.remux ? "remux" : "transcode"}</span>`
     : pb.remux ? `<span class="chip ok" title="The video is copied as-is; only the container${it.acodec && !["aac", "mp3"].includes(it.acodec) ? " and audio" : ""} are converted">Remux (no video re-encode)</span>` : `<span class="chip warn">Will transcode</span>`;
-  const canMatch = ME.is_admin && (it.kind === "movie" || it.kind === "episode");
+  const canMatch = ME.is_admin && !it.is_remote && (it.kind === "movie" || it.kind === "episode");
   const auds = (pb.audio_streams || []).map(a => `${a.codec}${a.channels ? " " + a.channels + "ch" : ""}${a.lang ? " (" + a.lang + ")" : ""}`).join(", ");
   const isMovie = it.kind === "movie";
   if (isMovie && it.certification) sub.splice(it.year ? 1 : 0, 0, `<span class="chip cert" title="Age rating">${esc(it.certification)}</span>`);
   if (!it.duration && it.runtime) sub.splice(sub.length - (it.width ? 1 : 0), 0, fmtLen(it.runtime * 60));
   const chipsIt = Object.assign({}, it, { certification: isMovie ? null : it.certification });
-  const plink = (p) => `<a href="#/person/${p.id}/${it.library_id}">${esc(p.name)}</a>`;
+  const plink = (p) => p.id == null ? esc(p.name) : `<a href="#/person/${p.id}/${it.library_id}">${esc(p.name)}</a>`;
   const directors = it.directors || [], writers = it.writers || [], cast = it.cast || [], tags = it.tags || [];
   const credLine = isMovie && (directors.length || writers.length) ? `<div class="credits-line">${directors.length ? `<span><span class="muted">Directed by</span> ${directors.map(plink).join(", ")}</span>` : ""}${writers.length ? `<span><span class="muted">Written by</span> ${writers.map(plink).join(", ")}</span>` : ""}</div>` : "";
-  const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<a class="person" href="#/person/${p.id}/${it.library_id}" title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
+  const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<${p.id == null ? "span" : "a"} class="person"${p.id == null ? "" : ` href="#/person/${p.id}/${it.library_id}"`} title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
       <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="/api/people/${p.id}/photo" onerror="this.remove()">` : ""}</div>
-      <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</a>`).join("")}</div>`
-    : `<div class="empty small">${it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
+      <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</${p.id == null ? "span" : "a"}>`).join("")}</div>`
+    : `<div class="empty small">${it.is_remote ? "No cast information from " + esc(it.peer_name || "the other server") + " yet." : it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
   const simHtml = !isMovie ? "" : (it.similar || []).length ? `<div class="strip sim">${it.similar.map(x => cardItem(x, { reason: true })).join("")}</div>`
-    : `<div class="empty small">${it.tmdb ? "No similar movies in your library yet." : "Similar movies appear once this movie is matched on TMDB."}</div>`;
+    : `<div class="empty small">${it.is_remote ? "No similar titles from " + esc(it.peer_name || "the other server") + " yet." : it.tmdb ? "No similar movies in your library yet." : "Similar movies appear once this movie is matched on TMDB."}</div>`;
   // 1.4.5: File & playback and the Admin card are gone from the page; their actions live in the "..." menu
   const resLabel = it.width ? (resName(it.width, it.height)) : "";
   const reviewNote = it.needs_review && canMatch ? (it.match_status === "review" ? (it.match_note || "").replace(/([^.])$/, "$1.")
@@ -2058,13 +2140,13 @@ async function viewItem(id) {
     canMatch ? mi("fixmatch", it.kind === "episode" ? "Fix show match" : "Fix match", it.needs_review ? ` <span class="mbadge" title="${esc(reviewNote)}">Needs review</span>` : "") : "",
     it.needs_review && canMatch && it.match_candidate ? mi("accept-cand", `Accept suggestion: ${esc(it.match_candidate.title || "TMDB #" + it.match_candidate.id)}${it.match_candidate.year ? " (" + it.match_candidate.year + ")" : ""}`) : "",
     it.needs_review && canMatch && it.match_status === "matched" ? mi("confirm-match", "Match looks right") : "",
-    isMovie ? mi("homerows", "Home rows", Object.keys(it.pins || {}).length ? ` <span class="muted">(pinned / hidden)</span>` : "") : "",
-    isMovie ? mi("addtag2", "+ Tag") : "",
-    isMovie && it.library_id ? ml("#/settings/libraries", "Artwork settings", ' title="Artwork saving is set per library"') : ""].filter(Boolean);
+    isMovie && !it.is_remote ? mi("homerows", "Home rows", Object.keys(it.pins || {}).length ? ` <span class="muted">(pinned / hidden)</span>` : "") : "",
+    isMovie && !it.is_remote ? mi("addtag2", "+ Tag") : "",
+    isMovie && it.library_id && !it.is_remote ? ml("#/settings/libraries", "Artwork settings", ' title="Artwork saving is set per library"') : ""].filter(Boolean);
   const userItems = [
-    ml(`/api/items/${it.id}/file?download=1`, "Download file"),
+    it.is_remote ? "" : ml(`/api/items/${it.id}/file?download=1`, "Download file"),
     it.tmdb_url ? ml(esc(it.tmdb_url), "TMDB &#8599;", ' target="_blank" rel="noopener"') : "",
-    mi("fileinfo", "File info")].filter(Boolean);
+    it.is_remote ? "" : mi("fileinfo", "File info")].filter(Boolean);
   // 1.4.9: the "..." menu (and File info / Download) is for admins only
   const moreMenu = !ME.is_admin ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
     <div class="more-menu" id="more-menu" role="menu" hidden>${adminItems.length ? `<div class="mh">Admin</div>${adminItems.join("")}<div class="msep"></div>` : ""}${userItems.join("")}</div></div>`;
@@ -2245,7 +2327,7 @@ const OFF = (() => {
   const list = () => j("downloads", []);
   const caps = () => j("offlineCaps", {});
   const storage = () => j("storageInfo", {});
-  const ACTIVE = ["queued", "preparing", "downloading", "paused", "waiting_wifi", "ready"];
+  const ACTIVE = ["queued", "preparing", "waiting_for_playback", "downloading", "paused", "waiting_wifi", "ready"];
   const forItem = (iid) => list().find(d => d.item_id === iid && ACTIVE.includes(d.state));
   function applyTabs() {
     const a = $('#tabbar a[data-tab="mylist"], #tabbar a[data-tab="downloads"]');
@@ -2270,6 +2352,7 @@ function dlBtnLabel(iid) {
   const d = OFF.forItem(iid);
   if (!d) return `${ICO_DL}<span>Download</span>`;
   if (d.state === "ready") return `<span class="dl-ok">&#10003;</span><span>Downloaded</span>`;
+  if (d.state === "waiting_for_playback") return `${ICO_DL}<span>Waiting until playback finishes</span>`;
   if (d.state === "preparing") return `${ICO_DL}<span>Preparing ${Math.round(100 * (d.prep || 0))}%</span>`;
   if (d.state === "paused" || d.state === "waiting_wifi") return `${ICO_DL}<span>${d.state === "paused" ? "Paused" : "Waiting for Wi-Fi"}</span>`;
   return `${ICO_DL}<span>Downloading ${Math.round(100 * (d.progress || 0))}%</span>`;
@@ -2317,7 +2400,7 @@ async function downloadDialog(it) {
       try {
         const r = await OFF.call("download", { item_id: it.id, profile: pick, audio: $("#dl-aud") ? +$("#dl-aud").value : 0 });
         closeModal();
-        toast(r && r.state === "preparing" ? "The server is preparing this download. It starts by itself when ready." : "Downloading " + (o.title || it.title));
+        toast(r && (r.state === "waiting_for_playback" || r.waiting_for_playback) ? "Waiting until playback finishes" : r && r.state === "preparing" ? "The server is preparing this download. It starts by itself when ready." : "Downloading " + (o.title || it.title));
         const b = $("#dl-btn"); if (b) b.innerHTML = dlBtnLabel(it.id);
       } catch (e) { $("#dl-err").textContent = e.message; $("#dl-go").disabled = false; }
     };
@@ -2334,13 +2417,14 @@ async function viewDownloads() {
   try { OFF.call("sync", {}, 20000).then(() => drawDownloads()).catch(() => {}); } catch (e) { /* offline */ }
   const tok = route._token;
   clearInterval(route._poll);
-  route._poll = setInterval(() => { if (route._token !== tok) { clearInterval(route._poll); return; } if (OFF.list().some(d => ["queued", "preparing", "downloading"].includes(d.state))) drawDownloads(); }, 2000);
+  route._poll = setInterval(() => { if (route._token !== tok) { clearInterval(route._poll); return; } if (OFF.list().some(d => ["queued", "preparing", "waiting_for_playback", "downloading"].includes(d.state))) drawDownloads(); }, 2000);
 }
 function dlCard(d) {
   const img = d.poster_url ? `style="background-image:url('${esc(d.poster_url)}')"` : "";
-  const busy = ["queued", "preparing", "downloading", "paused", "waiting_wifi"].includes(d.state);
+  const busy = ["queued", "preparing", "waiting_for_playback", "downloading", "paused", "waiting_wifi"].includes(d.state);
   const pct = d.state === "preparing" ? (d.prep || 0) : (d.progress || 0);
-  const sub = busy ? (d.state === "preparing" ? `Server is preparing ${esc(d.quality)} · ${Math.round(100 * pct)}%${d.queue > 1 ? ` · ${d.queue - 1} ahead` : ""}`
+  const sub = busy ? (d.state === "waiting_for_playback" ? "Waiting until playback finishes"
+      : d.state === "preparing" ? `Server is preparing ${esc(d.quality)} · ${Math.round(100 * pct)}%${d.queue > 1 ? ` · ${d.queue - 1} ahead` : ""}`
       : d.state === "paused" ? `Paused · ${fmtSize(d.done_bytes) || "0 B"} of ${fmtSize(d.bytes)}`
       : d.state === "waiting_wifi" ? "Waiting for Wi-Fi" : d.state === "queued" ? "Waiting to start"
       : `${fmtSize(d.done_bytes) || "0 B"} of ${fmtSize(d.bytes)} · ${Math.round(100 * pct)}%`)
@@ -2359,7 +2443,7 @@ function dlCard(d) {
 function drawDownloads() {
   const v = $("#view"); if (!v || v.dataset.view !== "downloads") return;
   const L = OFF.list(), st = OFF.storage(), caps = OFF.caps();
-  const going = L.filter(d => ["queued", "preparing", "downloading", "paused", "waiting_wifi"].includes(d.state));
+  const going = L.filter(d => ["queued", "preparing", "waiting_for_playback", "downloading", "paused", "waiting_wifi"].includes(d.state));
   const ready = L.filter(d => d.state === "ready");
   const bad = L.filter(d => ["failed", "expired", "revoked"].includes(d.state));
   const used = st.used || 0, total = st.total || 0, free = st.free || 0;
@@ -2385,7 +2469,7 @@ function dlMore(d) {
   modal(`<h2>${esc(d.title)}</h2><div class="dl-more-l">
       ${d.state === "ready" ? `<button class="btn ghost" id="dm-play">&#9654; Play</button>` : ""}
       ${d.item_id ? `<button class="btn ghost" id="dm-other">Download in another quality</button><a class="btn ghost" href="#/item/${d.item_id}" id="dm-open">Open details</a>` : ""}
-      <button class="btn danger" id="dm-del">${["downloading", "queued", "preparing", "paused", "waiting_wifi"].includes(d.state) ? "Cancel download" : "Delete download"}</button></div>
+      <button class="btn danger" id="dm-del">${["downloading", "queued", "preparing", "waiting_for_playback", "paused", "waiting_wifi"].includes(d.state) ? "Cancel download" : "Delete download"}</button></div>
       <div class="help">${d.state === "ready" ? `${esc(d.quality)} · ${fmtSize(d.bytes)} · ${dlLeft(d.expires_at)}` : ""}</div>
       <div class="modal-actions"><button class="btn" id="dm-x">Close</button></div>`, () => {
     $("#dm-x").onclick = closeModal;
@@ -2422,7 +2506,7 @@ function downloadSettings(caps) {
 function dlGrantRows(gs, admin) {
   if (!gs.length) return `<div class="muted dl-none">No downloads on this device.</div>`;
   return `<div class="dl-grants">${gs.map(g => `<div class="dl-g"><span class="dl-g-t">${esc(g.title || "#" + g.item_id)}</span>
-    <span class="chip pill">${esc(g.quality)}</span><span class="muted">${g.state === "preparing" ? "preparing" + (g.job ? " " + Math.round(100 * g.job.progress) + "%" : "") : g.state === "ready" ? "not downloaded yet" : g.state === "failed" ? "failed" : fmtSize(g.bytes)}${g.state === "downloaded" || g.state === "ready" ? " · " + dlLeft(g.expires_at) : ""}</span>
+    <span class="chip pill">${esc(g.quality)}</span><span class="muted">${g.waiting_for_playback || (g.job && g.job.waiting_for_playback) || g.state === "waiting_for_playback" ? "Waiting until playback finishes" : g.state === "preparing" ? "preparing" + (g.job ? " " + Math.round(100 * g.job.progress) + "%" : "") : g.state === "ready" ? "not downloaded yet" : g.state === "failed" ? "failed" : fmtSize(g.bytes)}${g.state === "downloaded" || g.state === "ready" ? " · " + dlLeft(g.expires_at) : ""}</span>
     <button class="btn ghost small" data-rmgrant="${g.id}">${admin ? "Revoke" : "Remove"}</button></div>`).join("")}</div>`;
 }
 async function accountDownloads(v) {
@@ -2505,7 +2589,7 @@ async function copyText(t, okMsg) {
 function libPicker(id, sel) {   // sel: null = all, or a list of library ids
   const all = sel == null;
   return `<div class="lib-pick" id="${id}"><label class="chk"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All libraries</b> <span class="help">(and any added later)</span></label>
-    <div class="lib-pick-list${all ? " off" : ""}">${LIBS.map(l => `<label class="chk"><input type="checkbox" data-lib="${l.id}" ${all || (sel || []).includes(l.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`).join("")}</div></div>`;
+    <div class="lib-pick-list${all ? " off" : ""}">${LIBS.filter(l => !l.is_remote).map(l => `<label class="chk"><input type="checkbox" data-lib="${l.id}" ${all || (sel || []).includes(l.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`).join("")}</div></div>`;
 }
 function bindLibPicker(id) {
   const root = $("#" + id); if (!root) return;
@@ -2519,45 +2603,118 @@ function readLibPicker(id) {
 }
 
 function inviteResultDialog(r, email) {
-  const sent = r.sent;
+  const sent = r.sent, sh = r.share;
+  const srvOnly = r.kind === "server";
   modal(`<h2>${sent ? "Invite sent" : "Share this invite"}</h2>
     ${sent ? `<p>Sent to <b>${esc(email)}</b> from ${r.from ? `<b>${esc(r.from_name || "")}</b> &lt;${esc(r.from)}&gt;` : "your email"}. It's in your Sent folder too.</p>`
-      : `${r.error ? `<p class="inv-warn">${esc(r.error)}</p>` : r.manual ? `<p class="muted">New link made; nothing was emailed and any earlier link for this invite stops working. Send <b>${esc(email)}</b> this link yourself, or let them scan the code.</p>` : `<p class="muted">Email sending isn't set up, so nothing was emailed. Send <b>${esc(email)}</b> this link yourself, or let them scan the code.</p>`}`}
-    <div class="inv-share"><div class="inv-qr" aria-label="QR code for the invite link">${window.MSQR ? MSQR.svg(r.link, 200) : ""}</div>
-      <div class="inv-linkbox"><label class="help">Invite link (works once)</label><textarea readonly id="inv-link" rows="3">${esc(r.link)}</textarea>
+      : `${r.error ? `<p class="inv-warn">${esc(r.error)}</p>` : r.manual ? `<p class="muted">New link made; nothing was emailed and any earlier link or code for this invite stops working. Send <b>${esc(email)}</b> ${sh ? "the code and link" : "this link"} yourself, or let them scan the code.</p>` : `<p class="muted">Email sending isn't set up, so nothing was emailed. Send <b>${esc(email)}</b> ${sh ? "the code and link" : "this link"} yourself, or let them scan the code.</p>`}`}
+    ${sh ? `<div class="inv-code"><label class="help">${srvOnly ? "Code for their own Movinite server" : "Server code, for someone with their own Movinite server"} (works once, expires ${esc(fmtWhen(sh.expires_at))})</label>
+      <div class="share-code-big">${esc(sh.code)}</div><div class="help">This server's fingerprint: <code>${esc(sh.fingerprint)}</code>. They should check it matches when they add it.</div>
+      <button class="btn small" id="inv-copycode">Copy code</button> <button class="btn ghost small" id="inv-copysh">Copy share link</button></div>` : ""}
+    <div class="inv-share"><div class="inv-qr" aria-label="QR code for the link">${window.MSQR ? MSQR.svg(r.link, 200) : ""}</div>
+      <div class="inv-linkbox"><label class="help">${srvOnly ? "Share link (opens a page that adds it to their server)" : "Account invite link (works once)"}</label><textarea readonly id="inv-link" rows="3">${esc(r.link)}</textarea>
         <button class="btn" id="inv-copy">Copy link</button>${!sent && !r.manual && (r.reconnect || r.mail === "not_set_up" || r.mail === "disconnected" || r.mail === "needs_reconnect") ? `<a class="btn ghost" href="#/settings/email" id="inv-gm">${r.reconnect ? "Fix email settings" : "Set up email"}</a>` : ""}</div></div>
     <div class="modal-actions"><button class="btn ghost" id="inv-done">Done</button></div>`, () => {
-    $("#inv-copy").onclick = () => copyText(r.link, "Invite link copied");
+    $("#inv-copy").onclick = () => copyText(r.link, "Link copied");
+    if (sh) { $("#inv-copycode").onclick = () => copyText(sh.code, "Code copied"); $("#inv-copysh").onclick = () => copyText(sh.link, "Share link copied"); }
     $("#inv-done").onclick = () => { closeModal(); route(); };
     if ($("#inv-gm")) $("#inv-gm").onclick = () => closeModal();
   });
 }
 
-async function inviteDialog() {
+async function inviteDialog(kind0) {
   await refreshLibs();
   let ms = { ready: false };
   try { ms = (await api("/api/mail/status")) || ms; } catch (e) { /* not fatal */ }
+  const k0 = kind0 || "both";
   const from = ms.ready ? `<div class="inv-from ok"><span class="gm-dot ${ms.status === "auth_failed" || ms.status === "error" ? "warn" : ""}"></span>Will be sent from <b>${esc(ms.from_name || "")}</b> &lt;${esc(ms.from_addr)}&gt;</div>`
     : `<div class="inv-from"><span class="gm-dot off"></span>Email sending isn't set up. You'll get a link and QR code to share yourself. <a href="#/settings/email" id="inv-togm">Set up email</a></div>`;
+  const kopt = (v, title, hint) => `<label class="chk inv-kind"><input type="radio" name="ivk" value="${v}" ${k0 === v ? "checked" : ""}><span><b>${title}</b><span class="help"> ${hint}</span></span></label>`;
   modal(`<h2>Invite someone</h2>${from}
     <div class="form"><label for="iv-email">Email</label><input type="text" id="iv-email" inputmode="email" autocomplete="off" placeholder="friend@example.com">
-    <label for="iv-role">Role</label><select id="iv-role"><option value="view">Viewer — watch</option><option value="download">Viewer + Downloads — watch, and download for offline (Android app 2.0)</option></select>
+    <label>What do they get?</label><div class="inv-kinds">
+      ${kopt("both", "A login or a server code", "One email with both. They use whichever fits: a code for their own Movinite server, or a login here.")}
+      ${kopt("server", "A server code only", "For someone who runs their own Movinite. Their server adds yours with the code. No account here.")}
+      ${kopt("account", "A login only", "They get an account on this server (the way invites always worked).")}</div>
+    <div id="iv-acct"><label for="iv-role">Role for the login</label><select id="iv-role"><option value="view">Viewer — watch</option><option value="download">Viewer + Downloads — watch, and download for offline (Android app 2.0)</option></select></div>
     <label>Libraries</label>${libPicker("iv-libs", null)}
+    <details id="iv-lim" class="inv-fold"><summary>Server sharing limits</summary>
+      <div class="form"><label for="iv-q">Highest quality</label><select id="iv-q"><option>1080p</option><option>720p</option><option>480p</option><option value="original">Original / 4K</option></select>
+      <label for="iv-ms">Streams at once, whole server</label><input type="number" id="iv-ms" min="1" max="20" value="2">
+      <label for="iv-mu">Streams per person</label><input type="number" id="iv-mu" min="1" max="10" value="1">
+      <div class="help">Their server plays straight from yours. No downloads. You can change this later under Sharing.</div></div></details>
     <label for="iv-note">Personal note</label><textarea id="iv-note" rows="3" maxlength="500" placeholder="Optional — shown in the email"></textarea>
-    <label for="iv-days">Link expires</label><select id="iv-days"><option value="1">in 24 hours</option><option value="3">in 3 days</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option></select></div>
-    <div class="help">The link works once. Only a fingerprint of it is stored on the server.</div>
+    <label for="iv-days">Expires</label><select id="iv-days"><option value="1">in 24 hours</option><option value="3">in 3 days</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option></select></div>
+    <div class="help">Links and codes work once. Only a fingerprint of each is stored on the server.</div>
     <div class="err" id="iv-err"></div>
-    <div class="modal-actions"><button class="btn ghost" id="iv-cancel">Cancel</button><button class="btn" id="iv-go">${ms.ready ? "Send invite" : "Create invite link"}</button></div>`, () => {
+    <div class="modal-actions"><button class="btn ghost" id="iv-cancel">Cancel</button><button class="btn" id="iv-go">${ms.ready ? "Send invite" : "Create invite"}</button></div>`, () => {
     bindLibPicker("iv-libs");
+    const kind = () => (document.querySelector("input[name=ivk]:checked") || {}).value || "both";
+    const syncKind = () => { $("#iv-acct").classList.toggle("hidden", kind() === "server"); $("#iv-lim").classList.toggle("hidden", kind() === "account"); };
+    $$("input[name=ivk]").forEach(r => r.onchange = syncKind); syncKind();
     $("#iv-cancel").onclick = closeModal;
     if ($("#inv-togm")) $("#inv-togm").onclick = () => closeModal();
     $("#iv-email").focus();
     $("#iv-go").onclick = async () => {
       const email = $("#iv-email").value.trim();
-      const b = Object.assign({ email, role: $("#iv-role").value, note: $("#iv-note").value, days: +$("#iv-days").value }, readLibPicker("iv-libs"));
+      const k = kind();
+      const b = Object.assign({ email, kind: k, role: $("#iv-role").value, note: $("#iv-note").value, days: +$("#iv-days").value }, readLibPicker("iv-libs"));
+      if (k !== "account") Object.assign(b, { max_quality: $("#iv-q").value, max_streams: +$("#iv-ms").value || 2, max_streams_per_user: +$("#iv-mu").value || 1 });
       $("#iv-go").disabled = true; $("#iv-go").textContent = ms.ready ? "Sending…" : "Creating…";
       try { const r = await api("/api/invites", { method: "POST", body: b }); inviteResultDialog(r, email); }
-      catch (e) { $("#iv-err").textContent = e.message; $("#iv-go").disabled = false; $("#iv-go").textContent = ms.ready ? "Send invite" : "Create invite link"; }
+      catch (e) { $("#iv-err").textContent = e.message; $("#iv-go").disabled = false; $("#iv-go").textContent = ms.ready ? "Send invite" : "Create invite"; }
+    };
+  });
+}
+
+function resetPasswordDialog(x) {
+  const self = x.id === ME.id;
+  modal(`<h2>Reset password for ${esc(x.username)}</h2>
+    <p class="muted">${self ? "This is your own account; this device stays signed in." : esc(x.username) + "'s signed-in devices are signed out when the reset is used (right away for a temporary password)."}</p>
+    <div class="rp-opts"><button class="btn" id="rp-temp">Make a temporary password</button>
+      <button class="btn" id="rp-link">Make a reset link and code</button>
+      ${x.email ? `<button class="btn ghost" id="rp-mail">Email the link to ${esc(x.email)}</button>` : `<div class="help">No email on file for ${esc(x.username)}. Add one under Edit to email them a link.</div>`}
+      <button class="btn ghost" id="rp-set">Type a password for them</button></div>
+    <div id="rp-out"></div><div class="err" id="rp-err"></div>
+    <div class="modal-actions"><button class="btn ghost" id="rp-close">Close</button></div>`, () => {
+    const out = $("#rp-out"), err = $("#rp-err");
+    $("#rp-close").onclick = () => { closeModal(); route(); };
+    const showLink = (r, note) => {
+      out.innerHTML = `<div class="inv-share"><div class="inv-qr" aria-label="QR code for the reset link">${window.MSQR ? MSQR.svg(r.link, 180) : ""}</div>
+        <div class="inv-linkbox">${note ? `<p class="muted">${note}</p>` : ""}<label class="help">Reset link (works once, expires ${esc(fmtWhen(r.expires_at))})</label><textarea readonly rows="3" id="rp-linktxt">${esc(r.link)}</textarea>
+        <div class="rp-code">Code for a TV: <code>${esc(r.code)}</code></div>
+        <button class="btn" id="rp-copylink">Copy link</button> <button class="btn ghost" id="rp-copycode">Copy code</button></div></div>`;
+      $("#rp-copylink").onclick = () => copyText(r.link, "Reset link copied");
+      $("#rp-copycode").onclick = () => copyText(r.code, "Code copied");
+    };
+    $("#rp-temp").onclick = async () => {
+      err.textContent = "";
+      if (!confirm(self ? "Make a new temporary password for yourself?" : `Make a temporary password for ${x.username}? They are signed out everywhere and their old password stops working.`)) return;
+      try {
+        const r = await api(`/api/users/${x.id}/password`, { method: "POST", body: { generate: true } });
+        out.innerHTML = `<div class="rp-temp"><label class="help">Temporary password. Shown once, so copy it now.</label>
+          <div class="rp-pw"><code id="rp-pw">${esc(r.temporary_password)}</code><button class="btn small" id="rp-copy">Copy</button></div>
+          <div class="help">${esc(x.username)} signs in with it and is asked to choose their own password straight away.</div></div>`;
+        $("#rp-copy").onclick = () => copyText(r.temporary_password, "Password copied");
+      } catch (e) { err.textContent = e.message; }
+    };
+    $("#rp-link").onclick = async () => {
+      err.textContent = "";
+      try { showLink(await api(`/api/users/${x.id}/password-reset`, { method: "POST", body: { send: false } }), `Send ${esc(x.username)} this link, or give them the code.`); }
+      catch (e) { err.textContent = e.message; }
+    };
+    if ($("#rp-mail")) $("#rp-mail").onclick = async () => {
+      err.textContent = "";
+      try {
+        const r = await api(`/api/users/${x.id}/password-reset`, { method: "POST", body: { send: true } });
+        if (r.sent) out.innerHTML = `<p class="ok-msg">Emailed to ${esc(x.email)}. The link works once and lasts 24 hours.</p>`;
+        else showLink(r, esc(r.error || "The email could not be sent, so here is the link instead."));
+      } catch (e) { err.textContent = e.message; }
+    };
+    $("#rp-set").onclick = async () => {
+      const pw = prompt("New password (8+ characters). They must change it at next sign-in:");
+      if (!pw) return;
+      try { await api(`/api/users/${x.id}/password`, { method: "POST", body: { password: pw } }); toast("Password set"); } catch (e) { err.textContent = e.message; }
     };
   });
 }
@@ -2618,13 +2775,13 @@ async function viewUsers(v, html) {
     ${users.map(x => `<tr class="${x.disabled ? "u-off" : ""}"><td><b>${esc(x.username)}</b>${x.id === ME.id ? ` <span class="help">(you)</span>` : ""}${x.disabled ? ` <span class="chip bad pill">off</span>` : ""}${x.email ? `<div class="help">${esc(x.email)}</div>` : ""}</td>
       <td>${roleChip(x.role)}</td><td>${x.libraries == null ? `<span class="muted">All</span>` : esc(x.library_names.join(", ") || "none")}</td>
       <td>${x.last_seen ? esc(ago(x.last_seen)) : `<span class="muted">—</span>`}</td><td>${x.devices}</td>
-      <td><div class="row-actions"><button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-dev="${x.id}">Devices</button><a class="btn ghost small" href="#/settings/activity" data-act="${x.id}">Activity</a><button class="btn ghost small" data-pw="${x.id}">Set password</button>${x.id !== ME.id ? `<button class="btn danger small" data-deluser="${x.id}">Delete</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
+      <td><div class="row-actions"><button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-dev="${x.id}">Devices</button><a class="btn ghost small" href="#/settings/activity" data-act="${x.id}">Activity</a><button class="btn ghost small" data-pw="${x.id}">Reset password</button>${x.id !== ME.id ? `<button class="btn danger small" data-deluser="${x.id}">Delete</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Pending invites</h3>${pending.length ? `<table class="inv-tbl"><tr><th>Email</th><th>Role</th><th>Libraries</th><th>Sent</th><th>Expires</th><th></th></tr>
-    ${pending.map(i => `<tr><td>${esc(i.email)}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${i.libraries == null ? `<span class="muted">All</span>` : esc(i.library_names.join(", "))}</td>
+    ${pending.map(i => `<tr><td>${esc(i.email)}${i.kind === "both" ? ` <span class="chip pill" title="One email with a server code and an account link">login + server</span>` : i.kind === "server" ? ` <span class="chip pill" title="A code for their own Movinite server">server code</span>` : ""}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${i.libraries == null ? `<span class="muted">All</span>` : esc(i.library_names.join(", "))}</td>
       <td>${(i.sent_via === "gmail" || i.sent_via === "email") && i.sent_at ? `Emailed · ${esc(ago(i.sent_at))}` : i.send_error ? `<span class="inv-warn" title="${esc(i.send_error)}">not emailed</span>` : `link only`}</td><td>${esc(inTime(i.expires_at).replace("in ", ""))}</td>
       <td><div class="row-actions"><button class="btn ghost small" data-resend="${i.id}">${ms.ready ? "Resend" : "New link"}</button><button class="btn ghost small" data-newlink="${i.id}">Copy new link</button><button class="btn danger small" data-revoke="${i.id}">Revoke</button></div></td></tr>`).join("")}</table>`
     : `<div class="muted">None. Press <b>Invite by email</b> to add someone; they choose their own username and password.</div>`}
-    ${older.length ? `<details class="inv-old"><summary>Earlier invites (${older.length})</summary><table><tr><th>Email</th><th>Role</th><th>Status</th><th>When</th></tr>${older.map(i => `<tr><td>${esc(i.email)}</td><td>${roleChip(i.role)}</td><td>${i.state === "accepted" ? `<span class="chip ok pill">joined as ${esc(i.accepted_username || "?")}</span>` : `<span class="chip pill">${esc(i.state)}</span>`}</td><td>${esc(fmtWhen(i.accepted_at || i.revoked_at || i.expires_at))}</td></tr>`).join("")}</table></details>` : ""}</div>`;
+    ${older.length ? `<details class="inv-old"><summary>Earlier invites (${older.length})</summary><table><tr><th>Email</th><th>Role</th><th>Status</th><th>When</th></tr>${older.map(i => `<tr><td>${esc(i.email)}</td><td>${roleChip(i.role)}</td><td>${i.state === "accepted" ? `<span class="chip ok pill">${i.accepted_via === "server" ? "connected from " + esc(i.accepted_peer || "a server") : "joined as " + esc(i.accepted_username || "?")}</span>` : `<span class="chip pill">${esc(i.state)}</span>`}</td><td>${esc(fmtWhen(i.accepted_at || i.revoked_at || i.expires_at))}</td></tr>`).join("")}</table></details>` : ""}</div>`;
   html += `<details class="panel add-user"><summary><b>Add a user by hand</b> <span class="help">(you set the password; they change it at first sign-in)</span></summary>
     <div class="form" style="max-width:640px;margin-top:12px"><label>Username</label><input type="text" id="nu"><label>Password</label><input type="password" id="nup" autocomplete="new-password">
     <label>Email</label><input type="text" id="nue" placeholder="optional"><label for="nur">Role</label><select id="nur"><option value="view">Viewer</option><option value="download">Viewer + Downloads</option><option value="admin">Admin</option></select>
@@ -2634,7 +2791,7 @@ async function viewUsers(v, html) {
   $("#u-invite").onclick = () => inviteDialog();
   $("#nuadd").onclick = async () => { try { await api("/api/users", { method: "POST", body: Object.assign({ username: $("#nu").value, password: $("#nup").value, email: $("#nue").value, role: $("#nur").value }, readLibPicker("nu-libs")) }); toast("User added"); route(); } catch (e) { $("#nuerr").textContent = e.message; } };
   $$("[data-deluser]").forEach(b => b.onclick = async () => { if (!confirm("Delete this user? Their playlists and watch progress are removed too.")) return; try { await api("/api/users/" + b.dataset.deluser, { method: "DELETE" }); route(); } catch (e) { toast(e.message, true); } });
-  $$("[data-pw]").forEach(b => b.onclick = async () => { const pw = prompt("New password (8+ characters). Other users must change it at next sign-in:"); if (!pw) return; try { await api(`/api/users/${b.dataset.pw}/password`, { method: "POST", body: { password: pw } }); toast("Password set"); } catch (e) { toast(e.message, true); } });
+  $$("[data-pw]").forEach(b => b.onclick = () => resetPasswordDialog(users.find(x => x.id === +b.dataset.pw)));
   $$("[data-edit]").forEach(b => b.onclick = () => editUserDialog(users.find(x => x.id === +b.dataset.edit)));
   $$("[data-dev]").forEach(b => b.onclick = () => devicesDialog(users.find(x => x.id === +b.dataset.dev)));
   $$("[data-act]").forEach(a => a.onclick = () => { sessionStorage.setItem("actFilter", JSON.stringify({ user: +a.dataset.act })); });
@@ -2671,7 +2828,7 @@ async function viewEmail(v, html, q) {
     <div class="gm-actions"><button class="btn" id="sm-save">Save</button><button class="btn ghost" id="sm-test" ${m.configured ? "" : "disabled"}>Send test email to myself</button>${m.configured || m.password_saved ? `<button class="btn ghost danger" id="sm-del">Remove</button>` : ""}</div>
   </div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Invite links</h3><div class="form" style="max-width:760px">
-    <label for="em-pub">Public address</label><div><input type="text" id="em-pub" value="${esc(s.public_url)}" placeholder="https://movies.example.com"><div class="help">Used in invite links (and the Connect Gmail redirect). Empty: the address you're using now (<code>${esc(s.effective_base_url)}</code>).</div></div>
+    <label for="em-pub">Public address</label><div><input type="text" id="em-pub" value="${esc(s.public_url)}" placeholder="https://movies.example.com"><div class="help">Used in invite links, server-share links, password-reset emails (those are only sent when this is set) and the Connect Gmail redirect. Empty: the address you're using now (<code>${esc(s.effective_base_url)}</code>).</div></div>
     <label for="em-name">Server name</label><input type="text" id="em-name" value="${esc(s.server_name === "Movinite" ? "" : s.server_name)}" placeholder="Movinite" maxlength="60">
     <label for="em-hcap">Invites per hour</label><input type="number" id="em-hcap" min="1" max="2000" value="${s.hourly_cap}" style="max-width:120px">
     <label for="em-dcap">Invites per day</label><input type="number" id="em-dcap" min="1" max="2000" value="${s.daily_cap}" style="max-width:120px"></div>
@@ -2752,7 +2909,11 @@ const UACT = {
   library_added: ["Added a library", "lib"], library_removed: ["Removed a library", "lib"], scan_started: ["Started a scan", "lib"], settings_changed: ["Changed settings", "gear"], server_started: ["Server started", "gear"],
   device_registered: ["Set up a device for downloads", "dl"], device_revoked: ["Removed a download device", "dl"], download_requested: ["Asked to download", "dl"],
   download_ready: ["Download prepared", "dl"], download_started: ["Started downloading", "dl"], download_complete: ["Downloaded", "dl"],
-  download_deleted: ["Deleted a download", "dl"], download_revoked: ["Download taken back", "warn"], download_failed: ["Download failed", "warn"]
+  download_deleted: ["Deleted a download", "dl"], download_revoked: ["Download taken back", "warn"], download_failed: ["Download failed", "warn"],
+  password_reset_requested: ["Asked to reset a password", "key"], password_reset_completed: ["Reset their password", "key"], email_changed: ["Changed their email", "mail"],
+  share_code: ["Made a share code", "mail"], share_invite: ["Invited a server", "mail"], share_pair: ["Server connected with a code", "lib"], share_accept: ["Added a shared server", "lib"],
+  share_play: ["Watched from this server", "play"], share_stop: ["Stopped sharing", "warn"], share_remove: ["Removed a shared library", "lib"],
+  share_revoked: ["A server stopped sharing with us", "warn"], share_left: ["A server left", "warn"], share_edit: ["Changed what is shared", "lib"], share_blocked: ["Refused a shared server", "warn"]
 };
 const ACT_ICO = { dl: `<path d="M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M5 17v2h14v-2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`, play: `<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>`, stop: `<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>`,
   in: `<path d="M10 17l5-5-5-5M15 12H3M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`,
@@ -2821,7 +2982,7 @@ async function viewUserActivity(v, html) {
   html += `<div class="panel"><h3 style="margin-top:0">Last 30 days</h3><div class="act-sum">${sum.users.map(x => `<button class="act-user${f.user === x.id ? " on" : ""}" data-fuser="${x.id}"><span class="gm-av sm">${esc(x.username.slice(0, 1).toUpperCase())}</span><span><b>${esc(x.username)}</b><span class="help">${x.plays} play${x.plays === 1 ? "" : "s"} · ${x.hours} h · ${x.last_active ? esc(ago(x.last_active)) : "never"}</span></span></button>`).join("")}</div></div>`;
   html += `<div class="panel"><div class="act-filters">
       <select id="af-user" aria-label="User"><option value="">Everyone</option>${users.map(x => `<option value="${x.id}" ${f.user === x.id ? "selected" : ""}>${esc(x.username)}</option>`).join("")}</select>
-      <select id="af-group" aria-label="Type"><option value="">All activity</option>${[["playback", "Playback"], ["signin", "Sign-ins"], ["accounts", "Users & invites"], ["downloads", "Downloads"], ["server", "Server"]].map(([k, n]) => `<option value="${k}" ${f.group === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+      <select id="af-group" aria-label="Type"><option value="">All activity</option>${[["playback", "Playback"], ["signin", "Sign-ins"], ["accounts", "Users & invites"], ["shared", "Shared servers"], ["downloads", "Downloads"], ["server", "Server"]].map(([k, n]) => `<option value="${k}" ${f.group === k ? "selected" : ""}>${n}</option>`).join("")}</select>
       <input type="date" id="af-from" value="${esc(f.from || "")}" aria-label="From"><input type="date" id="af-to" value="${esc(f.to || "")}" aria-label="To">
       <input type="search" id="af-q" value="${esc(f.q || "")}" placeholder="Search titles, devices, IPs" aria-label="Search">
       <a class="btn ghost small" id="af-csv" href="/api/admin/activity/export.csv?${esc(qs())}" download>Export CSV</a></div>
@@ -2858,8 +3019,16 @@ async function accountExtras(v) {
     <p class="help">Phones, tablets and browsers signed in to your account. Sign out any you don't recognise, then change your password.</p>${deviceRows(sess, false)}</div>
     <div class="panel" style="max-width:760px"><h3 style="margin-top:0">My recent activity</h3><div class="act-list">${act.events.length ? actDays(act.events) : `<div class="muted">Nothing yet.</div>`}</div>
     <p class="help">Admins can see activity on this server, including what you play. It is kept ${act.retention_days ? act.retention_days + " days" : "until an admin clears it"}.</p></div>`;
-  const ref = v.querySelector(".panel:nth-of-type(2)");
-  v.insertBefore(box, ref ? ref.nextSibling : null);
+  v.appendChild(box);            // 2.7.1: at the bottom of the page
+  // only the 3 most recent show; the rest scroll inside the box
+  const cap = (list, rowSel, n) => {
+    const rows = list ? [...list.querySelectorAll(rowSel)] : [];
+    if (rows.length <= n) return;
+    list.style.maxHeight = Math.max(60, Math.round(rows[n].getBoundingClientRect().top - list.getBoundingClientRect().top - 8)) + "px";
+    list.style.overflowY = "auto"; list.classList.add("capped3");
+  };
+  cap(box.querySelector(".dev-list"), ".dev-row", 3);
+  cap(box.querySelector(".act-list"), ".act-row", 3);
   if ($("#dv-others")) $("#dv-others").onclick = async () => { try { const r = await api("/api/me/sessions/others", { method: "POST" }); toast(`Signed out ${r.signed_out} other device${r.signed_out === 1 ? "" : "s"}`); route(); } catch (e) { toast(e.message, true); } };
   $$("[data-endsess]", box).forEach(b => b.onclick = async () => { try { await api("/api/me/sessions/" + b.dataset.endsess, { method: "DELETE" }); b.closest(".dev-row").remove(); toast("Signed out"); } catch (e) { toast(e.message, true); } });
 }
@@ -2907,6 +3076,76 @@ async function showJoin(token) {
 }
 
 
+// ---------------------------------------------------------------- 2.7 server-share link
+// The page a share link opens. It lives on the SHARER's server, needs no sign-in, and sends the visitor on to their own
+// Movinite server, where they confirm. The code never leaves the two servers and the page keeps nothing.
+async function showShareLanding(code) {
+  stopAll();
+  let h = null, err = "";
+  try { h = await api("/api/fed/hello?c=" + enc(code), { noAuthRedirect: true }); } catch (e) { err = e.message; }
+  if (!h || !h.offered) {
+    showAuth(`<div class="auth-box join-box">${authBrand()}<h2 class="auth-h">Share link not valid</h2><p class="muted">${esc(err || "This code was already used, or it has expired.")} Ask whoever sent it for a new one.</p>
+      <button class="btn" id="sl-login">Go to sign in</button></div>`);
+    $("#sl-login").onclick = () => { history.replaceState(null, "", "/#/home"); boot(); };
+    return;
+  }
+  const names = (h.offered || []).map(l => l.name).join(", ");
+  const recent = recentServers().filter(s => s.url && s.url !== location.origin);
+  showAuth(`<form class="auth-box join-box" id="slf">${authBrand()}
+    <h2 class="auth-h">${esc(h.shared_by || h.name)} shared ${esc(names || "libraries")} with you</h2>
+    <div class="muted">from ${esc(h.name)} (${esc(location.host)}). It plays straight from their server. Nothing is copied to yours.</div>
+    <label for="sl-addr">Your own Movinite server's address</label>
+    <input type="text" id="sl-addr" inputmode="url" autocomplete="url" list="sl-recent" placeholder="https://movies.example.net" value="${esc(recent[0] ? recent[0].url : "")}">
+    <datalist id="sl-recent">${recent.map(s => `<option value="${esc(s.url)}">`).join("")}</datalist>
+    <button class="btn" type="submit">Add to my server</button>
+    <div class="err" id="sl-err"></div>
+    <div class="help" style="margin-top:10px">You'll sign in on your own server and check this server's fingerprint: <code>${esc(h.fingerprint)}</code>. No account on ${esc(h.name)} is needed.<br>
+      Or open Sharing on your server, press Add a shared server and type the code <code>${esc(code.replace(/(.{4})(?=.)/g, "$1-"))}</code>.</div></form>`);
+  $("#slf").onsubmit = (e) => {
+    e.preventDefault();
+    let a = $("#sl-addr").value.trim();
+    if (!a) { $("#sl-err").textContent = "Type the address of your own Movinite server"; return; }
+    if (!/^https?:\/\//i.test(a)) a = "https://" + a;
+    let u;
+    try { u = new URL(a); } catch (x) { $("#sl-err").textContent = "That doesn't look like an address"; return; }
+    if (u.origin === location.origin) { $("#sl-err").textContent = "That's the server that shared with you. Type your own server's address."; return; }
+    location.href = u.origin + "/#/add-share?from=" + enc(location.origin) + "&c=" + enc(code) + "&fp=" + enc(h.fingerprint);
+  };
+  focusAuth();
+}
+
+// The recipient's own server: confirm the share, check the fingerprint, choose whether names show.
+async function viewAddShare(v) {
+  const q = new URLSearchParams(location.hash.split("?")[1] || "");
+  const from = (q.get("from") || "").replace(/\/+$/, ""), code = q.get("c") || "", fp = q.get("fp") || "";
+  if (!ME.is_admin) { v.innerHTML = `<div class="panel"><h3 style="margin-top:0">Ask your admin</h3><p class="muted">Only an admin of this server can add a shared server. Send them this link.</p></div>`; return; }
+  v.innerHTML = `<div class="panel"><div class="muted">Contacting the other server…</div></div>`;
+  let r;
+  try { r = await api("/api/sharing/accept", { method: "POST", body: { url: from, code, expect_fp: fp, source: "link" } }); }
+  catch (e) { v.innerHTML = `<div class="panel"><h3 style="margin-top:0">Couldn't add it</h3><p class="inv-warn">${esc(e.message)}</p><p class="muted">The code may have been used or expired. Ask for a new one.</p><a class="btn" href="#/settings/sharing">Back to Sharing</a></div>`; return; }
+  const h = r.hello || {};
+  rememberServer(r.url || from, h.name);
+  const names = (h.offered || []).map(l => `${esc(l.name)} (${l.item_count || 0})`).join(", ");
+  const bad = r.fingerprint_match === false;
+  v.innerHTML = `<div class="panel" style="max-width:640px"><h3 style="margin-top:0">${esc(h.shared_by || h.name || "Another server")} wants to share with this server</h3>
+    <p>From <b>${esc(h.name || "another server")}</b> (${esc((r.url || from).replace(/^https?:\/\//, ""))}): ${names || "no libraries"}.</p>
+    <p class="help">Fingerprint <code>${esc(h.fingerprint || "")}</code> ${fp ? (bad ? `<span class="chip bad pill">does not match the invite</span>` : `<span class="chip ok pill">matches the invite</span>`) : ""}</p>
+    ${bad ? `<p class="inv-warn">The fingerprint in the invite is <code>${esc(fp)}</code>, but the server at that address says it is <code>${esc(h.fingerprint || "")}</code>. Do not continue unless the sender confirms the change.</p>` : ""}
+    ${r.known ? `<p class="help">This server is already connected; accepting adds these libraries.</p>` : ""}
+    <label class="chk"><input type="checkbox" id="as-names" checked> Let ${esc(h.shared_by || h.name || "them")} see my users' names while they watch</label>
+    <div class="help">Off: they only see "a viewer" with a short id.</div>
+    <div class="err" id="as-err"></div>
+    <div class="modal-actions" style="margin-top:14px">${bad ? "" : `<button class="btn" id="as-go">Add to my server</button>`}<a class="btn ghost" href="#/settings/sharing">Cancel</a></div></div>`;
+  const go = $("#as-go");
+  if (go) go.onclick = async () => {
+    go.disabled = true;
+    try {
+      await api("/api/sharing/accept", { method: "POST", body: { url: r.url || from, code, expect_fp: fp, source: "link", confirm: true, my_url: location.origin, expose_names: $("#as-names").checked } });
+      toast("Added. The libraries are in your menu"); await refreshLibs(); location.hash = "#/settings/sharing";
+    } catch (e) { $("#as-err").textContent = e.message; go.disabled = false; }
+  };
+}
+
 // ---------------------------------------------------------------- 2.1 Settings > Sharing
 async function viewSharing() {
   const d = await api("/api/sharing");
@@ -2915,24 +3154,33 @@ async function viewSharing() {
   const peers = d.peers || [];
   const codes = d.codes || [];
   const remote = d.remote || [];
+  const notices = peers.filter(p => p.remote_state === "revoked_by_remote" && !(p.remote || []).length);
   const outgoing = peers.filter(p => p.status === "active" && (p.direction === "outgoing" || p.direction === "both") && (p.grants || []).length);
-  const fmtLim = (g) => [g.max_quality, g.max_streams ? g.max_streams + " streams" : "", g.can_download ? "downloads on" : ""].filter(Boolean).join(" · ");
+  const fmtLim = (g) => [g.max_quality, g.max_streams ? g.max_streams + " streams" : "", g.max_streams_per_user ? g.max_streams_per_user + " per person" : "", g.can_download ? "downloads on" : "no downloads"].filter(Boolean).join(" · ");
   const peerCard = (p) => `<div class="panel share-card" data-peer="${p.id}">
     <div class="row-head"><h3 style="margin:0">${esc(p.name || "Server")}</h3>
       <span class="muted">${esc(p.fingerprint || "")}${p.live_streams ? " · " + p.live_streams + " live" : ""}</span></div>
     <p class="muted" style="margin:0 0 8px">${esc(p.url || "No address")} · ${esc(p.status)}</p>
     ${(p.grants || []).map(g => `<div class="share-grant">${esc(g.name)} <span class="muted">${esc(fmtLim(g))}</span></div>`).join("")}
-    <div class="row-head" style="margin-top:10px"><button class="btn danger" data-stop="${p.id}">Stop sharing</button></div>
+    <div class="row-head" style="margin-top:10px"><button class="btn" data-edit="${p.id}">Edit</button> <button class="btn danger" data-stop="${p.id}">Stop sharing</button></div>
   </div>`;
-  const remCard = (r) => `<div class="panel share-card" data-remote="${r.id}">
+  const remCard = (r) => {
+    const pp = peers.find(x => x.id === r.peer_id) || {};
+    const stopped = r.state === "revoked_by_remote" || r.state === "revoked";
+    const ident = r.state === "identity_changed";
+    return `<div class="panel share-card${stopped || ident ? " share-stopped" : ""}" data-remote="${r.id}">
     <div class="row-head"><h3 style="margin:0">${esc(r.name)}</h3><span class="chip">${esc(r.peer_name || "Shared")}</span></div>
-    <p class="muted" style="margin:0 0 8px">${r.item_count || 0} titles · ${r.online ? "online" : "offline"}${r.last_sync ? " · synced " + agoShort(Math.max(0, (Date.now()/1000) - r.last_sync)) : ""}</p>
+    ${stopped ? `<div class="inv-warn"><b>${esc(r.peer_name)} stopped sharing this.</b> It can't be played any more. <button class="btn small" data-rdismiss="${r.peer_id}">Dismiss</button></div>` : ""}
+    ${ident ? `<div class="inv-warn"><b>${esc(r.peer_name)} answered with a different identity.</b> Nothing was updated. If you expected this (they reinstalled), dismiss it and ask them for a new code. <button class="btn small" data-rdismiss="${r.peer_id}">Dismiss</button></div>` : ""}
+    ${r.state === "unreachable" ? `<div class="help">Can't reach ${esc(r.peer_name)} right now. It will retry.</div>` : ""}
+    <p class="muted" style="margin:0 0 8px">${r.item_count || 0} titles · ${r.online ? "online" : stopped ? "stopped" : "offline"}${r.shared_by ? " · shared by " + esc(r.shared_by) : ""}${r.last_sync ? " · synced " + agoShort(Math.max(0, (Date.now()/1000) - r.last_sync)) : ""}</p>
+    <label class="chk" style="margin:0 0 8px"><input type="checkbox" data-names="${r.peer_id}" ${pp.expose_names === false ? "" : "checked"}> Show my users' names to ${esc(r.peer_name || "them")}</label>
     <div class="row-head"><button class="btn" data-rsync="${r.id}">Sync now</button>
       <button class="btn danger" data-rremove="${r.id}">Remove</button></div>
-  </div>`;
+  </div>`; };
   const pending = codes.filter(c => c.status === "pending");
   return `<div class="panel"><div class="row-head"><h3 style="margin:0">This server</h3></div>
-      <p class="help" style="margin-top:0">Share a library with another Movinite server by sending a one-time link. After that, the two servers trust each other with a signed identity (no central service). Public addresses must use HTTPS; a LAN address may use plain HTTP.</p>
+      <p class="help" style="margin-top:0">Share a library with another Movinite server by emailing its owner a code (Invite a server), or by creating a link yourself. The code is added on their server; they don't need an account on yours. The two servers then trust each other with a signed identity (no central service). Public addresses must use HTTPS; a LAN address may use plain HTTP.</p>
       <form id="share-name" class="row-head" style="gap:8px;align-items:center">
         <label class="muted">Name</label>
         <input name="name" value="${esc(me.name || "")}" maxlength="80" style="max-width:16em">
@@ -2941,13 +3189,14 @@ async function viewSharing() {
       </form>
     </div>
     <div class="panel"><div class="row-head"><h3 style="margin:0">Libraries I share</h3>
-      <button class="btn" id="share-make">Share libraries</button></div>
+      <span><button class="btn" id="share-invite">Invite a server by email</button> <button class="btn ghost" id="share-make">Create a link</button></span></div>
       ${outgoing.length ? outgoing.map(peerCard).join("") : `<p class="muted">You are not sharing any libraries yet.</p>`}
-      ${pending.length ? `<p class="muted" style="margin-top:12px">Unused share links</p>` + pending.map(c => `<div class="share-grant">${(c.libraries||[]).map(l=>esc(l.name)).join(", ")} · expires ${c.expires_at ? new Date(c.expires_at*1000).toLocaleString() : ""} <button class="btn small danger" data-revcode="${c.id}">Revoke</button></div>`).join("") : ""}
+      ${pending.length ? `<p class="muted" style="margin-top:12px">Unused share links</p>` + pending.map(c => `<div class="share-grant">${c.email ? esc(c.email) + " · " : ""}${(c.libraries||[]).map(l=>esc(l.name)).join(", ")} · expires ${c.expires_at ? new Date(c.expires_at*1000).toLocaleString() : ""} <button class="btn small danger" data-revcode="${c.id}">Revoke</button></div>`).join("") : ""}
     </div>
     <div class="panel"><div class="row-head"><h3 style="margin:0">Shared with me</h3>
-      <button class="btn" id="share-add">Add a shared library</button></div>
-      ${remote.length ? remote.map(remCard).join("") : `<p class="muted">No libraries from other servers yet.</p>`}
+      <button class="btn" id="share-add">Add a shared server</button></div>
+      ${notices.map(p => `<div class="inv-warn" data-notice="${p.id}"><b>${esc(p.name || "A server")} stopped sharing with you.</b> Its libraries were removed from this server. <button class="btn small" data-ndismiss="${p.id}">Dismiss</button></div>`).join("")}
+      ${remote.length ? remote.map(remCard).join("") : (notices.length ? "" : `<p class="muted">No libraries from other servers yet.</p>`)}
     </div>
     <div id="share-wiz"></div>`;
 }
@@ -2960,6 +3209,62 @@ function bindSharing() {
     try { await api("/api/sharing/name", { method: "PUT", body: { name: form.name.value } }); toast("Server name saved"); redraw(); }
     catch (err) { toast(err.message || "Could not save the name", true); }
   };
+  const inviteBtn = $("#share-invite");
+  if (inviteBtn) inviteBtn.onclick = () => inviteDialog("server");
+  $$("[data-rdismiss]").forEach(b => b.onclick = async () => {
+    if (!confirm("Remove the stopped libraries from this server?")) return;
+    try { await api("/api/sharing/peers/" + b.dataset.rdismiss + "/dismiss", { method: "POST", body: {} }); toast("Removed"); redraw(); }
+    catch (err) { toast(err.message || "Could not remove", true); }
+  });
+  $$("[data-ndismiss]").forEach(b => b.onclick = async () => {
+    try { await api("/api/sharing/peers/" + b.dataset.ndismiss + "/dismiss", { method: "POST", body: {} }); redraw(); }
+    catch (err) { toast(err.message || "Could not dismiss", true); }
+  });
+  $$("[data-edit]").forEach(b => b.onclick = async () => {
+    const d = await api("/api/sharing");
+    const p = (d.peers || []).find(x => x.id === +b.dataset.edit);
+    if (!p) return;
+    const g0 = (p.grants || [])[0] || {};
+    const have = new Set((p.grants || []).map(g => g.library_id));
+    const q0 = g0.max_quality || "1080p";
+    box.innerHTML = `<div class="panel" id="share-edit"><h3 style="margin-top:0">Edit sharing with ${esc(p.name || "this server")}</h3>
+      <p class="help">Change which libraries they can see, the most quality they get and how many streams they can run. People watching a library you take off are stopped right away.</p>
+      ${(d.libraries || []).map(l => `<label class="aw-row"><input type="checkbox" name="elib" value="${l.id}" ${have.has(l.id) ? "checked" : ""}> ${esc(l.name)}</label>`).join("") || "<p class='muted'>No libraries yet.</p>"}
+      <div class="form" style="max-width:560px;margin-top:10px">
+        <label for="se-q">Best quality</label><select id="se-q">${["1080p", "720p", "480p", "original"].map(q => `<option value="${q}" ${q === q0 ? "selected" : ""}>${q === "original" ? "Original / 4K" : q}</option>`).join("")}</select>
+        <label for="se-ms">Streams at once (whole server)</label><input type="number" id="se-ms" min="1" max="20" value="${g0.max_streams || 2}">
+        <label for="se-mu">Streams per person</label><input type="number" id="se-mu" min="1" max="10" value="${g0.max_streams_per_user || 1}">
+        <label class="chk"><input type="checkbox" id="se-tc" ${g0.allow_transcode === false ? "" : "checked"}> Allow transcoding</label>
+      </div>
+      <div class="err" id="se-err"></div>
+      <button class="btn" id="se-save">Save</button> <button class="btn ghost" id="se-cancel">Cancel</button></div>`;
+    $("#se-cancel").onclick = () => { box.innerHTML = ""; };
+    $("#se-save").onclick = async () => {
+      const ids = $$("input[name=elib]:checked").map(x => +x.value);
+      if (!ids.length && !confirm("No libraries ticked. That stops sharing with this server. Continue?")) return;
+      const changed = { max_quality: $("#se-q").value !== q0, max_streams: +$("#se-ms").value !== (g0.max_streams || 2),
+        max_streams_per_user: +$("#se-mu").value !== (g0.max_streams_per_user || 1), allow_transcode: $("#se-tc").checked !== (g0.allow_transcode !== false) };
+      const grants = ids.map(id => {
+        const o = { library_id: id };
+        const isNew = !have.has(id);
+        // a library that stays keeps its own settings unless the form changed that setting; new libraries take the form
+        if (isNew || changed.max_quality) o.max_quality = $("#se-q").value;
+        if (isNew || changed.max_streams) o.max_streams = +$("#se-ms").value || 2;
+        if (isNew || changed.max_streams_per_user) o.max_streams_per_user = +$("#se-mu").value || 1;
+        if (isNew || changed.allow_transcode) o.allow_transcode = $("#se-tc").checked;
+        return o;
+      });
+      try {
+        const r = await api("/api/sharing/peers/" + p.id + "/grants", { method: "PUT", body: { grants } });
+        toast(r.streams_ended ? `Saved. ${r.streams_ended} stream${r.streams_ended === 1 ? "" : "s"} ended` : "Saved");
+        redraw();
+      } catch (err) { $("#se-err").textContent = err.message || "Could not save"; }
+    };
+  });
+  $$("[data-names]").forEach(c => c.onchange = async () => {
+    try { await api("/api/sharing/peers/" + c.dataset.names + "/names", { method: "PUT", body: { expose_names: c.checked } }); toast(c.checked ? "Names are shown" : "Names are hidden"); }
+    catch (err) { c.checked = !c.checked; toast(err.message || "Could not save", true); }
+  });
   const make = $("#share-make");
   if (make) make.onclick = async () => {
     const d = await api("/api/sharing");
@@ -2995,7 +3300,7 @@ function bindSharing() {
   const add = $("#share-add");
   if (add) add.onclick = () => {
     box.innerHTML = `<div class="panel"><h3 style="margin-top:0">Add a shared library</h3>
-      <p class="help">Paste the share link, or the other server's address and the code.</p>
+      <p class="help">Paste the share link, or the other server's address and the code from the email.</p>
       <p><input id="share-in-link" placeholder="https://media.example.com/#/share/7K3Q-M9PX-2TQA" style="width:100%"></p>
       <p class="muted">or</p>
       <p><input id="share-in-url" placeholder="https://media.example.com" style="width:60%">
@@ -3012,7 +3317,7 @@ function bindSharing() {
         }});
         const h = r.hello || {};
         const offered = (h.offered || []).map(l => `${esc(l.name)} (${l.item_count || 0})`).join(", ");
-        $("#share-prev").innerHTML = `<p><b>${esc(h.name || "Other server")}</b> wants to share: ${offered || "no libraries"}.</p>
+        $("#share-prev").innerHTML = `<p><b>${esc(h.shared_by ? h.shared_by + " at " : "")}${esc(h.name || "Other server")}</b> wants to share: ${offered || "no libraries"}.</p>
           <p class="muted">Fingerprint ${esc(h.fingerprint || "")}</p>
           <button class="btn" id="share-confirm">Accept</button>`;
         $("#share-confirm").onclick = async () => {
@@ -3244,12 +3549,18 @@ async function viewSettings(tab) {
       <label class="aw-row" for="askip-c"><span class="sw"><input type="checkbox" id="askip-c" ${asc ? "checked" : ""}><i></i></span><span class="aw-txt"><b>Auto-skip credits</b><span class="aw-hint">When the credits start, show the Up Next card (or jump to the end if there is no next episode). Saved for your account.</span></span></label></div>`;
     html += `<div class="panel" style="max-width:560px"><h3 style="margin-top:0">Change password</h3><div class="form">
       <label>Current password</label><input type="password" id="cp"><label>New password</label><input type="password" id="np" autocomplete="new-password">
-      <label>Repeat</label><input type="password" id="np2" autocomplete="new-password"></div><div class="err" id="cperr"></div>
+      <label>Repeat</label><input type="password" id="np2" autocomplete="new-password">
+      <label class="chk"><input type="checkbox" id="cp-out" checked> Sign out my other devices</label></div><div class="err" id="cperr"></div>
       <button class="btn" id="cpsave">Change password</button></div>`;
+    html += `<div class="panel" style="max-width:560px"><h3 style="margin-top:0">Email</h3>
+      <p class="help" style="margin-top:0">Used to reset your password if you forget it. Only this server's admin can see it.</p><div class="form">
+      <label>Email</label><input type="text" id="ae-email" inputmode="email" autocomplete="email" value="${esc((ME && ME.email) || "")}" placeholder="you@example.com">
+      <label>Current password</label><input type="password" id="ae-pw" autocomplete="current-password"></div><div class="err" id="aeerr"></div>
+      <button class="btn" id="aesave">Save email</button></div>`;
     html += `<p class="help" style="max-width:560px">Sounds for posters and buttons are in <a style="color:var(--acc-text)" href="#/settings/sounds">Poster Sounds</a>.</p>`;
     v.innerHTML = html;
     $("#acct-page-logout").onclick = () => $("#logout").click();
-    accountExtras(v).then(() => accountDownloads(v)).catch(() => {});
+    accountDownloads(v).catch(() => {}).then(() => accountExtras(v)).catch(() => {});
     $("#qcap-on").onchange = () => { setQualityCap($("#qcap-on").checked); toast($("#qcap-on").checked ? "Quality will be capped to this screen" : "Screen cap off on this device"); };
     if ($("#d4k")) $("#d4k").onchange = () => { setDisplay4k($("#d4k").value); toast($("#d4k").value === "on" ? "This display is treated as 4K" : $("#d4k").value === "off" ? "This display is treated as 1080p or smaller" : "Display size is automatic"); };
     const saveSkip = async (el, key, onMsg, offMsg) => {
@@ -3264,8 +3575,13 @@ async function viewSettings(tab) {
     if ($("#askip-c")) $("#askip-c").onchange = () => saveSkip($("#askip-c"), "auto_skip_credits", "Credits will open Up Next automatically", "Credits will not be skipped automatically");
     $("#cpsave").onclick = async () => {
       if ($("#np").value !== $("#np2").value) { $("#cperr").textContent = "Passwords do not match"; return; }
-      try { await api("/api/me/password", { method: "POST", body: { current_password: $("#cp").value, new_password: $("#np").value } }); toast("Password changed"); $("#cperr").textContent = ""; ["#cp", "#np", "#np2"].forEach(s => $(s).value = ""); }
+      try { await api("/api/me/password", { method: "POST", body: { current_password: $("#cp").value, new_password: $("#np").value, sign_out_others: $("#cp-out").checked } }); toast($("#cp-out").checked ? "Password changed. Other devices were signed out" : "Password changed"); $("#cperr").textContent = ""; ["#cp", "#np", "#np2"].forEach(s => $(s).value = ""); }
       catch (e) { $("#cperr").textContent = e.message; }
+    };
+    $("#aesave").onclick = async () => {
+      try { const r = await api("/api/me/email", { method: "PUT", body: { email: $("#ae-email").value.trim(), current_password: $("#ae-pw").value } });
+        if (ME) ME.email = r.email; $("#aeerr").textContent = ""; $("#ae-pw").value = ""; toast(r.email ? "Email saved" : "Email removed"); }
+      catch (e) { $("#aeerr").textContent = e.message; }
     };
   } else if (tab === "sounds") {
     const so = SFX.get();
@@ -4298,6 +4614,9 @@ async function playItem(id, startAt, opts) {
   if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }   // 1.4.12: another film picked while one plays in picture-in-picture
   P = { it, start: startAt || 0, mode: null, audio: 0, lastSave: 0, triedDirect: false };
   const pb = it.playback;
+  // 2.7.1: a shared title (or an older server) may leave lists out; the player must never throw on that
+  if (!Array.isArray(pb.profiles) || !pb.profiles.length) pb.profiles = it.is_remote ? ["1080p", "720p", "480p"] : ["480p"];
+  for (const k of ["hires", "audio_streams", "subtitles"]) if (!Array.isArray(pb[k])) pb[k] = [];
   $("#pl-title").textContent = it.kind === "episode" ? `${it.show} · ${epCode(it)} · ${it.title}` : it.title + (it.year ? ` (${it.year})` : "");
   const dmode = canDirect(it);
   const q = $("#pl-quality");

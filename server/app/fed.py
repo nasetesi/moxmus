@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import os
 import secrets
+import socket
 import threading
 import time
 import urllib.error
@@ -39,6 +41,11 @@ TICKET_TTL = 6 * 3600
 SYNC_EVERY = 6 * 3600
 START_LIMIT, START_WINDOW = 8, 10 * 60
 PAIR_LIMIT, PAIR_WINDOW = 20, 10 * 60
+HELLO_LIMIT, HELLO_WINDOW = 30, 10 * 60           # 2.7: GET /api/fed/hello per client address
+BAD_LIMIT, BAD_WINDOW = 8, 15 * 60                # wrong codes per address, then blocked for the window
+GLOBAL_BAD_LIMIT, GLOBAL_BAD_WINDOW, GLOBAL_PAUSE = 100, 3600, 15 * 60
+PROTO = 2                                         # 2.7: signed pair reply, server-id check, stateless tickets
+_pause_until = 0.0
 
 _hits: dict = {}
 _nonces: dict = {}
@@ -50,6 +57,33 @@ _stop = False
 
 def _hash(kind, val) -> str:
     return hashlib.sha256(("ms-fed:%s:%s" % (kind, val or "")).encode()).hexdigest()
+
+
+def code_hash(code, v=2) -> str:
+    """v1 = plain sha256 (2.1 to 2.6 codes). v2 = HMAC-SHA256 keyed from the server key, so a copied database alone
+    cannot be used to brute-force a code that is still unused."""
+    c = normalize_code(code)
+    if v == 1:
+        return _hash("code", c)
+    try:
+        key = keys.derive_key("share-code/v2")
+    except Exception:
+        return _hash("code", c)
+    return hmac.new(key, ("code:" + c).encode(), hashlib.sha256).hexdigest()
+
+
+def reply_message(body_sha256: str, nonce: str) -> bytes:
+    return ("movinite-pair-reply\n%s\n%s" % (body_sha256, nonce)).encode()
+
+
+def verify_reply(pub_b64: str, body_sha256: str, nonce: str, sig_b64: str) -> bool:
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64)).verify(base64.b64decode(sig_b64),
+                                                                           reply_message(body_sha256, nonce))
+        return True
+    except Exception:
+        return False
 
 
 def normalize_code(code: str) -> str:
@@ -103,6 +137,39 @@ def _allowed(bucket, ip, limit, window) -> bool:
         for k in [k for k, v in list(_hits.items()) if not v or now - v[-1] > window]:
             _hits.pop(k, None)
     return True
+
+
+def _peek(bucket, ip, window) -> int:
+    now = time.time()
+    return len([t for t in _hits.get("%s:%s" % (bucket, ip or "?"), []) if now - t < window])
+
+
+def _note_bad(ip, bucket="hellobad"):
+    """A wrong code from this address. Too many of them anywhere pauses every redemption for 15 minutes."""
+    global _pause_until
+    now = time.time()
+    for bk, key, win in ((bucket, ip, BAD_WINDOW), ("badall", "all", GLOBAL_BAD_WINDOW)):
+        k = "%s:%s" % (bk, key or "?")
+        lst = [t for t in _hits.get(k, []) if now - t < win]
+        lst.append(now)
+        _hits[k] = lst
+    if bucket == "pairbad":                         # the same address counts once in each place
+        k = "hellobad:%s" % (ip or "?")
+        _hits[k] = [t for t in _hits.get(k, []) if now - t < BAD_WINDOW] + [now]
+    if _peek("badall", "all", GLOBAL_BAD_WINDOW) >= GLOBAL_BAD_LIMIT:
+        _pause_until = now + GLOBAL_PAUSE
+
+
+def _check_pause():
+    if time.time() < _pause_until:
+        raise HTTPException(429, "Share codes are paused for a few minutes after too many wrong tries")
+
+
+def reset_limits():
+    """Test helper."""
+    global _pause_until
+    _hits.clear()
+    _pause_until = 0.0
 
 
 # ---- URL policy -------------------------------------------------------------
@@ -208,7 +275,7 @@ def verify_signed(request: Request, body: bytes, require_peer: bool = True, allo
         raise HTTPException(401, "Unknown peer")
     if require_peer:
         if not peer or peer["status"] != "active":
-            raise HTTPException(403, "Peer is not active")
+            raise HTTPException(403, {"message": "Peer is not active", "code": "peer_revoked"})
     try:
         raw_pub = base64.b64decode(pub)
         raw_sig = base64.b64decode(sig)
@@ -233,7 +300,15 @@ def _server_id_from_pub(pub_b64: str) -> str:
     return base64.b32encode(hashlib.sha256(raw).digest()).decode().rstrip("=")[:20]
 
 
-def call(url_base, method, path, query="", obj=None, timeout=20, extra_headers=None):
+class FedError(HTTPException):
+    """An error answer from another Movinite server. .code is its machine-readable reason, if it sent one."""
+
+    def __init__(self, status_code, detail, code=None):
+        super().__init__(status_code, detail)
+        self.code = code
+
+
+def call(url_base, method, path, query="", obj=None, timeout=20, extra_headers=None, meta=None):
     """Signed HTTP call to another Movinite server. Returns (status, parsed json or bytes, headers)."""
     body = b""
     if obj is not None:
@@ -242,6 +317,9 @@ def call(url_base, method, path, query="", obj=None, timeout=20, extra_headers=N
     q = ("?" + query) if query else ""
     url = base + path + q
     headers = sign_headers(method, path, query, body, extra_headers)
+    if meta is not None:
+        meta["nonce"] = headers["X-Movinite-Nonce"]
+        meta["body_sha256"] = hashlib.sha256(body or b"").hexdigest()
     if body:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body or None, method=method, headers=headers)
@@ -253,39 +331,59 @@ def call(url_base, method, path, query="", obj=None, timeout=20, extra_headers=N
             return resp.status, out, dict(resp.headers)
     except urllib.error.HTTPError as e:
         data = e.read()
+        code = None
         try:
-            msg = json.loads(data.decode()).get("detail") or data.decode()[:300]
+            j = json.loads(data.decode())
+            d = j.get("detail")
+            if isinstance(d, dict):
+                msg, code = d.get("message") or str(d)[:300], d.get("code")
+            else:
+                msg, code = d or data.decode()[:300], j.get("code")
         except Exception:
             msg = (data or b"").decode("utf-8", "replace")[:300] or e.reason
-        raise HTTPException(e.code, msg)
+        raise FedError(e.code, msg, code)
     except urllib.error.URLError as e:
-        raise HTTPException(502, "Could not reach the other server (%s)" % (getattr(e, "reason", e) or "network"))
+        raise FedError(502, "Could not reach the other server (%s)" % (getattr(e, "reason", e) or "network"), "unreachable")
 
 
 # ---- hello / identity -------------------------------------------------------
-def hello_public(code: str = "") -> dict:
+def hello_public(code: str = "", ip: str = None) -> dict:
+    _check_pause()
+    if ip is not None and not _allowed("hello", ip, HELLO_LIMIT, HELLO_WINDOW):
+        raise HTTPException(429, "Too many requests; wait a few minutes")
     out = {
         "name": server_name(),
         "server_id": keys.server_id() if keys.ensure() else None,
         "fingerprint": keys.fingerprint() if keys.ensure() else None,
         "version": __version__,
         "pubkey": pubkey_b64() if keys.ensure() else None,
+        "proto": PROTO,
     }
     c = normalize_code(code)
     if c:
+        if ip is not None and _peek("hellobad", ip, BAD_WINDOW) >= BAD_LIMIT:
+            raise HTTPException(429, "Too many wrong codes; wait 15 minutes")
         row = _find_code(c)
         if not row:
+            _note_bad(ip)
             raise HTTPException(404, "That share code is not valid or has expired")
         out["offered"] = _offered_from_code(row)
         out["label"] = row.get("label")
         out["expires_at"] = row["expires_at"]
+        out["shared_by"] = row.get("shared_by")
+        out["perms"] = row.get("perms")
+        try:
+            out["limits"] = json.loads(row.get("limits") or "{}")
+        except Exception:
+            out["limits"] = {}
     return out
 
 
 def _find_code(code: str):
     now = int(time.time())
-    row = db.row("SELECT * FROM share_codes WHERE code_hash=? AND revoked_at IS NULL AND used_at IS NULL AND expires_at>?",
-                 (_hash("code", normalize_code(code)), now))
+    c = normalize_code(code)
+    row = db.row("SELECT * FROM share_codes WHERE code_hash IN (?,?) AND revoked_at IS NULL AND used_at IS NULL AND expires_at>?",
+                 (code_hash(c, 2), code_hash(c, 1), now))
     return row
 
 
@@ -305,13 +403,27 @@ def _offered_from_code(row) -> list:
 
 
 # ---- admin: create / list share codes ---------------------------------------
-def create_share_code(admin, body: dict, base_url: str = "") -> dict:
+def sharer_name(admin) -> str:
+    """How the sharer is named to the other hoster: the Google profile name if there is one, else the username."""
+    try:
+        g = db.row("SELECT display_name FROM gmail_accounts WHERE user_id=?", (admin["id"],))
+        if g and g.get("display_name"):
+            return g["display_name"][:80]
+    except Exception:
+        pass
+    return (admin.get("username") or "An admin")[:80]
+
+
+def create_share_code(admin, body: dict, base_url: str = "", invite_id=None, email=None) -> dict:
     if not keys.ensure():
         raise HTTPException(503, "This server's identity key is not available")
     libs = body.get("libraries") or body.get("library_ids") or []
     if not isinstance(libs, list) or not libs or not all(str(x).isdigit() or isinstance(x, int) for x in libs):
         raise HTTPException(400, "Pick one or more libraries to share")
-    ids = [int(x) for x in libs]
+    # 2.7.1: only this server's own libraries can be shared on (a library shared WITH this server has a negative id)
+    ids = [int(x) for x in libs if int(x) > 0]
+    if not ids:
+        raise HTTPException(400, "Pick one or more of this server's own libraries to share")
     for i in ids:
         if not db.row("SELECT id FROM libraries WHERE id=?", (i,)):
             raise HTTPException(400, "Unknown library %s" % i)
@@ -320,30 +432,39 @@ def create_share_code(admin, body: dict, base_url: str = "") -> dict:
         perms = "stream" if perms != "download" else "download"
     if perms == "stream+download":
         perms = "download"
+    def _int(v, d, lo, hi):
+        try:
+            return max(lo, min(int(v), hi))
+        except (TypeError, ValueError):
+            return d
     limits = {
         "max_quality": body.get("max_quality") or "1080p",
-        "max_streams": int(body.get("max_streams") or 2),
-        "max_mbps": int(body.get("max_mbps") or 20),
+        "max_streams": _int(body.get("max_streams"), 2, 1, 20),
+        "max_streams_per_user": _int(body.get("max_streams_per_user"), 1, 1, 10),
+        "max_mbps": _int(body.get("max_mbps"), 20, 1, 1000),
         "allow_transcode": 0 if body.get("allow_transcode") in (0, False, "0") else 1,
         "can_download": 1 if perms == "download" else 0,
     }
     ttl = int(body.get("ttl") or CODE_TTL)
-    ttl = max(3600, min(ttl, 14 * 86400))
+    ttl = max(3600, min(ttl, 30 * 86400))
     now = int(time.time())
     raw = new_code()
+    shared_by = sharer_name(admin)
     with db.tx() as c:
-        c.execute("INSERT INTO share_codes(code_hash, libraries, perms, limits, label, created_by, created_at, expires_at) "
-                  "VALUES(?,?,?,?,?,?,?,?)",
-                  (_hash("code", raw), json.dumps(ids), perms, json.dumps(limits),
-                   (body.get("label") or "").strip()[:80] or None, admin["id"], now, now + ttl))
+        c.execute("INSERT INTO share_codes(code_hash, libraries, perms, limits, label, created_by, created_at, expires_at, "
+                  "invite_id, email, hash_v, shared_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (code_hash(raw, 2), json.dumps(ids), perms, json.dumps(limits),
+                   (body.get("label") or "").strip()[:80] or None, admin["id"], now, now + ttl,
+                   invite_id, (email or None), 2, shared_by))
         cid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
-    useractivity.record("share_code", user=admin, actor=admin, detail="created a share link")
+    useractivity.record("share_code", user=admin, actor=admin.get("username"),
+                        detail={"event": "created", "email": email, "libraries": len(ids)})
     code = display_code(raw)
     origin = (base_url or "").rstrip("/")
     link = "%s/#/share/%s" % (origin, raw) if origin else "#/share/%s" % raw
     return {
         "id": cid, "code": code, "link": link,
-        "fingerprint": keys.fingerprint(), "name": server_name(),
+        "fingerprint": keys.fingerprint(), "name": server_name(), "shared_by": shared_by,
         "expires_at": now + ttl, "libraries": _offered_from_code({"libraries": json.dumps(ids), **{"expires_at": now + ttl}}),
         "perms": perms, "limits": limits,
     }
@@ -359,6 +480,7 @@ def list_codes():
             "id": r["id"], "status": st, "label": r.get("label"), "perms": r["perms"],
             "libraries": _offered_from_code(r), "created_at": r["created_at"], "expires_at": r["expires_at"],
             "used_at": r.get("used_at"), "used_by_peer": r.get("used_by_peer"),
+            "email": r.get("email"), "invite_id": r.get("invite_id"),
         })
     return out
 
@@ -369,7 +491,7 @@ def revoke_code(code_id: int, admin):
         if not row:
             raise HTTPException(404, "No such share code")
         c.execute("UPDATE share_codes SET revoked_at=? WHERE id=?", (int(time.time()), code_id))
-    useractivity.record("share_code", user=admin, actor=admin, detail="revoked a share link")
+    useractivity.record("share_code", user=admin, detail="revoked a share link")
     return {"ok": True}
 
 
@@ -377,14 +499,19 @@ def revoke_code(code_id: int, admin):
 def pair_incoming(request: Request, body: dict):
     """A: B is redeeming a share code."""
     raw = request.state._fed_body if hasattr(request.state, "_fed_body") else json.dumps(body).encode()
+    if not isinstance(raw, (bytes, bytearray)):
+        raw = json.dumps(body).encode()
     ip = netutil.client_ip(request)
+    _check_pause()
     if not _allowed("pair", ip, PAIR_LIMIT, PAIR_WINDOW):
         raise HTTPException(429, "Too many pairing attempts; wait a few minutes")
-    peer, hid, pub = verify_signed(request, raw if isinstance(raw, (bytes, bytearray)) else json.dumps(body).encode(),
-                                   require_peer=False, allow_key=body.get("pubkey"))
+    if _peek("pairbad", ip, BAD_WINDOW) >= BAD_LIMIT:
+        raise HTTPException(429, "Too many wrong codes; wait 15 minutes")
+    peer, hid, pub = verify_signed(request, raw, require_peer=False, allow_key=body.get("pubkey"))
     code = normalize_code(body.get("code") or "")
     row = _find_code(code)
     if not row:
+        _note_bad(ip, "pairbad")
         raise HTTPException(404, "That share code is not valid or has expired")
     name = (body.get("name") or "").strip()[:80] or "Shared server"
     url = (body.get("url") or "").strip()
@@ -393,49 +520,125 @@ def pair_incoming(request: Request, body: dict):
             url = check_peer_url(url, typed_by_admin=is_lan_host(urlparse(url).hostname or ""))
         except HTTPException:
             url = url.rstrip("/")
+    expose = 0 if body.get("expose_names") in (0, False, "0", "false") else 1
     now = int(time.time())
     libs = json.loads(row["libraries"] or "[]")
     limits = json.loads(row["limits"] or "{}")
     can_dl = 1 if (row["perms"] == "download" or limits.get("can_download")) else 0
     with db.tx() as c:
+        # claim the code first and atomically: two simultaneous redeems cannot both win
+        n = c.execute("UPDATE share_codes SET used_at=? WHERE id=? AND used_at IS NULL AND revoked_at IS NULL AND expires_at>?",
+                      (now, row["id"], now)).rowcount
+        if not n:
+            raise HTTPException(404, "That share code is not valid or has expired")
         existing = c.execute("SELECT * FROM peers WHERE server_id=?", (hid,)).fetchone()
         if existing:
             pid = existing["id"]
-            direction = "both" if existing["direction"] == "incoming" or existing["direction"] == "both" else "outgoing"
-            # existing direction from our side: if we already shared to them it's outgoing; they share to us incoming
-            if existing["direction"] == "incoming":
+            if existing["direction"] in ("incoming", "both"):
                 direction = "both"
             elif existing["direction"] == "outgoing":
-                direction = "both"
+                direction = "outgoing"
             else:
                 direction = existing["direction"] or "outgoing"
             c.execute("UPDATE peers SET name=?, url=COALESCE(NULLIF(?,''), url), pubkey=?, direction=?, status='active', "
-                      "last_seen=?, last_error=NULL WHERE id=?",
-                      (name, url, pub, direction, now, pid))
+                      "last_seen=?, last_error=NULL, expose_names=? WHERE id=?",
+                      (name, url, pub, direction, now, expose, pid))
         else:
-            c.execute("INSERT INTO peers(server_id, name, url, pubkey, direction, status, created_at, last_seen) "
-                      "VALUES(?,?,?,?, 'outgoing','active',?,?)",
-                      (hid, name, url or None, pub, now, now))
+            c.execute("INSERT INTO peers(server_id, name, url, pubkey, direction, status, created_at, last_seen, expose_names) "
+                      "VALUES(?,?,?,?, 'outgoing','active',?,?,?)",
+                      (hid, name, url or None, pub, now, now, expose))
             pid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
         c.execute("DELETE FROM peer_grants WHERE peer_id=?", (pid,))
         for lid in libs:
             c.execute("INSERT INTO peer_grants(peer_id, library_id, can_stream, can_download, max_quality, max_streams, "
-                      "max_mbps, allow_transcode) VALUES(?,?,1,?,?,?,?,?)",
+                      "max_mbps, allow_transcode, max_streams_per_user) VALUES(?,?,1,?,?,?,?,?,?)",
                       (pid, int(lid), can_dl, limits.get("max_quality") or "1080p",
                        int(limits.get("max_streams") or 2), int(limits.get("max_mbps") or 20),
-                       int(limits.get("allow_transcode") if limits.get("allow_transcode") is not None else 1)))
-        c.execute("UPDATE share_codes SET used_at=?, used_by_peer=? WHERE id=?", (now, pid, row["id"]))
-    useractivity.record("share_pair", detail="accepted a share from %s" % name)
+                       int(limits.get("allow_transcode") if limits.get("allow_transcode") is not None else 1),
+                       int(limits.get("max_streams_per_user") or 1)))
+        c.execute("UPDATE share_codes SET used_by_peer=? WHERE id=?", (pid, row["id"]))
+        if row.get("invite_id"):
+            c.execute("UPDATE invites SET accepted_at=?, accepted_via='server', accepted_peer_id=? "
+                      "WHERE id=? AND accepted_at IS NULL", (now, pid, row["invite_id"]))
     offered = _offered_from_code(row)
+    useractivity.record("share_pair", ip=ip, actor=name,
+                        detail={"event": "connected", "peer": name, "fingerprint": _fp(hid), "from_ip": ip,
+                                "email": row.get("email"), "libraries": [l["name"] for l in offered],
+                                "shows_names": bool(expose)})
+    nonce = request.headers.get("x-movinite-nonce") or ""
+    reply_sig = base64.b64encode(keys.sign(reply_message(hashlib.sha256(raw).hexdigest(), nonce))).decode()
     return {
         "ok": True,
         "name": server_name(),
+        "shared_by": row.get("shared_by"),
         "server_id": keys.server_id(),
         "fingerprint": keys.fingerprint(),
         "pubkey": pubkey_b64(),
         "libraries": offered,
         "peer_id": pid,
+        "proto": PROTO,
+        "sig": reply_sig,
     }
+
+
+def _parse_share_link(link: str):
+    """(url, code, fp) from https://host/#/share/CODE?fp=MOVI-... (or ?c=, or /share/CODE)."""
+    p = urlparse((link or "").strip())
+    url = "%s://%s" % (p.scheme, p.netloc) if p.scheme and p.netloc else ""
+    code, fp = "", ""
+    frag = p.fragment or ""
+    if "/share/" in frag:
+        tail = frag.split("/share/")[-1]
+        code = normalize_code(tail.split("?")[0].split("&")[0])
+        if "?" in tail:
+            qs = urllib.parse.parse_qs(tail.split("?", 1)[1])
+            fp = (qs.get("fp") or [""])[0]
+    qs = urllib.parse.parse_qs(p.query)
+    if qs.get("c"):
+        code = normalize_code(qs["c"][0])
+    if qs.get("fp"):
+        fp = qs["fp"][0]
+    if "/share/" in (p.path or ""):
+        code = normalize_code((p.path or "").split("/share/")[-1])
+    return url, code, fp
+
+
+def check_link_url(url: str) -> str:
+    """A server address that came from a link or an email (not typed by the admin): HTTPS, the normal port,
+    and a name that resolves only to public addresses, so a crafted link cannot point this server at its own LAN."""
+    u = check_peer_url(url)
+    p = urlparse(u)
+    if p.scheme != "https":
+        raise HTTPException(400, "A server address from a link must use HTTPS. Type the address in by hand to use a LAN address.")
+    if p.port not in (None, 443):
+        raise HTTPException(400, "A server address from a link must use the normal HTTPS port. Type it in by hand to use another port.")
+    host = p.hostname or ""
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addrs = [ipaddress.ip_address(ai[4][0].split("%")[0]) for ai in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)]
+        except OSError:
+            raise HTTPException(502, "Could not find that server's address")
+    if not addrs or not all(a.is_global for a in addrs):
+        raise HTTPException(400, "That address points inside a private network. Type it in by hand if you meant that.")
+    return u
+
+
+def _http_hello(url: str, code: str = "") -> dict:
+    req = urllib.request.Request(url.rstrip("/") + "/api/fed/hello" + (("?c=" + urllib.parse.quote(code)) if code else ""),
+                                 headers={"Accept": "application/json", "User-Agent": "Movinite/%s" % __version__})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads((e.read() or b"{}").decode()).get("detail")
+        except Exception:
+            msg = None
+        raise HTTPException(e.code, (msg if isinstance(msg, str) else None) or "The other server refused the code")
+    except Exception:
+        raise HTTPException(502, "Could not reach the other server")
 
 
 def accept_share(admin, body: dict):
@@ -445,37 +648,44 @@ def accept_share(admin, body: dict):
     url = (body.get("url") or "").strip()
     code = normalize_code(body.get("code") or "")
     link = (body.get("link") or "").strip()
+    expect_fp = (body.get("expect_fp") or "").strip().upper()
+    source = (body.get("source") or "").strip().lower()
     if link and not url:
-        # https://host/#/share/CODE or ?c=
-        p = urlparse(link)
-        url = "%s://%s" % (p.scheme, p.netloc) if p.scheme and p.netloc else ""
-        frag = (p.fragment or "")
-        if "/share/" in frag:
-            code = normalize_code(frag.split("/share/")[-1].split("?")[0].split("&")[0])
-        qs = urllib.parse.parse_qs(p.query)
-        if qs.get("c"):
-            code = normalize_code(qs["c"][0])
-        if "/share/" in (p.path or ""):
-            code = normalize_code((p.path or "").split("/share/")[-1])
+        url, lcode, lfp = _parse_share_link(link)
+        code = code or lcode
+        expect_fp = expect_fp or lfp.upper()
+        source = source or "link"
     if not url or not code:
         raise HTTPException(400, "Paste the share link, or the other server's address and the code")
-    url = check_peer_url(url, typed_by_admin=True)
-    # hello (public) to show name + offered libs — if this is the confirm step we go on to pair
-    if not body.get("confirm"):
+    url = check_link_url(url) if source == "link" else check_peer_url(url, typed_by_admin=True)
+    info = _http_hello(url, code)
+    pub = info.get("pubkey") or ""
+    if pub:
         try:
-            req = urllib.request.Request(url.rstrip("/") + "/api/fed/hello?c=" + urllib.parse.quote(code),
-                                         headers={"Accept": "application/json", "User-Agent": "Movinite/%s" % __version__})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                info = json.loads(resp.read().decode())
-        except urllib.error.HTTPError as e:
-            raise HTTPException(e.code, (e.read() or b"").decode("utf-8", "replace")[:300] or "The other server refused the code")
-        except Exception as e:
-            raise HTTPException(502, "Could not reach the other server")
-        return {"preview": True, "hello": info, "url": url, "code": display_code(code)}
+            if info.get("server_id") != _server_id_from_pub(pub):
+                raise HTTPException(502, "That server's identity does not match its key. Do not continue.")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(502, "That server sent an identity this server cannot read")
+    fp_ok = None
+    if expect_fp:
+        fp_ok = (info.get("fingerprint") or "").upper() == expect_fp
+    known = db.row("SELECT id, name, pubkey FROM peers WHERE server_id=?", (info.get("server_id"),)) if info.get("server_id") else None
+    if known and pub and known["pubkey"] != pub:
+        raise HTTPException(409, "This server was added before with a different identity. Remove it first if that is expected.")
+    if not body.get("confirm"):
+        return {"preview": True, "hello": info, "url": url, "code": display_code(code), "fingerprint_match": fp_ok,
+                "expect_fp": expect_fp or None, "known": bool(known)}
+    if fp_ok is False:
+        raise HTTPException(400, "The fingerprint does not match the one in the invite (%s). Do not continue." % expect_fp)
     my_url = (body.get("my_url") or "").strip()
-    payload = {"code": code, "name": server_name(), "url": my_url, "pubkey": pubkey_b64()}
+    expose = 0 if body.get("expose_names") in (0, False, "0", "false") else 1
+    payload = {"code": code, "name": server_name(), "url": my_url, "pubkey": pubkey_b64(), "expose_names": expose,
+               "proto": PROTO}
     log.info("accept: pairing with %s", url)
-    status, data, _h = call(url, "POST", "/api/fed/pair", obj=payload, timeout=20)
+    meta = {}
+    status, data, _h = call(url, "POST", "/api/fed/pair", obj=payload, timeout=20, meta=meta)
     log.info("accept: pair returned %s", status)
     if not isinstance(data, dict) or not data.get("ok"):
         raise HTTPException(status, "Pairing failed")
@@ -483,41 +693,58 @@ def accept_share(admin, body: dict):
     sid = data.get("server_id") or (_server_id_from_pub(pub) if pub else None)
     if not sid or not pub:
         raise HTTPException(502, "The other server did not return its identity")
+    try:
+        if sid != _server_id_from_pub(pub):
+            raise HTTPException(502, "That server's identity does not match its key. Do not continue.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "The other server returned an identity this server cannot read")
+    older = False
+    if int(data.get("proto") or 1) >= 2:
+        if not verify_reply(pub, meta.get("body_sha256", ""), meta.get("nonce", ""), data.get("sig") or ""):
+            raise HTTPException(502, "The other server's reply was not signed by its key. Do not continue.")
+    else:
+        older = True        # a 2.1 to 2.6 server: replies are not signed; the HTTPS address is all we have
     now = int(time.time())
     name = (data.get("name") or "Shared server")[:80]
+    shared_by = (data.get("shared_by") or info.get("shared_by") or "")[:80] or None
     with db.tx() as c:
         existing = c.execute("SELECT * FROM peers WHERE server_id=?", (sid,)).fetchone()
         if existing:
             pid = existing["id"]
             direction = "both" if existing["direction"] in ("outgoing", "both") else "incoming"
-            c.execute("UPDATE peers SET name=?, url=?, pubkey=?, direction=?, status='active', last_seen=?, last_error=NULL WHERE id=?",
-                      (name, url, pub, direction, now, pid))
+            c.execute("UPDATE peers SET name=?, url=?, pubkey=?, direction=?, status='active', last_seen=?, last_error=NULL, "
+                      "shared_by=?, remote_state='ok', expose_names=? WHERE id=?",
+                      (name, url, pub, direction, now, shared_by, expose, pid))
         else:
-            c.execute("INSERT INTO peers(server_id, name, url, pubkey, direction, status, created_at, last_seen, proxy) "
-                      "VALUES(?,?,?,?,'incoming','active',?,?,?)",
-                      (sid, name, url, pub, now, now, 0 if urlparse(url).scheme == "https" else 1))
+            c.execute("INSERT INTO peers(server_id, name, url, pubkey, direction, status, created_at, last_seen, proxy, shared_by, "
+                      "remote_state, expose_names) VALUES(?,?,?,?,'incoming','active',?,?,?,?,'ok',?)",
+                      (sid, name, url, pub, now, now, 0 if urlparse(url).scheme == "https" else 1, shared_by, expose))
             pid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
         for lib in data.get("libraries") or []:
             row = c.execute("SELECT id FROM remote_libraries WHERE peer_id=? AND remote_library_id=?",
                             (pid, int(lib["id"]))).fetchone()
             if row:
-                c.execute("UPDATE remote_libraries SET name=?, kind=?, item_count=?, hidden_at=NULL WHERE id=?",
-                          (lib.get("name"), lib.get("kind"), lib.get("item_count"), row[0]))
+                c.execute("UPDATE remote_libraries SET name=?, kind=?, item_count=?, hidden_at=NULL, "
+                          "visible_to=CASE WHEN visible_to=? THEN NULL ELSE visible_to END WHERE id=?",
+                          (lib.get("name"), lib.get("kind"), lib.get("item_count"), DECLINED, row[0]))
                 rlid = row[0]
             else:
                 c.execute("INSERT INTO remote_libraries(peer_id, remote_library_id, name, kind, item_count) "
                           "VALUES(?,?,?,?,?)",
                           (pid, int(lib["id"]), lib.get("name"), lib.get("kind"), lib.get("item_count") or 0))
                 rlid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
-    useractivity.record("share_accept", user=admin, actor=admin, detail="accepted libraries from %s" % name)
+    useractivity.record("share_accept", user=admin, detail={"event": "added", "peer": name, "fingerprint": _fp(sid),
+                                                                           "libraries": [l.get("name") for l in data.get("libraries") or []]})
     try:
         log.info("accept: syncing catalog for peer %s", pid)
         sync_peer(pid)
         log.info("accept: sync done")
     except Exception:
         log.exception("catalog sync after pair")
-    return {"ok": True, "peer_id": pid, "name": name, "fingerprint": data.get("fingerprint"),
-            "libraries": list_remote_libraries(pid)}
+    return {"ok": True, "peer_id": pid, "name": name, "shared_by": shared_by, "fingerprint": data.get("fingerprint"),
+            "older_server": older, "libraries": list_remote_libraries(pid)}
 
 
 # ---- catalog (A side + B sync) ----------------------------------------------
@@ -622,30 +849,136 @@ def fed_item(peer, item_id: int) -> dict:
     # never leak file paths
     for k in ("path", "audio_streams", "subtitle_streams", "external_subs"):
         item.pop(k, None)
-    return _item_summary(item)
+    out = _item_summary(item)
+    # 2.7.1: cast, directors, writers and similar titles for the other server's details page. Names only (no photos or
+    # person pages cross servers); similar titles are this library's item ids, which the other server maps to its copy.
+    out.update(_credits_for_peer(dict(it)))
+    return out
+
+
+CREDIT_PROVIDERS = {}      # filled in by server.py: {"people": fn(item)->dict, "similar": fn(item, user_id)->list}
+
+
+def _credits_for_peer(it: dict) -> dict:
+    out = {"cast": [], "directors": [], "writers": [], "similar": []}
+    if it.get("kind") != "movie":
+        return out
+    try:
+        fp = CREDIT_PROVIDERS.get("people")
+        if fp:
+            pp = fp(it) or {}
+            out["cast"] = [{"name": str(x["name"])[:120], "character": (str(x.get("character"))[:120] if x.get("character") else None)}
+                           for x in (pp.get("cast") or [])[:20] if x.get("name")]
+            out["directors"] = [{"name": str(x["name"])[:120]} for x in (pp.get("directors") or [])[:6] if x.get("name")]
+            out["writers"] = [{"name": str(x["name"])[:120]} for x in (pp.get("writers") or [])[:6] if x.get("name")]
+    except Exception:
+        log.debug("credits for peer", exc_info=True)
+    try:
+        fs = CREDIT_PROVIDERS.get("similar")
+        if fs:
+            out["similar"] = [{"id": x["id"], "reason": x.get("reason")} for x in (fs(it, 0) or [])[:20]
+                              if _grant_ok_item(x)]
+    except Exception:
+        log.debug("similar for peer", exc_info=True)
+    return out
+
+
+def _grant_ok_item(x) -> bool:
+    return bool(x and x.get("id"))
+
+
+_extras = {}               # (peer_id, remote_item_id) -> (fetched_at, data)
+EXTRAS_TTL = 6 * 3600
+
+
+def remote_extras(ri: dict) -> dict:
+    """Recipient side: cast / crew / similar for a shared title, asked from the sharer once and kept for a few hours.
+    Returns {} (quietly) when the sharer is offline or runs a version that does not send them."""
+    rl = db.row("SELECT id, peer_id, remote_library_id FROM remote_libraries WHERE id=?", (ri["remote_library_id"],))
+    peer = db.row("SELECT * FROM peers WHERE id=?", (rl["peer_id"],)) if rl else None
+    if not peer or peer["status"] != "active" or (peer.get("remote_state") or "ok") != "ok" or not peer.get("url"):
+        return {}
+    key = (peer["id"], int(ri["remote_item_id"]))
+    hit = _extras.get(key)
+    if hit and time.time() - hit[0] < EXTRAS_TTL:
+        return hit[1]
+    try:
+        _st, data, _h = call(peer["url"], "GET", "/api/fed/items/%d" % int(ri["remote_item_id"]), timeout=4)
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    clean = {"cast": [], "directors": [], "writers": [], "similar": []}
+    for k in ("cast", "directors", "writers"):
+        for x in (data.get(k) or [])[:20]:
+            if isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"].strip():
+                clean[k].append({"name": x["name"][:120], "character": (x.get("character") or None)
+                                 if isinstance(x.get("character"), str) else None})
+    for x in (data.get("similar") or [])[:20]:
+        try:
+            clean["similar"].append({"id": int(x["id"]), "reason": str(x.get("reason") or "")[:80]})
+        except (KeyError, TypeError, ValueError):
+            continue
+    if len(_extras) > 2000:
+        _extras.clear()
+    _extras[key] = (time.time(), clean)
+    return clean
+
+
+def _hello_identity(peer):
+    """The other server's public identity, or None when it cannot be reached."""
+    try:
+        return _http_hello(peer["url"])
+    except Exception:
+        return None
+
+
+def _note_remote_state(peer_id, state, err=None):
+    with db.tx() as c:
+        c.execute("UPDATE peers SET remote_state=?, last_error=COALESCE(?, last_error), last_seen=? WHERE id=?",
+                  (state, err, int(time.time()), peer_id))
+
+
+DECLINED = "declined"      # remote_libraries.visible_to marker: the admin removed this library; keep it removed
 
 
 def sync_peer(peer_id: int):
     peer = db.row("SELECT * FROM peers WHERE id=?", (peer_id,))
     if not peer or peer["status"] != "active" or not peer.get("url"):
         return
+    info = _hello_identity(peer)
+    if info and info.get("server_id") and info.get("server_id") != peer["server_id"]:
+        _note_remote_state(peer_id, "identity_changed", "The server at this address has a different identity now")
+        raise HTTPException(409, "The server at this address has a different identity now")
     try:
         _st, data, _h = call(peer["url"], "GET", "/api/fed/libraries", timeout=20)
     except HTTPException as e:
+        code = getattr(e, "code", None)
+        if e.status_code == 403 and (code == "peer_revoked" or "not active" in str(e.detail).lower()):
+            state = None
+            _remote_stopped(peer_id)
+        elif e.status_code in (502, 503, 504):
+            state = "unreachable"
+        else:
+            state = None
         with db.tx() as c:
             c.execute("UPDATE peers SET last_error=?, last_seen=? WHERE id=?",
                       (str(e.detail)[:200], int(time.time()), peer_id))
+        if state:
+            _note_remote_state(peer_id, state)
         raise
     libs = data if isinstance(data, list) else (data.get("libraries") or [])
     now = int(time.time())
     seen = set()
     with db.tx() as c:
-        c.execute("UPDATE peers SET last_seen=?, last_error=NULL WHERE id=?", (now, peer_id))
+        c.execute("UPDATE peers SET last_seen=?, last_error=NULL, remote_state='ok' WHERE id=?", (now, peer_id))
         for lib in libs:
             rid = int(lib["id"])
             seen.add(rid)
-            row = c.execute("SELECT id, last_sync FROM remote_libraries WHERE peer_id=? AND remote_library_id=?",
+            row = c.execute("SELECT id, last_sync, visible_to FROM remote_libraries WHERE peer_id=? AND remote_library_id=?",
                             (peer_id, rid)).fetchone()
+            if row and row[2] == DECLINED:
+                continue            # the admin removed this one on purpose; do not bring it back
             if row:
                 c.execute("UPDATE remote_libraries SET name=?, kind=?, item_count=?, hidden_at=NULL WHERE id=?",
                           (lib.get("name"), lib.get("kind"), lib.get("item_count") or 0, row[0]))
@@ -661,11 +994,22 @@ def sync_peer(peer_id: int):
             c.execute("UPDATE remote_libraries SET last_sync=?, item_count=("
                       "SELECT COUNT(*) FROM remote_items WHERE remote_library_id=?) WHERE id=?",
                       (now, rlid, rlid))
-        # libraries no longer offered
-        for old in c.execute("SELECT id, remote_library_id FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL",
+        # libraries no longer offered: gone from this server at once (2.7.1; before, they lingered greyed out)
+        gone = []
+        for old in c.execute("SELECT id, remote_library_id, name FROM remote_libraries WHERE peer_id=?",
                              (peer_id,)).fetchall():
             if old[1] not in seen:
-                c.execute("UPDATE remote_libraries SET hidden_at=? WHERE id=?", (now, old[0]))
+                gone.append(old[2])
+                c.execute("DELETE FROM remote_items WHERE remote_library_id=?", (old[0],))
+                c.execute("DELETE FROM remote_libraries WHERE id=?", (old[0],))
+    if gone:
+        useractivity.record("share_revoked", actor=peer.get("name"),
+                            detail={"peer": peer.get("name"), "libraries": [g for g in gone if g][:10]})
+        if not db.row("SELECT id FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL", (peer_id,)):
+            _remote_stopped(peer_id, record=False)      # everything they shared is gone: leave the dismissible notice
+        else:
+            with db.tx() as c:
+                _settle_peer(c, peer_id)
 
 
 def _sync_items(c, peer, rlid, remote_lib_id, since):
@@ -679,7 +1023,7 @@ def _sync_items(c, peer, rlid, remote_lib_id, since):
                 "INSERT INTO remote_items(remote_library_id, remote_item_id, kind, title, year, tmdb_id, sort_title, "
                 "duration, poster, backdrop, overview, runtime, certification, rating, genres, added_at, updated_at, "
                 "show, season, episode, episode_title, thumb, show_poster, season_poster, show_title, show_backdrop) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(remote_library_id, remote_item_id) DO UPDATE SET "
                 "kind=excluded.kind, title=excluded.title, year=excluded.year, tmdb_id=excluded.tmdb_id, "
                 "sort_title=excluded.sort_title, duration=excluded.duration, poster=excluded.poster, "
@@ -730,7 +1074,7 @@ def _cache_art(peer, name):
         return
     try:
         _st, data, _h = call(peer["url"], "GET", "/api/fed/thumb/%s" % name, timeout=20)
-        if isinstance(data, (bytes, bytearray)) and len(data) > 32:
+        if isinstance(data, (bytes, bytearray)) and 32 < len(data) <= 8 * 1024 * 1024:
             tmp = path.with_suffix(path.suffix + ".tmp")
             tmp.write_bytes(data)
             tmp.replace(path)
@@ -759,7 +1103,8 @@ def sync_loop(stop_flag):
 
 
 def list_remote_libraries(peer_id=None, user=None) -> list:
-    q = "SELECT rl.*, p.name AS peer_name, p.url AS peer_url, p.status AS peer_status, p.last_seen, p.proxy, p.id AS peer_id_join " \
+    q = "SELECT rl.*, p.name AS peer_name, p.url AS peer_url, p.status AS peer_status, p.last_seen, p.proxy, p.id AS peer_id_join, " \
+        "p.remote_state, p.shared_by " \
         "FROM remote_libraries rl JOIN peers p ON p.id=rl.peer_id WHERE rl.hidden_at IS NULL"
     args = []
     if peer_id:
@@ -789,6 +1134,33 @@ def can_see_remote(u, rl) -> bool:
     return int(u["id"]) in [int(x) for x in ids]
 
 
+# 2.7.1: the dot beside a shared server. green = answered a signed check recently, red = cannot be reached,
+# grey = sharing stopped. (2.7.0 never showed green and went red when the OTHER side removed its copy.)
+_health = {}            # peer_id -> {"at": last check started, "ok": last success time}
+_health_lock = threading.Lock()
+HEALTH_MIN_GAP_S = 60
+HEALTH_TIMEOUT_S = 6
+
+
+def _health_out(r) -> dict:
+    st = r.get("peer_status")
+    rs = r.get("remote_state") or "ok"
+    pid = r.get("peer_id") or r.get("peer_id_join")
+    name = r.get("peer_name") or "That server"
+    with _health_lock:
+        h = dict(_health.get(pid) or {})
+    age = int(time.time() - h["ok"]) if h.get("ok") else None
+    if age is None and r.get("last_seen"):
+        age = max(0, int(time.time() - int(r["last_seen"])))
+    if st != "active" or rs == "revoked_by_remote":
+        return {"state": "stopped", "reason": "%s stopped sharing" % name, "age_s": None}
+    if rs == "identity_changed":
+        return {"state": "offline", "reason": "%s answered with a different identity" % name, "age_s": age}
+    if rs == "unreachable":
+        return {"state": "offline", "reason": "can't reach %s" % name, "age_s": age}
+    return {"state": "online", "reason": "", "age_s": age}
+
+
 def _remote_lib_out(r) -> dict:
     name = r.get("local_name") or r.get("name") or "Library"
     peer_name = r.get("peer_name") or "Shared"
@@ -803,9 +1175,13 @@ def _remote_lib_out(r) -> dict:
         "source_name": peer_name,
         "item_count": r.get("item_count") or 0,
         "last_sync": r.get("last_sync"),
-        "online": r.get("peer_status") == "active",
+        "online": r.get("peer_status") == "active" and (r.get("remote_state") or "ok") == "ok",
+        "state": (r.get("remote_state") or "ok") if r.get("peer_status") == "active" else "revoked",
+        "shared_by": r.get("shared_by"),
+        "display_name": "%s (%s)" % (name, peer_name),      # for apps that cannot group by server (Roku)
+        "group": peer_name,
         "share": {"name": peer_name, "kind": "peer", "remote": r.get("peer_url")},
-        "health": {"state": "ok" if r.get("peer_status") == "active" else "offline"},
+        "health": _health_out(r),
         "path": None,
         "share_id": None,
     }
@@ -814,7 +1190,8 @@ def _remote_lib_out(r) -> dict:
 def get_remote_lib(lib_id_neg: int, user=None):
     """lib_id_neg is the negative API id, or pass positive local remote_libraries.id via abs."""
     rid = abs(int(lib_id_neg))
-    r = db.row("SELECT rl.*, p.name AS peer_name, p.url AS peer_url, p.status AS peer_status, p.last_seen, p.proxy "
+    r = db.row("SELECT rl.*, p.name AS peer_name, p.url AS peer_url, p.status AS peer_status, p.last_seen, p.proxy, "
+               "p.remote_state, p.shared_by, p.expose_names "
                "FROM remote_libraries rl JOIN peers p ON p.id=rl.peer_id WHERE rl.id=?", (rid,))
     if not r or r.get("hidden_at"):
         return None
@@ -1065,21 +1442,129 @@ def search_items(q: str, user, limit=40) -> list:
 
 
 # ---- tickets + play ---------------------------------------------------------
-QUALITY_RANK = {"original": 4, "4k": 4, "2160p": 4, "1080p": 3, "720p": 2, "480p": 1, "audio": 0}
+QUALITY_RANK = {"original": 4, "4k": 4, "2160p": 4, "1440p": 3.5, "1080p": 3, "720p": 2, "480p": 1, "360p": 0.5, "audio": 0}
+LADDER = ["2160p", "1440p", "1080p", "720p", "480p", "360p"]
+LIVE_S = 45                    # a stream is live while its playlist/segments were fetched in the last 45 s
+TOUCH_EVERY = 10               # write last_seen at most every 10 s per stream
+_touched: dict = {}
+_ticket_key_cache = {"k": None}
+
+
+def _kbps(base):
+    from . import transcode as tc
+    maxh, vk, ak = tc.PROFILES.get(base, tc.PROFILES["720p"])
+    return vk + ak
 
 
 def _cap_profile(grant, profile: str) -> str:
+    """The quality a peer may get: not above the grant's max quality, and whose nominal bitrate fits max_mbps (2.7).
+    Returns a transcode profile name, or 'remux' (original quality, no transcode)."""
+    from . import transcode as tc
     want = (profile or "1080p").lower()
+    base, _, vc = want.partition(".")
     cap = (grant.get("max_quality") or "1080p").lower()
-    if QUALITY_RANK.get(want, 3) <= QUALITY_RANK.get(cap, 3):
-        return want if want != "4k" else "original"
-    return cap
+    orig_ok = cap in ("original", "4k")
+    cap_base = "2160p" if orig_ok else cap.partition(".")[0]
+    if cap_base not in LADDER:
+        cap_base = "1080p"
+    if base == "4k":
+        base = "2160p"
+    if base in ("original", "direct", "remux"):
+        if orig_ok:
+            return "remux"
+        base, vc = cap_base, ""
+    if not grant.get("allow_transcode"):
+        # nothing may be re-encoded: only the original, and only when the grant allows original quality
+        if orig_ok:
+            return "remux"
+        raise HTTPException(409, "This server only shares originals, and this title's quality is capped")
+    if base == "audio":
+        return "audio"
+    if base not in LADDER:
+        base = "1080p"
+    if not orig_ok and QUALITY_RANK.get(base, 3) > QUALITY_RANK.get(cap_base, 3):
+        base, vc = cap_base, ""
+    try:
+        mbps = float(grant.get("max_mbps") or 0)
+    except (TypeError, ValueError):
+        mbps = 0
+    if mbps > 0:
+        i = LADDER.index(base)
+        while i < len(LADDER) - 1 and _kbps(LADDER[i]) > mbps * 1000:
+            i += 1
+        if LADDER[i] != base:
+            base, vc = LADDER[i], ""
+    return base + ("." + vc if vc == "hevc" and tc.valid_profile(base + ".hevc") else "")
+
+
+def _tkey() -> bytes:
+    k = _ticket_key_cache["k"]
+    if k is None:
+        k = _ticket_key_cache["k"] = keys.derive_key("fed-ticket/v1")
+    return k
+
+
+def _sign_ticket(payload: dict) -> str:
+    body = b64url(json.dumps(payload, separators=(",", ":")).encode())
+    mac = b64url(hmac.new(_tkey(), body.encode(), hashlib.sha256).digest())
+    return body + "." + mac
+
+
+def _parse_ticket(tok: str):
+    try:
+        body, mac = (tok or "").split(".", 1)
+        good = b64url(hmac.new(_tkey(), body.encode(), hashlib.sha256).digest())
+        if not hmac.compare_digest(good, mac):
+            return None
+        return json.loads(unb64url(body).decode())
+    except Exception:
+        return None
+
+
+def _live_rows(peer_id: int, remote_user=None):
+    now = int(time.time())
+    q = "SELECT * FROM peer_streams WHERE peer_id=? AND ended_at IS NULL AND last_seen>=?"
+    a = [peer_id, now - LIVE_S]
+    if remote_user is not None:
+        q += " AND remote_user=?"
+        a.append(remote_user)
+    return db.rows(q + " ORDER BY started_at", a)
 
 
 def _active_peer_streams(peer_id: int) -> int:
-    now = time.time()
-    with _ticket_lock:
-        return sum(1 for t in _tickets.values() if t.get("peer_id") == peer_id and t.get("exp", 0) > now)
+    return len(_live_rows(peer_id))
+
+
+def _peer_player(peer_id, remote_user, jti) -> str:
+    from . import transcode
+    return transcode.normalize_player(transcode.PEER_PLAYER_PREFIX + "%d-%s-%s" % (peer_id, remote_user or "x", (jti or "")[:6]))
+
+
+def _end_streams(peer_id, library_id=None, remote_user=None, jti=None, why="ended"):
+    """Mark streams ended and stop their transcode sessions (the ticket then fails on its next request)."""
+    from . import transcode
+    now = int(time.time())
+    q = "SELECT s.*, i.library_id lib FROM peer_streams s LEFT JOIN items i ON i.id=s.item_id " \
+        "WHERE s.peer_id=? AND s.ended_at IS NULL AND s.started_at>=?"
+    a = [peer_id, now - TICKET_TTL]
+    if jti:
+        q += " AND s.jti=?"
+        a.append(jti)
+    if remote_user is not None:
+        q += " AND s.remote_user=?"
+        a.append(remote_user)
+    n = 0
+    for r in db.rows(q, a):
+        if library_id and r.get("lib") != library_id:
+            continue
+        with db.tx() as c:
+            c.execute("UPDATE peer_streams SET ended_at=? WHERE jti=?", (now, r["jti"]))
+        pid = _peer_player(peer_id, r["remote_user"], r["jti"])
+        for sid, s in list(transcode._sessions.items()):
+            if getattr(s, "player_id", "") == pid:
+                transcode.stop_session(sid, "peer_" + why)
+        n += 1
+    return n
 
 
 def issue_ticket(peer, body: dict) -> dict:
@@ -1090,50 +1575,83 @@ def issue_ticket(peer, body: dict) -> dict:
     grant = _grant(peer["id"], it["library_id"])
     if not grant or not grant["can_stream"]:
         raise HTTPException(403, "This title is not shared for streaming")
-    max_streams = int(grant["max_streams"] or 2)
+    remote_user = "".join(ch for ch in str(body.get("remote_user") or "") if ch.isalnum() or ch in "-_")[:40] or "x"
+    display = str(body.get("display") or "")[:80] if peer.get("expose_names", 1) else ""
+    per_user = max(1, int(grant.get("max_streams_per_user") or 1))
+    # newest wins: starting a stream ends this person's older streams beyond their limit (no lock-out after a Back press)
+    mine = _live_rows(peer["id"], remote_user)
+    for old in mine[:max(0, len(mine) - per_user + 1)]:
+        _end_streams(peer["id"], jti=old["jti"], why="replaced")
+    max_streams = max(1, int(grant["max_streams"] or 2))
     if _active_peer_streams(peer["id"]) >= max_streams:
-        raise HTTPException(429, "%s's server is busy" % server_name())
-    # local users win: if we're at MAX transcodes, refuse peer streams
+        raise HTTPException(429, {"message": "%s's server is busy" % server_name(), "code": "busy"})
+    # local viewers win: when this server is nearly at its transcode limit, peers wait
     try:
         from . import transcode as tc
-        if hasattr(tc, "too_busy") and tc.too_busy():
-            raise HTTPException(429, "%s's server is busy" % server_name())
+        if tc.peers_blocked():
+            raise HTTPException(429, {"message": "%s's server is busy, try again soon" % server_name(), "code": "busy"})
     except HTTPException:
         raise
     except Exception:
-        pass
+        log.exception("peers_blocked")
     profile = _cap_profile(grant, body.get("profile") or "1080p")
-    if profile not in ("original",) and not grant["allow_transcode"] and profile != "original":
-        # remux / original only
-        profile = "original"
     now = int(time.time())
-    tok = secrets.token_urlsafe(24)
-    ticket = {
-        "tok": tok, "peer_id": peer["id"], "item_id": item_id, "profile": profile,
-        "remote_user": str(body.get("remote_user") or "")[:40],
-        "display": str(body.get("display") or "")[:80],
-        "exp": now + TICKET_TTL, "grant_id": "%s:%s" % (peer["id"], it["library_id"]),
-    }
-    with _ticket_lock:
-        _tickets[tok] = ticket
-    useractivity.record("share_play", detail="peer stream of %s" % (it.get("title") or item_id),
-                        item=it, user=None)
-    return {"ticket": tok, "profile": profile, "expires_at": ticket["exp"],
+    jti = secrets.token_hex(8)
+    payload = {"p": peer["id"], "i": item_id, "pr": profile, "ru": remote_user, "d": display, "e": now + TICKET_TTL,
+               "j": jti, "ep": int(peer.get("ticket_epoch") or 0)}
+    tok = _sign_ticket(payload)
+    with db.tx() as c:
+        c.execute("INSERT INTO peer_streams(jti, peer_id, remote_user, display, item_id, profile, started_at, last_seen) "
+                  "VALUES(?,?,?,?,?,?,?,?)", (jti, peer["id"], remote_user, display or None, item_id, profile, now, now))
+        if secrets.randbelow(50) == 0:
+            c.execute("DELETE FROM peer_streams WHERE started_at<?", (now - 14 * 86400,))
+    who = display or ("Person %s" % remote_user[-4:])
+    useractivity.record("share_play", item=it, actor="%s via %s" % (who, peer.get("name") or "a shared server"),
+                        device=profile, detail={"peer": peer.get("name"), "peer_id": peer["id"], "remote_user": remote_user,
+                                                "person": who, "profile": profile})
+    return {"ticket": tok, "profile": profile, "expires_at": payload["e"],
             "path": "/api/fed/play/%s/index.m3u8" % tok}
 
 
 def get_ticket(tok: str):
+    t = _parse_ticket(tok)
+    if not t or int(t.get("e") or 0) < time.time():
+        raise HTTPException(403, {"message": "This playback ticket has expired", "code": "ticket_expired"})
+    peer = db.row("SELECT * FROM peers WHERE id=?", (t.get("p"),))
+    if not peer or peer["status"] != "active" or int(peer.get("ticket_epoch") or 0) != int(t.get("ep") or 0):
+        raise HTTPException(403, {"message": "Sharing has been stopped", "code": "peer_revoked"})
+    it = db.row("SELECT library_id FROM items WHERE id=?", (t.get("i"),))
+    grant = _grant(peer["id"], it["library_id"]) if it else None
+    if not grant or not grant["can_stream"]:
+        raise HTTPException(403, {"message": "This library is no longer shared", "code": "library_revoked"})
+    row = db.row("SELECT ended_at FROM peer_streams WHERE jti=?", (t.get("j"),))
+    if row and row["ended_at"]:
+        raise HTTPException(403, {"message": "This stream was replaced by a newer one", "code": "stream_replaced"})
+    _touch(peer, t, row is None)
+    return {"tok": tok, "peer_id": peer["id"], "item_id": int(t["i"]), "profile": t["pr"], "remote_user": t.get("ru"),
+            "display": t.get("d"), "jti": t.get("j"), "exp": int(t["e"])}
+
+
+def _touch(peer, t, missing=False):
+    now = time.time()
+    j = t.get("j")
     with _ticket_lock:
-        t = _tickets.get(tok)
-    if not t or t["exp"] < time.time():
-        raise HTTPException(403, "This playback ticket has expired")
-    peer = db.row("SELECT * FROM peers WHERE id=?", (t["peer_id"],))
-    if not peer or peer["status"] != "active":
-        raise HTTPException(403, "Sharing has been stopped")
-    grant = _grant(peer["id"], db.row("SELECT library_id FROM items WHERE id=?", (t["item_id"],))["library_id"])
-    if not grant:
-        raise HTTPException(403, "This library is no longer shared")
-    return t
+        last = _touched.get(j, 0)
+        if now - last < TOUCH_EVERY and not missing:
+            return
+        _touched[j] = now
+        if len(_touched) > 5000:
+            for k in [k for k, v in _touched.items() if now - v > 3600]:
+                _touched.pop(k, None)
+    try:
+        with db.tx() as c:
+            if missing:     # row pruned or lost: recreate so limits keep counting this stream
+                c.execute("INSERT OR IGNORE INTO peer_streams(jti, peer_id, remote_user, display, item_id, profile, started_at, last_seen) "
+                          "VALUES(?,?,?,?,?,?,?,?)", (j, peer["id"], t.get("ru"), t.get("d") or None, t.get("i"), t.get("pr"),
+                                                      int(now), int(now)))
+            c.execute("UPDATE peer_streams SET last_seen=? WHERE jti=?", (int(now), j))
+    except Exception:
+        log.debug("touch stream", exc_info=True)
 
 
 def _peer_session(t):
@@ -1141,12 +1659,12 @@ def _peer_session(t):
     it = db.row("SELECT * FROM items WHERE id=?", (t["item_id"],))
     if not it:
         raise HTTPException(404, "No such item")
-    player = "peer-%d" % t["peer_id"]
+    player = _peer_player(t["peer_id"], t.get("remote_user"), t.get("jti"))
     try:
         sess = transcode.get_session(it, t["profile"], 0, 0, player)
         transcode.kickoff(sess, 0)
     except ValueError as e:
-        raise HTTPException(409, str(e))
+        raise HTTPException(409 if "remux" in str(e) else 429, str(e))
     return it, sess, transcode
 
 
@@ -1204,51 +1722,30 @@ def play_part(tok: str, name: str, request: Request):
 
 
 def _play_cors(request: Request, no_store=False) -> dict:
-    origin = request.headers.get("origin") or ""
-    allowed = _allowed_origins()
-    h = {"Cache-Control": "private, no-store"} if no_store else {}
-    if origin and (origin in allowed or _origin_ok(origin)):
-        h["Access-Control-Allow-Origin"] = origin
-        h["Access-Control-Allow-Credentials"] = "true"
-        h["Vary"] = "Origin"
-    elif not origin:
-        pass
+    """2.7: a ticket is the credential and no cookie is involved, so any origin may play it (no credentials mode).
+    This also works when the other server's people reach it by more than one address."""
+    h = {"Access-Control-Allow-Origin": "*", "Vary": "Origin"}
+    if no_store:
+        h["Cache-Control"] = "private, no-store"
     return h
 
 
-def _allowed_origins() -> set:
-    out = set()
-    for p in db.rows("SELECT url FROM peers WHERE status='active' AND url IS NOT NULL"):
-        try:
-            u = urlparse(p["url"])
-            if u.scheme and u.netloc:
-                out.add("%s://%s" % (u.scheme, u.netloc))
-        except Exception:
-            pass
-    return out
-
-
-def _origin_ok(origin: str) -> bool:
-    try:
-        u = urlparse(origin)
-        return is_lan_host(u.hostname or "")
-    except Exception:
-        return False
-
-
 def cors_preflight(request: Request):
-    origin = request.headers.get("origin") or ""
     h = {"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-         "Access-Control-Allow-Headers": "Content-Type, X-Movinite-Server, X-Movinite-Key, X-Movinite-Date, "
-                                          "X-Movinite-Nonce, X-Movinite-Signature"}
-    if origin and (origin in _allowed_origins() or _origin_ok(origin)):
-        h["Access-Control-Allow-Origin"] = origin
-        h["Access-Control-Allow-Credentials"] = "true"
-        h["Access-Control-Max-Age"] = "600"
+         "Access-Control-Allow-Headers": "Content-Type, Range, X-Movinite-Server, X-Movinite-Key, X-Movinite-Date, "
+                                          "X-Movinite-Nonce, X-Movinite-Signature",
+         "Access-Control-Allow-Origin": "*", "Access-Control-Max-Age": "600"}
     return Response(status_code=204, headers=h)
 
 
 # ---- B: start play for a local user -----------------------------------------
+def remote_user_id(user_id) -> str:
+    """An opaque, stable id for one of this server's people, so the other server can tell them apart (and limit
+    them) without learning user ids. Not reversible without this server's key."""
+    mac = hmac.new(keys.derive_key("fed-remote-user/v1"), str(int(user_id)).encode(), hashlib.sha256).hexdigest()
+    return "u-" + mac[:8]
+
+
 def start_remote_play(user, local_item_id: int, profile: str, request: Request, my_base: str = "") -> dict:
     it = local_item(-int(local_item_id) if local_item_id < 0 else local_item_id, user)
     # local_item expects the positive remote_items.id
@@ -1261,8 +1758,17 @@ def start_remote_play(user, local_item_id: int, profile: str, request: Request, 
     if not peer or not peer.get("url") or peer["status"] != "active":
         raise HTTPException(503, "That server is not reachable right now")
     payload = {"item": it["remote_item_id"], "profile": profile or "1080p",
-               "remote_user": str(user["id"]), "display": user.get("username") or "user"}
-    _st, data, _h = call(peer["url"], "POST", "/api/fed/tickets", obj=payload, timeout=20)
+               "remote_user": remote_user_id(user["id"]),
+               "display": (user.get("username") or "user") if peer.get("expose_names", 1) else ""}
+    try:
+        _st, data, _h = call(peer["url"], "POST", "/api/fed/tickets", obj=payload, timeout=20)
+    except FedError as e:
+        if e.status_code == 403 and (e.code == "peer_revoked" or "not active" in str(e.detail).lower()):
+            _note_remote_state(peer["id"], "revoked_by_remote", str(e.detail)[:200])
+            raise HTTPException(403, "%s stopped sharing with this server" % (peer.get("name") or "That server"))
+        if e.status_code == 429:
+            raise HTTPException(429, str(e.detail) or "That server is busy right now, try again soon")
+        raise
     ticket = data.get("ticket")
     if not ticket:
         raise HTTPException(502, "The other server did not start playback")
@@ -1289,7 +1795,14 @@ def proxy_part(ticket: str, name: str, request: Request):
         meta = _tickets.get("proxy:" + ticket)
     if not meta or meta["exp"] < time.time():
         raise HTTPException(403, "This playback ticket has expired")
+    if ".." in name.split("/") or name.startswith("/"):
+        raise HTTPException(400, "Bad path")
     url = meta["url"].rstrip("/") + "/" + name
+    # 2.7.1: pass the query string on. A segment address carries ?audio=..&... and the other server answered 404
+    # without it, so a proxied shared movie got its playlist and then no video.
+    qs = str(request.url.query or "")
+    if qs:
+        url += "?" + qs
     req = urllib.request.Request(url, headers={"User-Agent": "Movinite/%s" % __version__})
     try:
         resp = urllib.request.urlopen(req, timeout=30)
@@ -1305,15 +1818,22 @@ def proxy_part(ticket: str, name: str, request: Request):
                 if line and not line.startswith("#"):
                     if line.startswith(base):
                         line = prefix + line[len(base):]
+                    elif "/api/fed/play/" in line:
+                        # 2.7.1: the sharer writes path-absolute segment lines (/api/fed/play/<ticket>/seg0.ts?..);
+                        # 2.7.0 treated them as relative and asked for api/fed/play/... under the ticket -> 404
+                        line = prefix + line.rsplit("/", 1)[-1]
                     elif "://" not in line:
                         line = prefix + line.lstrip("./")
-                    elif "/api/fed/play/" in line:
-                        line = prefix + line.rsplit("/", 1)[-1]
                 lines.append(line)
             return PlainTextResponse("\n".join(lines) + "\n", media_type="application/vnd.apple.mpegurl",
                                      headers={"Cache-Control": "private, no-store"})
         return Response(data, media_type=ctype, headers={"Cache-Control": "private, no-store"})
     except urllib.error.HTTPError as e:
+        try:
+            why = e.read()[:160].decode("utf-8", "replace")
+        except Exception:
+            why = ""
+        log.info("proxy %s -> %s %s", name.split("?")[0], e.code, why)
         raise HTTPException(e.code, "The other server closed this stream")
     except Exception:
         raise HTTPException(502, "Could not reach the other server")
@@ -1329,13 +1849,16 @@ def list_peers():
             grants.append({"library_id": g["library_id"], "name": g["name"], "kind": g["kind"],
                            "can_stream": bool(g["can_stream"]), "can_download": bool(g["can_download"]),
                            "max_quality": g["max_quality"], "max_streams": g["max_streams"],
-                           "max_mbps": g["max_mbps"], "allow_transcode": bool(g["allow_transcode"])})
+                           "max_mbps": g["max_mbps"], "allow_transcode": bool(g["allow_transcode"]),
+                           "max_streams_per_user": g.get("max_streams_per_user") or 1})
         remotes = list_remote_libraries(p["id"])
         out.append({
             "id": p["id"], "server_id": p["server_id"], "name": p["name"], "url": p["url"],
             "fingerprint": _fp(p["server_id"]), "direction": p["direction"], "status": p["status"],
             "created_at": p["created_at"], "last_seen": p["last_seen"], "last_error": p["last_error"],
             "proxy": bool(p.get("proxy")), "grants": grants, "live_streams": live, "remote": remotes,
+            "remote_state": p.get("remote_state") or "ok", "shared_by": p.get("shared_by"),
+            "expose_names": bool(p.get("expose_names", 1)),
         })
     return out
 
@@ -1345,30 +1868,78 @@ def _fp(server_id: str) -> str:
     return "MOVI-%s-%s-%s" % (s[0:4], s[4:8], s[8:12]) if len(s) >= 12 else s
 
 
+def _notify_revoked(peer):
+    """Best effort: tell the other server at once (it also finds out on its next sync or play)."""
+    if not peer.get("url"):
+        return
+
+    def _go():
+        try:
+            call(peer["url"], "POST", "/api/fed/revoked", obj={"reason": "stopped"}, timeout=8)
+        except Exception:
+            log.debug("revoke notice failed", exc_info=True)
+    threading.Thread(target=_go, daemon=True, name="fed-revoked").start()
+
+
+def _settle_peer(c, peer_id: int):
+    """2.7.1: one place that decides what a peer row is after something was removed. The row serves BOTH directions
+    (what I share to them, and what they share to me), so stopping one direction must never cut the other:
+      both lists non-empty -> 'both' / active;  only theirs -> 'incoming' / active;  only mine -> 'outgoing' / active;
+      nothing left -> status 'revoked'.  (2.7.0 revoked the whole row, which cut off the libraries still shared to me.)"""
+    recv = c.execute("SELECT COUNT(*) FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL", (peer_id,)).fetchone()[0]
+    out = c.execute("SELECT COUNT(*) FROM peer_grants WHERE peer_id=?", (peer_id,)).fetchone()[0]
+    if recv and out:
+        c.execute("UPDATE peers SET direction='both', status='active' WHERE id=?", (peer_id,))
+    elif recv:
+        c.execute("UPDATE peers SET direction='incoming', status='active' WHERE id=?", (peer_id,))
+    elif out:
+        c.execute("UPDATE peers SET direction='outgoing', status='active' WHERE id=?", (peer_id,))
+    else:
+        c.execute("UPDATE peers SET status='revoked' WHERE id=?", (peer_id,))
+    return recv, out
+
+
 def stop_sharing(admin, peer_id: int, library_id: int = None):
     peer = db.row("SELECT * FROM peers WHERE id=?", (peer_id,))
     if not peer:
         raise HTTPException(404, "No such peer")
-    now = int(time.time())
     with db.tx() as c:
         if library_id:
             c.execute("DELETE FROM peer_grants WHERE peer_id=? AND library_id=?", (peer_id, library_id))
-            left = c.execute("SELECT COUNT(*) n FROM peer_grants WHERE peer_id=?", (peer_id,)).fetchone()[0]
-            if not left and peer["direction"] == "outgoing":
-                c.execute("UPDATE peers SET status='revoked' WHERE id=?", (peer_id,))
         else:
             c.execute("DELETE FROM peer_grants WHERE peer_id=?", (peer_id,))
-            if peer["direction"] == "both":
-                c.execute("UPDATE peers SET direction='incoming' WHERE id=?", (peer_id,))
-            else:
-                c.execute("UPDATE peers SET status='revoked' WHERE id=?", (peer_id,))
-        # drop live tickets for this peer
-    with _ticket_lock:
-        for k, t in list(_tickets.items()):
-            if t.get("peer_id") == peer_id and (not library_id or True):
-                t["exp"] = 0
-    useractivity.record("share_stop", user=admin, actor=admin, detail="stopped sharing with %s" % peer.get("name"))
+        _recv, out = _settle_peer(c, peer_id)
+        if not out:
+            c.execute("UPDATE peers SET ticket_epoch=ticket_epoch+1 WHERE id=?", (peer_id,))
+    # revoking is immediate: tickets carry the epoch, and the peer's running transcodes are stopped now
+    ended = _end_streams(peer_id, library_id=library_id, why="revoked")
+    _notify_revoked(peer)
+    useractivity.record("share_stop", user=admin,
+                        detail={"peer": peer.get("name"), "library_id": library_id, "streams_ended": ended})
     return {"ok": True}
+
+
+def _drop_remote_libs(c, peer_id: int):
+    for r in c.execute("SELECT id FROM remote_libraries WHERE peer_id=?", (peer_id,)).fetchall():
+        c.execute("DELETE FROM remote_items WHERE remote_library_id=?", (r[0],))
+    c.execute("DELETE FROM remote_libraries WHERE peer_id=?", (peer_id,))
+
+
+def _remote_stopped(peer_id: int, record=True):
+    """The other server stopped sharing with us. The libraries leave this server at once (2.7.0 kept them playable-looking
+    until the admin pressed Remove); a dismissible notice (peers.remote_state) says why they went."""
+    peer = db.row("SELECT * FROM peers WHERE id=?", (peer_id,))
+    if not peer:
+        return
+    names = [r["name"] for r in db.rows("SELECT name FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL", (peer_id,))]
+    with db.tx() as c:
+        _drop_remote_libs(c, peer_id)
+        c.execute("UPDATE peers SET remote_state='revoked_by_remote', last_error=?, last_seen=? WHERE id=?",
+                  ("%s stopped sharing" % (peer.get("name") or "The other server"), int(time.time()), peer_id))
+        _settle_peer(c, peer_id)
+    if record:
+        useractivity.record("share_revoked", actor=peer.get("name"),
+                            detail={"peer": peer.get("name"), "libraries": [n for n in names if n][:10]})
 
 
 def remove_remote(admin, remote_lib_id: int, tell=True):
@@ -1378,21 +1949,28 @@ def remove_remote(admin, remote_lib_id: int, tell=True):
         raise HTTPException(404, "No such shared library")
     with db.tx() as c:
         c.execute("DELETE FROM remote_items WHERE remote_library_id=?", (rl["id"],))
-        c.execute("DELETE FROM remote_libraries WHERE id=?", (rl["id"],))
-        left = c.execute("SELECT COUNT(*) n FROM remote_libraries WHERE peer_id=?", (rl["peer_id"],)).fetchone()[0]
-        if not left:
-            # keep the peer row if we still share to them
-            grants = c.execute("SELECT COUNT(*) n FROM peer_grants WHERE peer_id=?", (rl["peer_id"],)).fetchone()[0]
-            if grants:
-                c.execute("UPDATE peers SET direction='outgoing' WHERE id=? AND direction='both'", (rl["peer_id"],))
-            else:
-                c.execute("UPDATE peers SET status='revoked' WHERE id=?", (rl["peer_id"],))
-    if tell and rl.get("url"):
+        left = c.execute("SELECT COUNT(*) FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL AND id<>?",
+                         (rl["peer_id"], rl["id"])).fetchone()[0]
+        if left:
+            # others from this server remain: keep a tombstone so a later sync does not quietly bring this one back
+            c.execute("UPDATE remote_libraries SET hidden_at=?, visible_to=? WHERE id=?",
+                      (int(time.time()), DECLINED, rl["id"]))
+        else:
+            c.execute("DELETE FROM remote_libraries WHERE peer_id=?", (rl["peer_id"],))
+        _settle_peer(c, rl["peer_id"])
+    # 2.7.1: tell the other server once, when the last of its libraries goes (2.7.0 sent one notice per library,
+    # and the second one was refused with a 403 and logged as an error).
+    if tell and not left and rl.get("url"):
         try:
             call(rl["url"], "POST", "/api/fed/leave", obj={"reason": "removed"}, timeout=10)
-        except Exception:
-            log.exception("leave notice")
-    useractivity.record("share_remove", user=admin, actor=admin, detail="removed libraries from %s" % rl.get("peer_name"))
+        except HTTPException as e:
+            if e.status_code == 403:
+                log.info("leave notice: %s already had us marked as not active", rl.get("peer_name"))
+            else:
+                log.warning("leave notice to %s failed: %s", rl.get("peer_name"), e.detail)
+        except Exception as e:
+            log.warning("leave notice to %s failed: %s", rl.get("peer_name"), e)
+    useractivity.record("share_remove", user=admin, detail="removed libraries from %s" % rl.get("peer_name"))
     return {"ok": True}
 
 
@@ -1406,6 +1984,16 @@ def set_visible(admin, remote_lib_id: int, user_ids):
     return {"ok": True}
 
 
+def set_expose_names(admin, peer_id: int, expose: bool):
+    """B: whether the sharer's admin sees this server's people by name (otherwise only 'a viewer on <server>').
+    Applies to plays from now on."""
+    if not db.row("SELECT id FROM peers WHERE id=?", (peer_id,)):
+        raise HTTPException(404, "No such server")
+    with db.tx() as c:
+        c.execute("UPDATE peers SET expose_names=? WHERE id=?", (1 if expose else 0, peer_id))
+    return {"ok": True, "expose_names": bool(expose)}
+
+
 def set_proxy(admin, peer_id: int, proxy: bool):
     with db.tx() as c:
         if not c.execute("SELECT id FROM peers WHERE id=?", (peer_id,)).fetchone():
@@ -1414,33 +2002,221 @@ def set_proxy(admin, peer_id: int, proxy: bool):
     return {"ok": True}
 
 
+QUALITIES = ("480p", "720p", "1080p", "original")
+
+
 def set_grants(admin, peer_id: int, grants: list):
+    """Edit what is shared with a server: which libraries, the quality cap and the stream limits (2.7.1).
+    Libraries that stay keep every setting the request does not name (2.7.0 reset streams-per-person to 1 and
+    silently dropped downloads); libraries that are taken off end their running streams at once."""
     peer = db.row("SELECT * FROM peers WHERE id=?", (peer_id,))
     if not peer:
         raise HTTPException(404, "No such peer")
+    if peer["status"] != "active":
+        raise HTTPException(400, "That server is not connected any more")
+    if not isinstance(grants, list):
+        raise HTTPException(400, "Pick the libraries to share")
+
+    def _int(v, d, lo, hi):
+        try:
+            return max(lo, min(int(v), hi))
+        except (TypeError, ValueError):
+            return d
+    cur = {g["library_id"]: g for g in db.rows("SELECT * FROM peer_grants WHERE peer_id=?", (peer_id,))}
+    wanted = {}
+    for g in grants:
+        try:
+            lid = int(g["library_id"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "Bad library")
+        if lid <= 0 or not db.row("SELECT id FROM libraries WHERE id=?", (lid,)):
+            raise HTTPException(400, "Unknown library %s" % lid)
+        old = cur.get(lid) or {}
+        q = str(g.get("max_quality") or old.get("max_quality") or "1080p").lower()
+        if q not in QUALITIES:
+            raise HTTPException(400, "Unknown quality %s" % q)
+        wanted[lid] = {
+            "can_stream": 0 if g.get("can_stream") in (0, False, "0") else 1,
+            "can_download": 1 if g.get("can_download", old.get("can_download", 0)) else 0,
+            "max_quality": q,
+            "max_streams": _int(g.get("max_streams", old.get("max_streams")), 2, 1, 20),
+            "max_streams_per_user": _int(g.get("max_streams_per_user", old.get("max_streams_per_user")), 1, 1, 10),
+            "max_mbps": _int(g.get("max_mbps", old.get("max_mbps")), 20, 1, 1000),
+            "allow_transcode": 0 if g.get("allow_transcode", old.get("allow_transcode", 1)) in (0, False, "0") else 1,
+        }
+    removed = [lid for lid in cur if lid not in wanted]
+    added = [lid for lid in wanted if lid not in cur]
     with db.tx() as c:
-        c.execute("DELETE FROM peer_grants WHERE peer_id=?", (peer_id,))
-        for g in grants or []:
-            c.execute("INSERT INTO peer_grants(peer_id, library_id, can_stream, can_download, max_quality, max_streams, "
-                      "max_mbps, allow_transcode) VALUES(?,?,?,?,?,?,?,?)",
-                      (peer_id, int(g["library_id"]), 0 if g.get("can_stream") in (0, False, "0") else 1,
-                       1 if g.get("can_download") else 0, g.get("max_quality") or "1080p",
-                       int(g.get("max_streams") or 2), int(g.get("max_mbps") or 20),
-                       0 if g.get("allow_transcode") in (0, False, "0") else 1))
-    return {"ok": True, "peers": list_peers()}
+        for lid in removed:
+            c.execute("DELETE FROM peer_grants WHERE peer_id=? AND library_id=?", (peer_id, lid))
+        for lid, w in wanted.items():
+            if lid in cur:
+                c.execute("UPDATE peer_grants SET can_stream=?, can_download=?, max_quality=?, max_streams=?, "
+                          "max_streams_per_user=?, max_mbps=?, allow_transcode=? WHERE peer_id=? AND library_id=?",
+                          (w["can_stream"], w["can_download"], w["max_quality"], w["max_streams"],
+                           w["max_streams_per_user"], w["max_mbps"], w["allow_transcode"], peer_id, lid))
+            else:
+                c.execute("INSERT INTO peer_grants(peer_id, library_id, can_stream, can_download, max_quality, max_streams, "
+                          "max_streams_per_user, max_mbps, allow_transcode) VALUES(?,?,?,?,?,?,?,?,?)",
+                          (peer_id, lid, w["can_stream"], w["can_download"], w["max_quality"], w["max_streams"],
+                           w["max_streams_per_user"], w["max_mbps"], w["allow_transcode"]))
+        _recv, out = _settle_peer(c, peer_id)
+        if not out:
+            c.execute("UPDATE peers SET ticket_epoch=ticket_epoch+1 WHERE id=?", (peer_id,))
+    ended = 0
+    for lid in removed:
+        ended += _end_streams(peer_id, library_id=lid, why="revoked")
+    if removed:
+        _notify_revoked(peer)
+    useractivity.record("share_edit", user=admin, detail={
+        "peer": peer.get("name"), "libraries": len(wanted), "added": len(added), "removed": len(removed),
+        "streams_ended": ended})
+    return {"ok": True, "streams_ended": ended, "peers": list_peers()}
 
 
 def leave_incoming(peer):
-    """A is told B is leaving (or vice versa). Drop grants for that peer."""
+    """The other server is leaving (it removed what I shared to it). Drop my grants for it, end its streams and refuse its
+    tickets -- but if it still shares libraries TO me, that direction stays up (2.7.0 revoked the whole row and cut me off)."""
     now = int(time.time())
     with db.tx() as c:
         c.execute("DELETE FROM peer_grants WHERE peer_id=?", (peer["id"],))
-        c.execute("UPDATE peers SET status='revoked', last_seen=? WHERE id=?", (now, peer["id"]))
-    with _ticket_lock:
-        for t in _tickets.values():
-            if t.get("peer_id") == peer["id"]:
-                t["exp"] = 0
+        c.execute("UPDATE peers SET last_seen=?, ticket_epoch=ticket_epoch+1 WHERE id=?", (now, peer["id"]))
+        _settle_peer(c, peer["id"])
+    _end_streams(peer["id"], why="left")
+    useractivity.record("share_left", detail={"peer": peer.get("name"), "fingerprint": _fp(peer.get("server_id"))},
+                        actor=peer.get("name"))
     return {"ok": True}
+
+
+def revoked_by_remote(peer):
+    """The other server says it stopped sharing (all of it, or some libraries). Look at what it still offers: whatever it
+    no longer offers goes away from this server at once. Done in the background so the notice returns quickly."""
+    pid = peer["id"]
+
+    def _go():
+        try:
+            sync_peer(pid)
+        except Exception:
+            log.debug("sync after stop notice", exc_info=True)
+    threading.Thread(target=_go, daemon=True, name="fed-after-notice").start()
+    return {"ok": True}
+
+
+def dismiss_peer(admin, peer_id: int):
+    """B: clear the notice of a server that stopped sharing (or whose identity changed), and any libraries still listed."""
+    peer = db.row("SELECT * FROM peers WHERE id=?", (peer_id,))
+    if not peer:
+        raise HTTPException(404, "No such server")
+    for rl in db.rows("SELECT id FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL", (peer_id,)):
+        remove_remote(admin, rl["id"], tell=False)
+    with db.tx() as c:
+        c.execute("DELETE FROM remote_libraries WHERE peer_id=?", (peer_id,))
+        c.execute("UPDATE peers SET remote_state='ok', last_error=NULL WHERE id=?", (peer_id,))
+        _settle_peer(c, peer_id)
+    return {"ok": True}
+
+
+def repair_peers():
+    """2.7.1, runs at every start and is safe to repeat. Puts right the rows that 2.7.0's stop/leave bugs left behind:
+      - a server that still shares libraries to me but whose row was marked 'revoked' (its leave notice cut both
+        directions) becomes active again;
+      - libraries still listed from a server that told us it stopped sharing are removed;
+      - a stale 'revoked_by_remote' flag with nothing left to show is cleared after the notice is kept once."""
+    fixed = []
+    for p in db.rows("SELECT * FROM peers"):
+        pid = p["id"]
+        recv = db.row("SELECT COUNT(*) n FROM remote_libraries WHERE peer_id=? AND hidden_at IS NULL", (pid,))["n"]
+        if (p.get("remote_state") or "ok") == "revoked_by_remote" and recv:
+            with db.tx() as c:
+                _drop_remote_libs(c, pid)
+                _settle_peer(c, pid)
+            fixed.append((pid, "removed libraries of a server that stopped sharing"))
+        elif p["status"] == "revoked" and recv and (p.get("remote_state") or "ok") == "ok":
+            with db.tx() as c:
+                _settle_peer(c, pid)
+            fixed.append((pid, "re-activated: it still shares libraries to this server"))
+    for pid, what in fixed:
+        log.info("repair peers: %s -> %s", pid, what)
+    return fixed
+
+
+# ---- 2.7.1 health: a cheap signed check of each server that shares with me, so the dot tells the truth ------------
+def _health_job(pid: int):
+    failed = False
+    try:
+        check_health(pid)
+    except Exception:
+        failed = True
+        log.debug("health check %s", pid, exc_info=True)
+    finally:
+        with _health_lock:
+            h = _health.setdefault(pid, {})
+            h["busy"] = False
+            h["failed"] = failed or h.get("failed_state", False)
+
+
+def health_refresh(force=False):
+    """Start a background check for every server that shares with me and was not checked recently. Never blocks."""
+    now = time.time()
+    try:
+        peers = db.rows("SELECT id FROM peers WHERE status='active' AND url IS NOT NULL "
+                        "AND (direction='incoming' OR direction='both')")
+    except Exception:
+        return
+    for p in peers:
+        pid = p["id"]
+        with _health_lock:
+            h = _health.setdefault(pid, {})
+            gap = 30 if h.get("failed") else HEALTH_MIN_GAP_S
+            if h.get("busy") or (not force and now - h.get("at", 0) < gap):
+                continue
+            h["busy"] = True
+            h["at"] = now
+        threading.Thread(target=_health_job, args=(pid,), daemon=True, name="fed-health").start()
+
+
+def check_health(pid: int):
+    """One signed GET /api/fed/libraries. Success = online; a connection failure = unreachable; a 403 = it stopped sharing.
+    If what it offers changed (a library added or removed, or an item count moved) the catalog is synced now."""
+    peer = db.row("SELECT * FROM peers WHERE id=?", (pid,))
+    if not peer or peer["status"] != "active" or not peer.get("url") or peer["direction"] == "outgoing":
+        return
+    try:
+        _st, data, _h = call(peer["url"], "GET", "/api/fed/libraries", timeout=HEALTH_TIMEOUT_S)
+    except HTTPException as e:
+        code = getattr(e, "code", None)
+        if e.status_code == 403 and (code == "peer_revoked" or "not active" in str(e.detail).lower()):
+            _remote_stopped(pid)
+        elif e.status_code in (502, 503, 504):
+            _soft_state(pid, "unreachable", str(e.detail)[:200])
+            with _health_lock:
+                _health.setdefault(pid, {})["failed_state"] = True
+        return
+    now = int(time.time())
+    libs = data if isinstance(data, list) else ((data or {}).get("libraries") or [])
+    offered = {int(l["id"]): int(l.get("item_count") or 0) for l in libs}
+    mine = {r["remote_library_id"] for r in db.rows("SELECT remote_library_id FROM remote_libraries WHERE peer_id=?", (pid,))}
+    with _health_lock:
+        h = _health.setdefault(pid, {})
+        before = h.get("counts")
+        h["ok"] = now
+        h["failed_state"] = False
+        h["counts"] = offered
+    _soft_state(pid, "ok", None)
+    if set(offered) != mine or (before is not None and before != offered):
+        sync_peer(pid)
+
+
+def _soft_state(pid: int, state: str, err):
+    """ok <-> unreachable only; never overwrites 'revoked_by_remote' or 'identity_changed'."""
+    now = int(time.time())
+    with db.tx() as c:
+        if state == "ok":
+            c.execute("UPDATE peers SET last_seen=?, last_error=NULL, remote_state='ok' "
+                      "WHERE id=? AND remote_state IN ('ok','unreachable')", (now, pid))
+        else:
+            c.execute("UPDATE peers SET last_error=?, remote_state=? WHERE id=? AND remote_state IN ('ok','unreachable')",
+                      (err, state, pid))
 
 
 def identity_payload() -> dict:

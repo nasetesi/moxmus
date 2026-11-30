@@ -392,6 +392,13 @@ def grant_out(g, with_token=False, dev=None):
         if j:
             o["job"] = {"status": j["status"], "progress": round(float(j["progress"] or 0), 3),
                         "position": _queue_position(g["job_id"]) if j["status"] == "queued" else 0}
+            # 2.6.10: tell the client why a queued job has not started.
+            # JSON `state` stays "preparing": Android 2.4.9 DownloadWorker treats
+            # any other value (including waiting_for_playback) as a failed grant.
+            # New clients look at waiting_for_playback / job.waiting_for_playback.
+            if j["status"] == "queued" and _busy():
+                o["waiting_for_playback"] = True
+                o["job"]["waiting_for_playback"] = True
     if with_token and dev and g["state"] in ("ready", "downloaded"):
         u = _user_row(g["user_id"])
         o["token"] = issue_token(g, dev["fp"], auth.norm_role(u.get("role"), u.get("is_admin")) if u else "view")
@@ -1133,17 +1140,22 @@ def yield_now():
 
 
 def _busy():
-    """Someone is watching: a transcode/remux session, or a direct-play film read in the last 30 s."""
+    """Someone is watching: an active transcode/remux or a recent Direct Play / now-playing entry.
+
+    Uses preload.session_busy_s() (default 30 s, MS_SESSION_BUSY_S) for the
+    now-playing window so it matches preload.busy().
+    """
     from . import preload
     if preload.busy():
         return True
     now = time.time()
+    window = preload.session_busy_s()
     try:
         with useractivity._nplock:
             entries = list(useractivity._now_playing.values())
     except Exception:
         return False
-    return any(now - e.get("last", 0) < 30 and e.get("mode") != "music" for e in entries)
+    return any(now - e.get("last", 0) < window and e.get("mode") != "music" for e in entries)
 
 
 def _wanted(job_id):
@@ -1328,7 +1340,13 @@ def _cancel_orphan_jobs():
 
 
 def loop(stop_flag):
-    """One offline transcode at a time; a job never starts while someone is streaming."""
+    """One offline transcode at a time; a job never starts while someone is actively streaming.
+
+    2.6.10: "actively" means preload.busy() / _busy() — a session last_access
+    within session_busy_s(), or a recent Direct Play / now-playing entry. An
+    ahead-paused or abandoned ffmpeg process alone does not block a prepare.
+    yield_to_playback still pauses a running job the moment playback resumes.
+    """
     try:
         with db.tx() as c:
             c.execute("UPDATE offline_jobs SET status='queued' WHERE status IN ('running','paused')")

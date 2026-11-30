@@ -65,6 +65,7 @@ public class LoginActivity extends Activity {
         fitCard();
         show.setOnClickListener(v -> togglePassword());
         signIn.setOnClickListener(v -> submit());
+        findViewById(R.id.forgot).setOnClickListener(v -> startActivity(new Intent(this, ForgotPasswordActivity.class)));   // 2.5.0
         user.setOnEditorActionListener((v, id, ev) -> {
             if (id == EditorInfo.IME_ACTION_NEXT) { pass.requestFocus(); return true; }
             return false;
@@ -141,6 +142,7 @@ public class LoginActivity extends Activity {
         new Thread(() -> {
             String err = null;
             final List<String> cookies = new java.util.ArrayList<>();
+            boolean mustChange = false;
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(base + "/api/login").openConnection();
                 c.setConnectTimeout(10000); c.setReadTimeout(15000);
@@ -164,6 +166,10 @@ public class LoginActivity extends Activity {
                     boolean got = false;
                     for (String v : cookies) if (v.trim().startsWith(Session.COOKIE + "=")) got = true;
                     if (!got) err = "The server didn't start a session. Is this a Movinite server?";
+                    else {   // 2.5.0: a temporary password (admin reset) means "choose your own" before anything else works
+                        PasswordApi.Result me = PasswordApi.call(base, "GET", "/api/me", null, PasswordApi.sessionCookie(cookies));
+                        mustChange = me.ok() && PasswordApi.mustChangePw(me.json);
+                    }
                 } else if (code == 401) {
                     err = "Wrong username or password";
                 } else {
@@ -179,6 +185,7 @@ public class LoginActivity extends Activity {
                 err = "Sign-in failed: " + e.getClass().getSimpleName();
             }
             final String fe = err;
+            final boolean fmust = mustChange;
             ui.post(() -> {
                 if (my != attempt || isFinishing()) return;
                 setBusy(false);
@@ -188,7 +195,10 @@ public class LoginActivity extends Activity {
                     for (String v : cookies) cm.setCookie(base, v);
                     cm.flush();
                     pass.setText("");
-                    openHome();
+                    if (fmust) {
+                        startActivity(new Intent(this, ChangePasswordActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                        finish();
+                    } else openHome();
                 }
                 else { error.setText(fe); if (fe.startsWith("Wrong")) { pass.selectAll(); pass.requestFocus(); } }
             });
