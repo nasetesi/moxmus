@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="DetailsScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" onChange="onParams" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="DetailsScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <Poster id="backdrop" width="1920" height="1080" loadDisplayMode="scaleToZoom" loadWidth="1280" loadHeight="720" />
+    <Rectangle width="1920" height="1080" color="0x0F1115CC" />
+    <Poster id="poster" translation="[140, 120]" width="420" height="630" loadDisplayMode="scaleToZoom" loadWidth="420" loadHeight="630"
+            failedBitmapUri="pkg:/images/poster_fallback.png" />
+    <Label id="titleShadow2" translation="[622, 106]" width="1100" height="250" color="0x00000099" wrap="true" lineSpacing="6" maxLines="2" text="" />
+    <Label id="titleShadow1" translation="[620, 102]" width="1100" height="250" color="0x000000CC" wrap="true" lineSpacing="6" maxLines="2" text="" />
+    <Label id="title" translation="[620, 100]" width="1100" height="250" color="0xFFFFFFFF" wrap="true" lineSpacing="6" maxLines="2" text="" />
+    <Label id="meta" translation="[620, 366]" width="1100" height="40" color="0xE0E0E0FF" text="" />
+    <Label id="plot" translation="[620, 420]" width="900" height="140" color="0xD6D6D6FF" wrap="true" maxLines="4" text="" />
+    <!-- Plain Group, not a LayoutGroup: syncActions() positions the buttons so a
+         hidden one leaves no gap, and nothing is ever detached (detaching drops focus). -->
+    <Group id="actions" translation="[620, 576]">
+      <Group id="btnPlay" focusable="true">
+        <Poster id="playBg" width="260" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
+        <Label id="playLabel" width="260" height="64" horizAlign="center" vertAlign="center" text="Play" font="font:MediumBoldSystemFont" color="0x0F1115FF" />
+      </Group>
+      <!-- Only shown when there is a resume position to start away from. -->
+      <Group id="btnStart" focusable="true">
+        <Poster id="startBg" width="280" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="startLabel" width="280" height="64" horizAlign="center" vertAlign="center" text="Play from start" color="0xFFFFFFFF" />
+      </Group>
+      <Group id="btnWatched" focusable="true">
+        <Poster id="watchedBg" width="280" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="watchedLabel" width="280" height="64" horizAlign="center" vertAlign="center" text="Mark watched" color="0xFFFFFFFF" />
+      </Group>
+      <!-- Only shown when the synopsis is long enough to be clipped. -->
+      <Group id="btnMore" focusable="true">
+        <Poster id="moreBg" width="220" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="moreLabel" width="220" height="64" horizAlign="center" vertAlign="center" text="Read more" color="0xFFFFFFFF" />
+      </Group>
+    </Group>
+    <Label id="pbInfo" translation="[620, 656]" width="1100" height="40" font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
+    <Label id="seasonLabel" translation="[140, 780]" width="1600" height="36" font="font:MediumBoldSystemFont" color="0xFFFFFFFF" text="" visible="false" />
+    <RowList id="eps" translation="[120, 820]"
+             itemComponentName="PosterItem"
+             itemSize="[1800, 240]"
+             rowItemSize="[[208, 200]]"
+             rowItemSpacing="[[16, 0]]"
+             showRowLabel="[false]"
+             numRows="1"
+             drawFocusFeedback="false"
+             visible="false" />
+    <!-- Full synopsis. Back or OK closes it. -->
+    <Group id="plotOverlay" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000CC" />
+      <Poster width="1200" height="620" translation="[360, 230]"
+              uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24FF"/>
+      <Label id="overlayTitle" translation="[404, 268]" width="1112" height="60" color="0xFFFFFFFF" text="" />
+      <Label id="overlayPlot" translation="[404, 348]" width="1112" height="400" wrap="true" maxLines="10" color="0xD6D6D6FF" text="" />
+      <Label id="overlayHint" translation="[404, 770]" width="1112" height="40" color="0x8C92A0FF" text="Press Back to close" />
+    </Group>
+    <!-- SetFocus on a node appended in the same tick is ignored, so focus is
+         re-seated from this timer after syncActions() rebuilds the row. -->
+    <Timer id="actionFocusTimer" duration="0.05" repeat="false" />
+  </children>
+</component>

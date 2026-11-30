@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+  <interface>
+    <field id="boot" type="boolean" alwaysNotify="true" onChange="onBootField" />
+    <field id="inputArgs" type="assocarray" alwaysNotify="true" onChange="onInputArgs" />
+    <field id="navCommand" type="assocarray" alwaysNotify="true" onChange="onNavCommand" />
+    <field id="apiCommand" type="assocarray" alwaysNotify="true" onChange="onApiCommand" />
+    <field id="busyText" type="string" alwaysNotify="true" onChange="onBusyText" />
+    <field id="toastText" type="string" alwaysNotify="true" onChange="onToastText" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/source/caps.brs" />
+  <script type="text/brightscript" uri="MainScene.brs" />
+  <children>
+    <Rectangle id="bg" width="1920" height="1080" color="0x0F1115FF" />
+    <Group id="screens" />
+    <!-- Boot overlay. This is the SPLASH IMAGE ITSELF, full screen, so the handover
+         from Roku's splash to the scene's first frame is pixel-identical and reads as
+         one continuous logo instead of a second screen. It stays up while the home
+         screen builds behind it (HomeScreen raises `ready`), then fades out. The
+         label is empty until the boot is slow enough to be worth explaining. -->
+    <Group id="bootOverlay">
+      <Poster id="bootSplash" uri="pkg:/images/splash_fhd.png" width="1920" height="1080"
+              loadDisplayMode="scaleToFill" loadWidth="1920" loadHeight="1080" />
+      <Label id="bootLabel" translation="[0, 790]" width="1920" height="50" horizAlign="center"
+             color="0xB8BCC4FF" text="" />
+    </Group>
+    <!-- Kept outside bootOverlay: an Animation under a node it hides can stop
+         delivering its state change when that node goes invisible. -->
+    <Animation id="bootFade" duration="0.4" easeFunction="outQuad">
+      <FloatFieldInterpolator key="[0.0,1.0]" keyValue="[1.0,0.0]"
+                              fieldToInterp="bootOverlay.opacity" />
+    </Animation>
+    <!-- Loading state: opaque so a half-built screen never shows through, with the
+         logo and spinner centred together rather than a lone message. -->
+    <Rectangle id="busyScrim" width="1920" height="1080" color="0x0F1115F2" visible="false">
+      <Poster id="busyLogo" uri="pkg:/images/logo.png" width="352" height="110"
+              translation="[784, 430]" loadDisplayMode="limitSize" loadWidth="352" loadHeight="110" />
+      <BusySpinner id="busySpin" translation="[932, 584]" />
+      <Label id="busyLabel" translation="[0, 660]" width="1920" height="44" horizAlign="center"
+             color="0xB8BCC4FF" text="" />
+    </Rectangle>
+    <Label id="toast" translation="[160, 980]" width="1600" height="60" horizAlign="center"
+           color="0xFFFFFFFF" visible="false" wrap="true" />
+  </children>
+</component>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PosterItem" extends="Group">
+  <interface>
+    <field id="width" type="float" value="208" />
+    <field id="height" type="float" value="360" />
+    <field id="itemContent" type="node" onChange="onContent" />
+    <field id="focusPercent" type="float" onChange="onFocusPct" />
+    <field id="itemHasFocus" type="boolean" onChange="onItemFocus" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="PosterItem.brs" />
+  <children>
+    <!-- 52px top pad leaves room for the row label. 12px lead pad so the 1.08
+         focus scale can grow left without the RowList clipping the first item.
+         scaleRotateCenter is the poster mid-point: [18+90, 52+6+135] = [108, 193]. -->
+    <Group id="scaleGroup" scaleRotateCenter="[108, 141]" translation="[0, 52]">
+      <Rectangle id="ringOuter" width="196" height="286" color="0xFFFFFFFF" opacity="0" translation="[10,-2]" />
+      <Rectangle id="border" width="192" height="282" color="0x0F1115FF" opacity="0" translation="[12,0]" />
+      <!-- Decode at 360x540 (under the 720p UI, 2x the 180x270 draw size) so a
+           600x900 thumb is never materialised as a full-size texture. -->
+      <Poster id="art" width="180" height="270" translation="[18,6]"
+              loadDisplayMode="scaleToZoom" loadWidth="360" loadHeight="540"
+              failedBitmapUri="pkg:/images/poster_fallback.png" />
+      <Rectangle id="progressBg" width="180" height="5" translation="[18,271]" color="0x00000099" visible="false">
+        <Rectangle id="progressFg" width="1" height="5" color="0x5B4A9AFF" />
+      </Rectangle>
+    </Group>
+  </children>
+</component>

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="LoginScreen" extends="Group">
+  <interface>
+    <field id="params" type="assocarray" onChange="onParams" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/source/qr.brs" />
+  <script type="text/brightscript" uri="LoginScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <Poster id="logo" uri="pkg:/images/logo.png" width="560" height="170" translation="[680, 40]" loadDisplayMode="scaleToFit" />
+
+    <Group id="pairGroup" visible="true">
+      <Label translation="[0, 210]" width="1920" height="40" horizAlign="center" font="font:MediumSystemFont"
+             color="0xB8BCC4FF" text="Sign in on your phone" />
+      <!-- One large system-font code to the left of the QR. MediumBold is known to
+           render on the 720p TV; scale enlarges it. No glyph row, no duplicate label. -->
+      <Group id="codeRow" translation="[300, 260]">
+        <Label id="codeLabel" translation="[0, 40]" width="700" height="200" horizAlign="center" vertAlign="center"
+               font="font:MediumBoldSystemFont" color="0xFFFFFFFF" text="------"
+               scale="[2.4, 2.4]" scaleRotateCenter="[350, 140]" />
+        <Group id="qrFrame" visible="false" translation="[760, 0]">
+          <Rectangle id="qrBg" width="320" height="320" color="0xFFFFFFFF" />
+          <Group id="qrMods" translation="[0, 0]" />
+        </Group>
+      </Group>
+      <Label id="expireLabel" translation="[0, 600]" width="1920" height="36" horizAlign="center"
+             font="font:MediumSystemFont" color="0xB8BCC4FF" text="" />
+      <Label id="serverLabel" translation="[0, 636]" width="1920" height="36" horizAlign="center"
+             font="font:MediumSystemFont" color="0xB8BCC4FF" text="" />
+      <Label id="hint" translation="[160, 676]" width="1600" height="56" horizAlign="center" wrap="true"
+             font="font:MediumSystemFont" color="0xB8BCC4FF"
+             text="Open Movinite on a signed-in phone and approve this TV." />
+      <Label id="pairError" translation="[160, 732]" width="1600" height="40" horizAlign="center"
+             font="font:SmallSystemFont" color="0xE07070FF" text="" />
+      <Group id="btnPassword" focusable="true" translation="[760, 784]">
+        <Poster id="pwBg" width="400" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="pwLabel" width="400" height="64" horizAlign="center" vertAlign="center" text="Use a password"
+               font="font:MediumSystemFont" color="0xFFFFFFFF" />
+      </Group>
+      <Group id="btnNewCode" focusable="true" translation="[760, 860]">
+        <Poster id="newBg" width="400" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="newLabel" width="400" height="64" horizAlign="center" vertAlign="center" text="New code"
+               font="font:MediumSystemFont" color="0xFFFFFFFF" />
+      </Group>
+    </Group>
+
+    <Group id="passGroup" visible="false">
+      <Label translation="[0, 280]" width="1920" height="40" horizAlign="center" font="font:MediumSystemFont"
+             color="0xB8BCC4FF" text="Sign in with your Movinite account" />
+      <Group id="btnUser" focusable="true" translation="[560, 360]">
+        <Poster id="userBg" width="800" height="72" uri="pkg:/images/patches/round-8.9.png" blendColor="0x1A1D24FF"/>
+        <Label id="userLabel" translation="[24, 0]" width="752" height="72" vertAlign="center"
+               font="font:MediumSystemFont" color="0xFFFFFFFF" text="Username or email" />
+      </Group>
+      <Group id="btnPass" focusable="true" translation="[560, 450]">
+        <Poster id="passBg" width="800" height="72" uri="pkg:/images/patches/round-8.9.png" blendColor="0x1A1D24FF"/>
+        <Label id="passLabel" translation="[24, 0]" width="752" height="72" vertAlign="center"
+               font="font:MediumSystemFont" color="0xFFFFFFFF" text="Password" />
+      </Group>
+      <Group id="btnSignIn" focusable="true" translation="[760, 560]">
+        <Poster id="signBg" width="400" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x5B4A9AFF"/>
+        <Label id="signLabel" width="400" height="64" horizAlign="center" vertAlign="center" text="Sign in"
+               font="font:MediumBoldSystemFont" color="0xFFFFFFFF" />
+      </Group>
+      <Label id="passError" translation="[260, 650]" width="1400" height="60" horizAlign="center"
+             font="font:SmallSystemFont" color="0xE07070FF" text="" />
+      <Group id="btnCode" focusable="true" translation="[760, 740]">
+        <Poster id="codeBg" width="400" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+        <Label id="codeModeLabel" width="400" height="64" horizAlign="center" vertAlign="center" text="Use a phone code"
+               font="font:MediumSystemFont" color="0xFFFFFFFF" />
+      </Group>
+    </Group>
+
+    <Group id="btnServer" focusable="true" translation="[760, 980]">
+      <Poster id="srvBg" width="400" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+      <Label id="srvLabel" width="400" height="64" horizAlign="center" vertAlign="center" text="Change server"
+             font="font:MediumSystemFont" color="0xFFFFFFFF" />
+    </Group>
+  </children>
+</component>

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HomeScreen" extends="Group">
+  <interface>
+    <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
+    <field id="params" type="assocarray" onChange="onParams" />
+    <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+    <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
+    <!-- Raised once the rows are built (or the load has definitively failed), so the
+         boot overlay can stay up until there is something real to reveal. -->
+    <field id="ready" type="boolean" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="HomeScreen.brs" />
+  <children>
+    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <!-- Dual posters so a new backdrop can load behind the current one. -->
+    <!-- loadWidth/Height stay at 1280x720 so the texture fits a 720p UI. -->
+    <Poster id="backdropA" width="1920" height="1080" translation="[0, 0]"
+            loadDisplayMode="scaleToZoom" loadWidth="1280" loadHeight="720"
+            visible="false" />
+    <Poster id="backdropB" width="1920" height="1080" translation="[0, 0]"
+            loadDisplayMode="scaleToZoom" loadWidth="1280" loadHeight="720"
+            visible="false" />
+    <Poster id="fadeLeft" uri="pkg:/images/hero-fade-left.png" width="1400" height="1080" translation="[0, 0]"
+            loadWidth="256" loadHeight="720" />
+    <!-- Bottom scrim. Long soft ease (smoothstep, peaks at 0.92 and never fully
+         opaque) so the backdrop washes out gradually instead of being chopped off by
+         a solid slab. Spread over y=140..1080 the ramp is ~940px, with roughly 79%
+         coverage behind the row for poster/label contrast. SceneGraph has no blur
+         filter, so a low-opacity gradient is the closest thing to a soft wash. -->
+    <Poster id="fadeBottom" uri="pkg:/images/hero-fade-bottom.png" width="1920" height="940" translation="[0, 140]"
+            loadWidth="1280" loadHeight="512" />
+
+    <NavRail id="rail" current="home" />
+
+    <!-- Hero typography matches Android TV (119px extra-bold title). Content x=248.
+         Rows start at y=520 so a 2-line title, facts, plot and Play still fit. -->
+    <!-- Hidden until updateHero() has a real item. It used to render empty, so the
+         loading screen showed a stray focused "Play" button over nothing. -->
+    <Group id="hero" translation="[248, 56]" visible="false">
+      <!-- Shadow approximates Android's 0 2px 22px / 0 0 2px text-shadow. -->
+      <Label id="heroTitleShadow2" translation="[2, 6]" width="1100" height="250" color="0x00000099" wrap="true" lineSpacing="6" maxLines="2" text="" />
+      <Label id="heroTitleShadow1" translation="[0, 2]" width="1100" height="250" color="0x000000CC" wrap="true" lineSpacing="6" maxLines="2" text="" />
+      <Label id="heroTitle" width="1100" height="250" color="0xFFFFFFFF" wrap="true" lineSpacing="6" maxLines="2" text="" />
+      <Label id="heroMeta" translation="[0, 266]" width="1100" height="40" color="0xE0E0E0FF" text="" />
+      <Label id="heroPlot" translation="[0, 320]" width="860" height="110" color="0xD6D6D6FF" wrap="true" maxLines="3" text="" />
+      <Group id="btnPlay" focusable="true" translation="[0, 406]">
+        <Poster id="playBg" width="240" height="56" uri="pkg:/images/patches/round-8.9.png" blendColor="0x5B4A9AFF"/>
+        <Label id="playLabel" width="240" height="56" horizAlign="center" vertAlign="center" text="Play" color="0xFFFFFFFF" />
+      </Group>
+    </Group>
+
+    <!-- One row at y=640 (ends 1020, inside the 1026 FHD safe edge), leaving the
+         hero 640px for a 2-line title plus a 3-line plot.
+         The RowList reserves ~54px at the top of the row for the label, THEN places
+         the item - and PosterItem carries its own 52px pad as well. Row height must
+         therefore cover 54 + item(360). At 400 the item ran to 1034 while the row
+         ended at 1020, clipping the bottom of a selected poster. 420 fits it.
+         One row, scrolled within this area (numRows=1).
+         x=236 with 12px of lead padding inside each item keeps the artwork at
+         x=248 (aligned with the hero) while leaving room for the 1.08 focus
+         scale to grow left without being clipped by the RowList edge.
+         Item pitch stays 210 (208 + 2 spacing), same as before. -->
+    <HomeRows id="rows" translation="[236, 600]"
+             itemComponentName="PosterItem"
+             itemSize="[1588, 420]"
+             rowItemSize="[[208, 360]]"
+             rowItemSpacing="[[2, 0]]"
+             rowHeights="[420]"
+             showRowLabel="[true]"
+             rowLabelOffset="[[12, 8]]"
+             rowLabelFont="font:MediumBoldSystemFont"
+             rowLabelColor="0xFFFFFFFF"
+             numRows="1"
+             focusable="true"
+             rowFocusAnimationStyle="floatingFocus"
+             drawFocusFeedback="false"
+             visible="false" />
+    <Label id="empty" translation="[248, 700]" width="1500" height="80" font="font:MediumSystemFont"
+           color="0xB8BCC4FF" text="" visible="false" />
+    <Timer id="focusTimer" duration="0.25" repeat="false" />
+    <Timer id="focusWatch" duration="0.7" repeat="true" />
+  </children>
+</component>
