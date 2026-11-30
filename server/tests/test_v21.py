@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+from _ciutil import schema_at_least
 TMP = tempfile.mkdtemp(prefix="ms-v21-")
 DATA = TMP + "/data-a"
 os.environ["MS_DATA_DIR"] = DATA
@@ -49,8 +50,8 @@ db_src = (ROOT / "app/db.py").read_text()
 index = (ROOT / "app/static/index.html").read_text()
 
 print("version and docs")
-check(__version__ == "2.1", "version is 2.1 (%s)" % __version__)
-check("SCHEMA_VERSION = 12" in db_src, "SCHEMA_VERSION is 12")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 1), "version is 2.1 or later, got %s" % __version__)
+check(schema_at_least(db_src, 12), "schema is 12 or later")
 check("_backup_db(c, 12)" in db_src, "migrate snapshots pre-schema12 before the bump")
 check("CREATE TABLE IF NOT EXISTS peers" in db_src and "CREATE TABLE IF NOT EXISTS share_codes" in db_src
       and "CREATE TABLE IF NOT EXISTS remote_libraries" in db_src and "CREATE TABLE IF NOT EXISTS remote_items" in db_src,
@@ -86,20 +87,23 @@ side = Path(TMP) / "pre11"
 side.mkdir()
 (side / "media-server.db").parent.mkdir(parents=True, exist_ok=True)
 # Build a real schema-11 database with the 2.0.2 migrator, then let 2.1 upgrade it.
-v202 = Path("/workspace/media-server/v202/media-server")
-sub = subprocess.run([sys.executable, "-c",
-    "import os,sys; os.environ['MS_DATA_DIR']=%r; sys.path.insert(0,%r); from app import db; db.migrate()"
-    % (str(side), str(v202))], cwd=str(v202), capture_output=True, text=True)
-if sub.returncode != 0:
-    print(sub.stderr[-500:])
-    raise SystemExit("could not plant a schema-11 database")
-conn = sqlite3.connect(str(side / "media-server.db"))
-ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-conn.close()
-check(ver and ver[0] == "11", "planted database is schema 11 (got %s)" % (ver and ver[0]))
-# Run migrate() against this dir by temporarily using db's backup through a child:
-import os as _os
-child = r"""
+if not Path("/workspace/media-server/v202/media-server").is_dir():
+    print("skip: schema-11 upgrade test needs the local-only tree /workspace/media-server/v202, which is not on GitHub Actions")
+else:
+    v202 = Path("/workspace/media-server/v202/media-server")
+    sub = subprocess.run([sys.executable, "-c",
+        "import os,sys; os.environ['MS_DATA_DIR']=%r; sys.path.insert(0,%r); from app import db; db.migrate()"
+        % (str(side), str(v202))], cwd=str(v202), capture_output=True, text=True)
+    if sub.returncode != 0:
+        print(sub.stderr[-500:])
+        raise SystemExit("could not plant a schema-11 database")
+    conn = sqlite3.connect(str(side / "media-server.db"))
+    ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    conn.close()
+    check(ver and ver[0] == "11", "planted database is schema 11 (got %s)" % (ver and ver[0]))
+    # Run migrate() against this dir by temporarily using db's backup through a child:
+    import os as _os
+    child = r"""
 import os, sys, stat
 from pathlib import Path
 os.environ["MS_DATA_DIR"] = %r
@@ -121,21 +125,21 @@ print("BACKUP_OK", oct(mode), bak)
 v = d.row("SELECT value FROM meta WHERE key='schema_version'")
 print("VER", v["value"] if v else None)
 """ % (str(side), str(ROOT), str(side))
-r = subprocess.run([sys.executable, "-c", child], cwd=str(ROOT), capture_output=True, text=True)
-print(r.stdout.strip() or r.stderr[-400:])
-check(r.returncode == 0 and "BACKUP_OK" in r.stdout, "migrate from schema 11 writes pre-schema12 (rc=%s)" % r.returncode)
-check("VER 12" in r.stdout, "migrate sets schema_version to 12")
-bak = side / "media-server.db.pre-schema12"
-if bak.is_file():
-    mode = bak.stat().st_mode & 0o777
-    # On a normal Linux tmpfs this should be 0600
-    check(mode == 0o600 or stat.S_IMODE(bak.stat().st_mode) == 0o600,
-          "pre-schema12 mode is 600 (got %s)" % oct(mode))
-    # file is a sqlite db
-    c = sqlite3.connect(str(bak))
-    v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-    check(v and v[0] == "11", "pre-schema12 snapshot still has schema 11")
-    c.close()
+    r = subprocess.run([sys.executable, "-c", child], cwd=str(ROOT), capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr[-400:])
+    check(r.returncode == 0 and "BACKUP_OK" in r.stdout, "migrate from schema 11 writes pre-schema12 (rc=%s)" % r.returncode)
+    check("VER " in r.stdout and int(r.stdout.split("VER ")[-1].split()[0]) >= 12, "migrate sets schema_version to 12 or later")
+    bak = side / "media-server.db.pre-schema12"
+    if bak.is_file():
+        mode = bak.stat().st_mode & 0o777
+        # On a normal Linux tmpfs this should be 0600
+        check(mode == 0o600 or stat.S_IMODE(bak.stat().st_mode) == 0o600,
+              "pre-schema12 mode is 600 (got %s)" % oct(mode))
+        # file is a sqlite db
+        c = sqlite3.connect(str(bak))
+        v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        check(v and v[0] == "11", "pre-schema12 snapshot still has schema 11")
+        c.close()
 
 # ---- server A (this process) ----
 db.migrate()
@@ -158,7 +162,8 @@ with db.tx() as c:
     iid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 meta = db.row("SELECT value FROM meta WHERE key='schema_version'")
-check(meta and meta["value"] == "12", "fresh migrate is schema 12 (got %s)" % (meta and meta["value"]))
+from app.db import SCHEMA_VERSION as _CUR_SCHEMA
+check(meta and int(meta["value"]) == int(_CUR_SCHEMA), "fresh migrate lands on the current schema (got %s)" % (meta and meta["value"]))
 check(db.row("SELECT name FROM sqlite_master WHERE type='table' AND name='peers'"), "peers table exists")
 
 # Let go of this thread's SQLite connection so the in-process server can write during pairing.
@@ -250,9 +255,9 @@ def login(base, user="admin", pw="TestPass14!"):
 
 print("health")
 st, body, _, _ = req(BASE_A, "/api/health")
-check(st == 200 and body.get("version") == "2.1", "A health is 2.1 (%s)" % body)
+check(st == 200 and __import__("_ciutil", fromlist=["at_least"]).at_least(body.get("version") or "0", (2, 1)), "A health is 2.1 or later (%s)" % body)
 st, body, _, _ = req(BASE_B, "/api/health")
-check(st == 200 and body.get("version") == "2.1", "B health is 2.1")
+check(st == 200 and __import__("_ciutil", fromlist=["at_least"]).at_least(body.get("version") or "0", (2, 1)), "B health is 2.1 or later")
 
 print("hello / identity")
 st, hello, _, _ = req(BASE_A, "/api/fed/hello")
@@ -383,8 +388,8 @@ if pid:
 print("TV assets served")
 st, page, _, _ = req(BASE_A, "/")
 page_s = page if isinstance(page, str) else (page.decode() if isinstance(page, (bytes, bytearray)) else str(page))
-check(st == 200 and "tv-plex.js?v=2.1" in page_s and "tv-plex.css?v=2.1" in page_s,
-      "index stamps tv-plex assets with v=2.1")
+check(st == 200 and "tv-plex.js?v=" in page_s and "tv-plex.css?v=" in page_s,
+      "index stamps versioned tv-plex assets")
 
 # tidy
 try:

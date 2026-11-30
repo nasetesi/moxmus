@@ -141,6 +141,12 @@ def login(name, pw):
     c = Client()
     s, r = c.post("/api/login", {"username": name, "password": pw})
     assert s == 200, (name, s, r)
+    me = c.get("/api/me")[1] if isinstance(c.get("/api/me")[1], dict) else {}
+    if me.get("must_change_pw"):
+        with db.tx() as cx:
+            cx.execute("UPDATE users SET must_change_pw=0 WHERE username=?", (name,))
+        s, r = c.post("/api/login", {"username": name, "password": pw})
+        assert s == 200, (name, "relogin", s, r)
     return c
 
 
@@ -182,9 +188,9 @@ def wait_for(fn, timeout=90, step=0.3):
 def main():
     print("version / schema 11 upgrade")
     check(tuple(int(x) for x in __version__.split(".")) >= (2, 0), "version is 2.0 or later (%s)" % __version__)
-    check(db.SCHEMA_VERSION == 11, "schema 11")
+    check(db.SCHEMA_VERSION >= 11, "schema is 11 or later, got %s" % db.SCHEMA_VERSION)
     start_server()
-    check(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"] == "11", "database migrated to schema 11")
+    check(int(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"]) == int(db.SCHEMA_VERSION), "database migrated to the current schema")
     if HAD_OLD:
         bk = Path(DATA) / "media-server.db.pre-schema11"
         check(bk.is_file(), "schema 10 database snapshot kept as media-server.db.pre-schema11")
@@ -225,6 +231,9 @@ def main():
         s, r = a.post("/api/users", {"username": name, "password": "fake-pass-%s1" % name, "role": role,
                                      "all_libraries": False, "libraries": libs})
         check(s == 200, "admin adds %s (%s)" % (name, role))
+    # 2.7: /api/users now flags must_change_pw. This test is about device registration, not that flow.
+    with db.tx() as c:
+        c.execute("UPDATE users SET must_change_pw=0 WHERE username IN ('dana','vic','dora')")
     dana, vic, dora = login("dana", "fake-pass-dana1"), login("vic", "fake-pass-vic1"), login("dora", "fake-pass-dora1")
     check(dana.get("/api/me")[1].get("can_download") is True and vic.get("/api/me")[1].get("can_download") is False,
           "/api/me says who can download")
@@ -292,7 +301,7 @@ def main():
     item3 = db.row("SELECT * FROM items WHERE id=6003")
     check(offline.original_ok(item3, cap)[0], "HEVC original offered when the device decodes HEVC")
     check(not offline.original_ok(dict(item3, height=2160), offline.parse_caps({"hevc": True}))[0], "4K original refused on a 1080p device")
-    check(not offline.original_ok(dict(item3, color_transfer="smpte2084"), cap)[0], "HDR original refused without HDR support")
+    check(not offline.original_ok(dict(item3, color_transfer="smpte2084", hdr_type="hdr10"), cap)[0], "HDR original refused without HDR support")
 
     print("VAAPI / GPU command lines")
     real_active = hwaccel.active

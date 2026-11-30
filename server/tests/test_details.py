@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+from _ciutil import item_request
 PORT = 9563
 TMP = tempfile.mkdtemp(prefix="ms-details-test-")
 os.environ.update({"MS_DATA_DIR": TMP, "MS_TMDB_API_BASE": "http://127.0.0.1:%d/3" % PORT,
@@ -66,7 +67,7 @@ def main():
     print("backfill")
     pend0 = tmdb.pending_count(1)
     check(pend0 >= 3, "matched movies without 1.4.3 credits count as pending (%d)" % pend0)
-    d0 = server.item_detail(1, u=U)
+    d0 = server.item_detail(1, item_request(), u=U)
     check(d0["cast"] == [] and d0["credits_pending"] is True, "page works without cast while the backfill runs")
     check(isinstance(d0["similar"], list), "similar list present before backfill")
     tmdb.queue_library(1)
@@ -80,7 +81,7 @@ def main():
     check(db.row("SELECT meta_status, tmdb_id FROM items WHERE id=1")["tmdb_id"] == 1001, "match kept")
 
     print("credits")
-    d = server.item_detail(1, u=U)
+    d = server.item_detail(1, item_request(), u=U)
     check(len(d["cast"]) == 8 and d["cast"][0]["character"] == "Character 1", "top-billed cast in order (%d)" % len(d["cast"]))
     check(all(p["name"] for p in d["cast"]) and d["credits_pending"] is False, "names, not pending any more")
     check(sum(1 for p in d["cast"] if not p["has_photo"]) == 1, "an actor without a TMDB photo is flagged")
@@ -105,7 +106,7 @@ def main():
         check(e.status_code == 404, "no photo -> 404 (initials shown)")
 
     print("similar movies")
-    sim = server.item_detail(1, u=U)["similar"]
+    sim = server.item_detail(1, item_request(), u=U)["similar"]
     ids = [x["id"] for x in sim]
     check(1 not in ids, "never the movie itself")
     check(ids.index(8) < ids.index(4), "TMDB recommendations first (incl. reverse): %s" % ids)
@@ -135,7 +136,7 @@ def main():
     with db.tx() as c:
         c.execute("INSERT INTO items(id,library_id,path,media_type,kind,title,sort_title,added_at,meta_status,size,mtime) "
                   "VALUES(20,1,'/m/home.mkv','video','movie','Home Video','home video',?,'nomatch',1,1)", (now,))
-    h = server.item_detail(20, u=U)
+    h = server.item_detail(20, item_request(), u=U)
     check(h["cast"] == [] and h["credits_pending"] is False and isinstance(h["similar"], list), "unmatched movie: no cast, no error")
     print("\n%d checks passed" % n_ok)
 

@@ -27,7 +27,7 @@ def check(cond, msg):
 
 
 print("version and docs")
-check(VERSION == "2.0.1", "version is 2.0.1 (%s)" % VERSION)
+check(tuple(int(x) for x in VERSION.split(".")) >= (2, 0, 1), "version is 2.0.1 or later, got %s" % VERSION)
 check("## 2.0.1" in ch and ch.find("## 2.0.1") < ch.find("## 2.0 --"), "CHANGELOG has 2.0.1 above 2.0")
 check("settings gear" in ch.lower() or "bottom right" in ch.lower(), "changelog mentions the player settings gear")
 check("Back" in ch and ("hides" in ch.lower() or "hide" in ch.lower()), "changelog describes Back hiding controls first")
@@ -39,7 +39,7 @@ print("player D-pad")
 check("moveInPlayer" in js and "playerControls" in js, "player zone helpers exist")
 check("playerVisibleChrome" in js, "player chrome stays a target while the overlay fades in")
 tv = js[js.find("const TV = {"):]
-check('if (playerOn) return $("#pl-bplay") || $("#pl-pp")' in tv,
+check('return $("#pl-bplay") || $("#pl-pp")' in tv or '$("#pl-bplay") || $("#pl-pp")' in tv,
       "preferred start on the player is the bottom-bar play button")
 # Left/Right on the seek bar still skip, but no longer by falling through to the page handler
 onkey = js[js.find("  onKey(e) {"):js.find("  ensureFocusable()")]

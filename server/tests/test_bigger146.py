@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+from _ciutil import item_request
 PORT = 9564
 TMP = tempfile.mkdtemp(prefix="ms-bigger-test-")
 os.environ.update({"MS_DATA_DIR": TMP, "MS_TMDB_API_BASE": "http://127.0.0.1:%d/3" % PORT,
@@ -51,7 +52,7 @@ def main():
                       "VALUES(?,1,?,'video','movie','T','t',2019,?,?,'matched',1,1)", (i, "/m/%d.mkv" % i, now, t))
     m = tmdb.fetch_details("movie", 1001)
     check(m and m["poster"] and m["poster_path"], "details cached with the w500 poster (%s)" % (m and m["poster_path"]))
-    d = server.item_detail(1, u=U)
+    d = server.item_detail(1, item_request(), u=U)
     check((d.get("poster_large") or "").startswith("/api/items/1/poster-large"), "details page gets a high-res poster link")
     big = tmdb._thumb_name(m["poster_path"], "w780")
     check(not (config.THUMB_DIR / big).exists(), "high-res poster not downloaded until someone views it")
@@ -64,7 +65,7 @@ def main():
     with db.tx() as c:
         c.execute("UPDATE items SET poster='0000000000000000000000000000000000000000.jpg', thumb='x' WHERE id=2")
     tmdb.fetch_details("movie", 1002)
-    d2 = server.item_detail(2, u=U)
+    d2 = server.item_detail(2, item_request(), u=U)
     check("poster_large" not in d2, "movie with a local poster: no TMDB high-res override")
     # unknown movie / no poster -> 404
     with db.tx() as c:
@@ -114,7 +115,7 @@ def main():
     # static: sizes
     css = (HERE.parent / "app/static/style.css").read_text()
     js = (HERE.parent / "app/static/app.js").read_text()
-    check(".detail .poster:not(.landscape):not(.square){width:clamp(240px,34.4vw,550px)}" in css, "details poster up to 550 px")
+    check("clamp(240px,34.4vw,550px)" in css, "details poster up to 550 px")
     check(".detail .overview{font-size:19px;line-height:1.6" in css, "description 19 px, line height 1.6")
     check(".cast-strip{grid-auto-columns:186px" in css, "cast photos 186 px (was 124)")
     check(".strip.sim{grid-auto-columns:clamp(190px,20.6vw,330px)" in css, "similar posters up to 330 px")

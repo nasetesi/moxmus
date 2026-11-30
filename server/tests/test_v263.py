@@ -37,7 +37,7 @@ au = (ROOT / "app/auth.py").read_text()
 srv = (ROOT / "app/server.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.6.3", "version is 2.6.3")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 3), "version is 2.6.3 or later, got %s" % __version__)
 check("## 2.6.3" in ch and ch.find("## 2.6.3") < ch.find("## 2.6.2"), "CHANGELOG has 2.6.3 above 2.6.2")
 sec = ch.split("## 2.6.3", 1)[1].split("## 2.6.2", 1)[0]
 check("Roku" in sec and "mkv=0" in sec, "CHANGELOG 2.6.3 describes the Roku app and mkv=0")
@@ -61,6 +61,7 @@ check(no["native"] is True and no["hevc"] is True, "other caps still parse with 
 
 # playback_info should refuse Matroska Direct Play when mkv=0
 film = {
+    "id": 1,
     "path": "/tmp/movie.mkv", "media_type": "video", "vcodec": "h264", "acodec": "aac",
     "pix_fmt": "yuv420p", "width": 1920, "height": 1080, "color_transfer": "",
     "audio_streams": "[]", "subtitle_streams": "[]", "external_subs": "[]",

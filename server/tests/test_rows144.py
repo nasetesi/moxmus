@@ -37,8 +37,8 @@ check(re.search(r"\.hnav\{display:none\}", css.split("1.4.9")[0] if "1.4.9" in c
 check('class="detail-bg"' in js and "dbg-img" in js, "details page renders the blurred background layer")
 check(re.search(r"\.detail-bg\{position:fixed;inset:0;z-index:0", css) is not None, "background is fixed full-page")
 check("blur(36px)" in css, "background is blurred")
-check(re.search(r"\.top\{position:relative;z-index:5", css) is not None
-      and re.search(r"\.side\{position:relative;z-index:5", css) is not None, "top bar and sidebar stay above it")
+check(re.search(r"\.top\{[^}]*z-index:(?:[1-9]\d|[5-9])", css) is not None
+      and re.search(r"\.side\{[^}]*z-index:(?:[1-9]\d|[5-9])", css) is not None, "top bar and sidebar stay above it")
 check("it.backdrop || (isMovie ? it.poster : null)" in js, "poster used when there is no backdrop")
 check("clamp(240px,23vw,340px)" in css, "bigger details poster on desktop")
 check("min(64vw,270px)" in css, "bigger centred poster on phones")

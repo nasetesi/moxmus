@@ -8,6 +8,7 @@ from urllib.request import Request, build_opener, HTTPCookieProcessor
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="ms-v213-"))
+from _ciutil import at_least
 (TMP / "data").mkdir()
 os.environ["MS_DATA_DIR"] = str(TMP / "data")
 os.environ["MS_SESSION_DAYS"] = "30"
@@ -33,7 +34,7 @@ from app.version import __version__
 from app import db, auth, pair
 
 print("source")
-check(__version__ == "2.1.3", "version is 2.1.3")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 1, 3), "version is 2.1.3 or later, got %s" % __version__)
 check("## 2.1.3" in ch and ch.find("## 2.1.3") < ch.find("## 2.1.2"), "CHANGELOG has 2.1.3 above 2.1.2")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
 for bad in ():
@@ -135,7 +136,7 @@ def req(path, method="GET", body=None, ua="MediaServerAndroid/2.0.2 AndroidTV", 
         return e.code, parsed, cookies
 
 st, health, _ = req("/api/health")
-check(st == 200 and health.get("version") == "2.1.3", "health reports 2.1.3")
+check(st == 200 and at_least(health.get("version") or "0", (2, 1, 3)), "health reports 2.1.3")
 
 cj = CookieJar()
 st, body, _ = req("/api/login", "POST", {"username": "admin", "password": "TestPass14!"}, cookies=cj)

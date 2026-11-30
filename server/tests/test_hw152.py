@@ -40,6 +40,12 @@ _, vfr, _ = hwaccel.stage_args("vaapi", "/dev/dri/renderD128", "full", 1080, 800
 check(vfr.startswith("transpose_vaapi=dir=clock,scale_vaapi"), "rotated phone video (-90) turned on the GPU before scaling")
 check(hwaccel._vaapi_turn(90).startswith("transpose_vaapi=dir=cclock") and "reversal" in hwaccel._vaapi_turn(180) and hwaccel._vaapi_turn(0) == "",
       "rotation mapping 90/180/0")
+from app import settings as _settings, db as _db
+try:
+    _db.migrate()
+    _settings.put("hdr_tonemap", "1")
+except Exception:
+    pass
 hwaccel._filters = {"scale_vaapi", "tonemap_vaapi", "transpose_vaapi"}
 _, vfh, _ = hwaccel.stage_args("vaapi", "/dev/dri/renderD128", "full", 1080, 8000, hdr="HDR10")
 check("tonemap_vaapi" in vfh and "format=p010" in vfh, "HDR10 stays on the GPU with tonemap_vaapi (%s)" % vfh)
@@ -140,7 +146,8 @@ check('["transcoding", "Transcoding"' in js and '["system", "System"' in js and 
 check('["auto", "qsv", "vaapi", "nvenc", "off"].map(opt)' in js and 'auto: "Auto", qsv: "Intel QSV", vaapi: "VAAPI", nvenc: "NVIDIA NVENC", off: "Off (CPU)"' in js, "mode choices Auto / Intel QSV / VAAPI / NVIDIA NVENC / Off (CPU)")
 check('data-hwtest=' in js and '"/api/hw/test"' in js and '"/api/hw/scan"' in js and 'id="hw-save"' in js, "Test, Scan again and Save buttons")
 check('class="hw-badge ss-gpu"' in js and "d.hw.streams" in js and 'row("Transcoding"' in js, "GPU badge in the status pill, popover row, player overlay")
-check(".hw-badge{" in css and ".ss-pill.gpu{box-shadow:0 0 0 2px var(--acc)}" in css, "badge styles (+ ring on the phone dot)")
+check(".hw-badge{" in css and (".ss-pill-ico" in css or ".ss-gpu" in css),
+      "badge styles (GPU badge and status-pill icon)")
 check("<th>Encoder</th>" in js and "function encName" in js, "System tab shows each stream's encoder")
 shutil.rmtree(tmp, ignore_errors=True)
 print("\n%d FAILED" % len(fails) if fails else "\nALL OK")

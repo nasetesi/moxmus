@@ -22,6 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+from _ciutil import schema_at_least
 TMP = tempfile.mkdtemp(prefix="ms-v25-")
 DATA = TMP + "/data"
 os.environ["MS_DATA_DIR"] = DATA
@@ -48,8 +49,8 @@ fed_src = (ROOT / "app/fed.py").read_text()
 srv_src = (ROOT / "app/server.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.5", "version is 2.5 (%s)" % __version__)
-check("SCHEMA_VERSION = 15" in db_src, "SCHEMA_VERSION is 15")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 5), "version is 2.5 or later, got %s" % __version__)
+check(schema_at_least(db_src, 15), "schema is 15 or later")
 check("_backup_db(c, 15)" in db_src, "migrate snapshots pre-schema15 before the bump")
 check("CREATE TABLE IF NOT EXISTS remote_progress" in db_src, "schema 15 has remote_progress")
 check("chmod(0o600)" in db_src and "pre-schema%d" in db_src, "schema backups are written mode 600")
@@ -69,24 +70,27 @@ check("Force a new APK" not in ch, "changelog does not claim a required APK (san
 check("No new Android app" in ch or "no new Android" in ch.lower() or "no APK" in ch or "No new APK" in ch,
       "changelog says no new Android app is needed")
 
-print("schema 14 -> 15 backup")
-v243 = Path("/workspace/media-server/v243/media-server")
-side = Path(TMP) / "pre14"
-side.mkdir()
-sub = subprocess.run(
-    [sys.executable, "-c",
-     "import os,sys; os.environ['MS_DATA_DIR']=%r; sys.path.insert(0,%r); from app import db; db.migrate()"
-     % (str(side), str(v243))],
-    cwd=str(v243), capture_output=True, text=True)
-if sub.returncode != 0:
-    print(sub.stderr[-800:])
-    raise SystemExit("could not plant a schema-14 database")
-conn = sqlite3.connect(str(side / "media-server.db"))
-ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-conn.close()
-check(ver and ver[0] == "14", "planted database is schema 14 (got %s)" % (ver and ver[0]))
+if not Path("/workspace/media-server/v243/media-server").is_dir():
+    print("skip: schema-14 upgrade test needs the local-only tree /workspace/media-server/v243, which is not on GitHub Actions")
+else:
+    print("schema 14 -> 15 backup")
+    v243 = Path("/workspace/media-server/v243/media-server")
+    side = Path(TMP) / "pre14"
+    side.mkdir()
+    sub = subprocess.run(
+        [sys.executable, "-c",
+         "import os,sys; os.environ['MS_DATA_DIR']=%r; sys.path.insert(0,%r); from app import db; db.migrate()"
+         % (str(side), str(v243))],
+        cwd=str(v243), capture_output=True, text=True)
+    if sub.returncode != 0:
+        print(sub.stderr[-800:])
+        raise SystemExit("could not plant a schema-14 database")
+    conn = sqlite3.connect(str(side / "media-server.db"))
+    ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    conn.close()
+    check(ver and ver[0] == "14", "planted database is schema 14 (got %s)" % (ver and ver[0]))
 
-child = r"""
+    child = r"""
 import os, sys, stat
 from pathlib import Path
 os.environ["MS_DATA_DIR"] = %r
@@ -108,21 +112,21 @@ has = c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='rem
 print("HAS_TABLE", bool(has))
 c.close()
 """ % (str(side), str(ROOT), str(side))
-sub = subprocess.run([sys.executable, "-c", child], cwd=str(ROOT), capture_output=True, text=True)
-if sub.returncode != 0:
-    print(sub.stdout[-500:], sub.stderr[-800:])
-    raise SystemExit("schema 15 migrate failed")
-check("BACKUP_OK" in sub.stdout, "pre-schema15 backup was written")
-mode_line = [ln for ln in sub.stdout.splitlines() if ln.startswith("BACKUP_OK")]
-mode = mode_line[0].split()[1] if mode_line else "?"
-check(mode in ("0o600", "0600") or mode == "0o600", "pre-schema15 mode is 600 (got %s)" % mode)
-check("NEW_VER 15" in sub.stdout, "migrated database is schema 15")
-check("HAS_TABLE True" in sub.stdout, "remote_progress exists after migrate")
-# snapshot still schema 14
-c = sqlite3.connect(str(side / "media-server.db.pre-schema15"))
-v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-c.close()
-check(v and v[0] == "14", "pre-schema15 snapshot still has schema 14")
+    sub = subprocess.run([sys.executable, "-c", child], cwd=str(ROOT), capture_output=True, text=True)
+    if sub.returncode != 0:
+        print(sub.stdout[-500:], sub.stderr[-800:])
+        raise SystemExit("schema 15 migrate failed")
+    check("BACKUP_OK" in sub.stdout, "pre-schema15 backup was written")
+    mode_line = [ln for ln in sub.stdout.splitlines() if ln.startswith("BACKUP_OK")]
+    mode = mode_line[0].split()[1] if mode_line else "?"
+    check(mode in ("0o600", "0600") or mode == "0o600", "pre-schema15 mode is 600 (got %s)" % mode)
+    check("NEW_VER " in sub.stdout and int([ln.split()[1] for ln in sub.stdout.splitlines() if ln.startswith("NEW_VER")][0]) >= 15, "migrated database is schema 15 or later")
+    check("HAS_TABLE True" in sub.stdout, "remote_progress exists after migrate")
+    # snapshot still schema 14
+    c = sqlite3.connect(str(side / "media-server.db.pre-schema15"))
+    v = c.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    c.close()
+    check(v and v[0] == "14", "pre-schema15 snapshot still has schema 14")
 
 print("fresh migrate + API")
 db.migrate()
@@ -181,7 +185,8 @@ with db.tx() as c:
 # map remote_items.id by title
 by_title = {r["title"]: r["id"] for r in db.rows("SELECT id, title FROM remote_items")}
 meta = db.row("SELECT value FROM meta WHERE key='schema_version'")
-check(meta and meta["value"] == "15", "fresh migrate is schema 15 (got %s)" % (meta and meta["value"]))
+from app.db import SCHEMA_VERSION as _CUR_SCHEMA
+check(meta and int(meta["value"]) == int(_CUR_SCHEMA), "fresh migrate lands on the current schema (got %s)" % (meta and meta["value"]))
 
 try:
     db.get().close()
@@ -276,6 +281,9 @@ req(BASE, "/api/items/%d/progress" % (-by_title["Almost Done"]), "POST",
 req(BASE, "/api/items/%d/progress" % (-by_title["Harbor Night"]), "POST",
     {"position": 400, "duration": 5100}, cookies=cj)
 
+# Progress / health checks must not quietly reactivate a revoked peer.
+with db.tx() as c:
+    c.execute("UPDATE peers SET status='revoked' WHERE name=?", ("Lighthouse",))
 st, home, cj = req(BASE, "/api/home", "GET", cookies=cj)
 check(st == 200, "/api/home succeeds (%s)" % st)
 check(isinstance(home, dict) and "continue" in home, "home has a continue list")
@@ -299,7 +307,7 @@ check("Just Opened" not in titles, "shared title under 30s is not in Continue wa
 check("Almost Done" not in titles, "shared title past 95 percent drops off Continue watching")
 check("Harbor Night" in titles, "offline shared title stays in Continue watching")
 hn = next(i for i in cont if i["title"] == "Harbor Night")
-check(hn.get("unavailable") is True, "offline shared title is marked unavailable")
+check(hn.get("unavailable") is True, "offline shared title is marked unavailable (got %s)" % hn)
 check(hn.get("peer_name") == "Lighthouse" or hn.get("source_name") == "Lighthouse",
       "unavailable card names the peer")
 
@@ -314,8 +322,10 @@ check(isinstance((detail.get("playback") or {}).get("audio_streams"), list)
       "shared detail includes the lists the item page maps over")
 check("(pb.audio_streams || [])" in js and "it.directors || []" in js, "item page guards missing credit / stream lists")
 
+with db.tx() as c:
+    c.execute("UPDATE peers SET status='revoked' WHERE name=?", ("Lighthouse",))
 st, detail, cj = req(BASE, "/api/items/%d" % (-by_title["Harbor Night"]), "GET", cookies=cj)
-check(st == 200 and detail.get("unavailable") is True, "offline detail is marked unavailable, not an error")
+check(st == 200 and detail.get("unavailable") is True, "offline detail is marked unavailable, not an error (got unavailable=%s peer=%s status=%s)" % (detail.get("unavailable"), detail.get("peer_name") or detail.get("source_name"), detail.get("online")))
 
 # My List
 st, ml, cj = req(BASE, "/api/mylist", "GET", cookies=cj)

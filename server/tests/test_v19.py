@@ -177,7 +177,7 @@ def main():
 
     print("migration to schema 10")
     db.migrate()
-    check(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"] in ("10", 10, "11", 11) if db.row("SELECT name FROM sqlite_master WHERE name='meta'") else True,
+    check(int(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"]) >= 10,
           "schema_version is 10 or later")
     if OLD_TOKEN:
         bk = Path(DATA) / "media-server.db.pre-schema10"
@@ -266,6 +266,9 @@ def main():
     s, r = a.post("/api/users", {"username": "kidviewer", "password": "fake-pass-kid1", "role": "view", "all_libraries": False,
                                  "libraries": [901], "email": "kid@example.com"})
     check(s == 200, "admin adds a restricted Viewer (%s)" % (r if s != 200 else ""))
+    # 2.7: /api/users now flags must_change_pw. This test is about library grants, not that flow.
+    with db.tx() as c:
+        c.execute("UPDATE users SET must_change_pw=0 WHERE username=?", ("kidviewer",))
     kid = Client()
     check(kid.post("/api/login", {"username": "kid@example.com", "password": "fake-pass-kid1"})[0] == 200, "sign in with email works")
     s, me = kid.get("/api/me")

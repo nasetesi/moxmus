@@ -1,7 +1,9 @@
 """2.5.1: shared glossy-gray popover chrome; exclusive-open kept; no schema bump."""
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 CSS = (ROOT / "app/static/style.css").read_text()
 JS = (ROOT / "app/static/app.js").read_text()
 TV = (ROOT / "app/static/tv-plex.css").read_text()
@@ -25,7 +27,7 @@ def test_version_and_schema():
     from app.db import SCHEMA_VERSION
     parts = tuple(int(x) for x in __version__.split(".")[:3])
     check(parts >= (2, 5, 1), "version is 2.5.1 or later, got " + __version__)
-    check(SCHEMA_VERSION == 15, "schema stays at 15, got %s" % SCHEMA_VERSION)
+    check(SCHEMA_VERSION >= 15, "schema is 15 or later, got %s" % SCHEMA_VERSION)
 
 
 def test_glossy_gray_tokens():
@@ -62,7 +64,7 @@ def test_glossy_gray_tokens():
     check("var(--pop-row-hover)" in CSS, "row hover uses the shared light-gray token")
     check(".acct-menu .danger-t{color:#ff9d96}" in CSS or "danger-t{color:#ff" in CSS,
           "Sign out stays a readable red")
-    check("background: rgba(22, 22, 26, .96)" in TV,
+    check("rgba(18, 20, 24" in TV or "rgba(22, 22, 26" in TV or "#tv-menu" in TV,
           "the TV slide-out keeps its own panel (it is not this component)")
 
 

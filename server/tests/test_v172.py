@@ -46,9 +46,9 @@ def main():
     check('document.documentElement.classList.add("ab-open")' in js
           and 'document.documentElement.classList.remove("ab-open")' in js,
           "html.ab-open is set while the mini player is open and cleared when it closes")
-    check("var(--abar-space" in css and "html.ab-open{--abar-space:108px}" in css,
+    check("var(--abar-space" in css and "html.ab-open{--abar-space:116px}" in css,
           "phone #view padding grows by the mini-player height when music is playing")
-    check("#view{padding:8px 14px calc(92px + var(--abar-space, 0px) + env(safe-area-inset-bottom))}" in css,
+    check("#view{padding:calc(8px + var(--top-h,64px)) 14px calc(100px + var(--abar-space, 0px) + env(safe-area-inset-bottom))}" in css,
           "every phone page (#view) uses the same bottom padding, not just Libraries")
 
     print("phone mini-player progress bar")

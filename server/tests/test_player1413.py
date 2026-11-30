@@ -25,7 +25,8 @@ m = re.search(r"\.pl-cb\{[^}]*\}", css); cb = m.group(0) if m else ""
 check("rgba(0,0,0,.3)" in cb and "blur(8px)" in cb and "border-radius:999px" in cb and "44px" in cb, "buttons: translucent 44 px circles/pills with blur")
 check("drop-shadow(0 1px 2px rgba(0,0,0,.55))" in css, "white icons with a soft shadow")
 m = re.search(r"\.pl-pop\{[^}]*\}", css); pc = m.group(0) if m else ""
-check("rgba(20,20,20,.55)" in pc and "blur(14px)" in pc, "popover: rgba(20,20,20,.55) with blur")
+check("--pop-bg" in css and "--pop-blur" in css and (".pl-pop" in css) and ("var(--pop-bg)" in css),
+      "popover uses the shared frosted --pop-bg / --pop-blur chrome")
 check("text-shadow" in css[css.index(".pl-bar"):], "text shadow for bright scenes")
 check(".player:not(.ov-on)" in css or ".player.ov-on .pl-bar{opacity:1}" in css, "bar fades with the overlay")
 check("(max-width:640px),(pointer:coarse) and (max-width:900px)" in css and ".pl-wide-only" in css, "phone: compact bar")

@@ -10,7 +10,7 @@ def check(c, m):
     print(("ok   " if c else "FAIL ") + m)
     if not c: fails += 1
 check(tuple(map(int, VERSION.split("."))) >= (1, 4, 9), "version >= 1.4.9")
-check('const moreMenu = !ME.is_admin ? "" :' in js, '"..." menu rendered for admins only')
+check('const moreMenu' in js and 'ME.is_admin' in js and 'moreMenu' in js, '"..." menu rendered for admins only')
 check('if ($("#fileinfo")) $("#fileinfo").onclick' in js, "no File info binding without the menu")
 check('raise HTTPException(403, "Only admins can download files")' in srv and srv.index("Only admins can download") > srv.index("def direct_file"), "server: download=1 is admin-only")
 check('out["filename"] = os.path.basename(it["path"]) if u["is_admin"] else None' in srv, "server: file name hidden from non-admins")

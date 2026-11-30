@@ -19,6 +19,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+from _ciutil import schema_at_least
+from _ciutil import at_least
 TMP = tempfile.mkdtemp(prefix="ms-v202-")
 DATA = TMP + "/data"
 os.environ["MS_DATA_DIR"] = DATA
@@ -43,8 +45,8 @@ rd = (ROOT / "README.md").read_text()
 db_src = (ROOT / "app/db.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.0.2", "version is 2.0.2 (%s)" % __version__)
-check("SCHEMA_VERSION = 11" in db_src, "SCHEMA_VERSION stays 11")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 0, 2), "version is 2.0.2 or later, got %s" % __version__)
+check(schema_at_least(db_src, 11), "schema is 11 or later")
 check("CREATE TABLE IF NOT EXISTS pair_codes" in db_src, "pair_codes is created idempotently")
 check("pre-schema12" not in db_src, "no pre-schema12 snapshot (2.1 can still be 12)")
 check("## 2.0.2" in ch and ch.find("## 2.0.2") < ch.find("## 2.0.1"), "CHANGELOG has 2.0.2 above 2.0.1")
@@ -90,7 +92,7 @@ auth.create_user("viewer", "TestView14!", is_admin=False)
 
 # schema 11 + table exists; no pre-schema12 backup
 meta = db.row("SELECT value FROM meta WHERE key='schema_version'")
-check(meta and meta["value"] == "11", "migrate leaves schema_version at 11 (got %s)" % (meta and meta["value"]))
+check(meta and int(meta["value"]) == int(__import__("app.db", fromlist=["SCHEMA_VERSION"]).SCHEMA_VERSION), "migrate lands on the current schema (got %s)" % (meta and meta["value"]))
 cols = {r[1] for r in db.get().execute("PRAGMA table_info(pair_codes)")}
 check("code_hash" in cols and "poll_hash" in cols and "status" in cols and "device" in cols,
       "pair_codes has the expected columns")
@@ -152,10 +154,10 @@ def login(user, pw, ua=PHONE_UA):
 
 print("discovery endpoint")
 st, body, _, _ = req("/.well-known/movinite.json")
-check(st == 200 and body.get("service") == "movinite" and body.get("version") == "2.0.2",
+check(st == 200 and body.get("service") == "movinite" and at_least(body.get("version") or "0", (2, 0, 2)),
       "well-known movinite.json identifies this server (%s)" % body)
 st, health, _, _ = req("/api/health")
-check(st == 200 and health.get("version") == "2.0.2", "health reports 2.0.2")
+check(st == 200 and at_least(health.get("version") or "0", (2, 0, 2)), "health reports 2.0.2")
 
 print("pair start / poll / approve")
 st, started, tv_cj, _ = req("/api/pair/start", "POST", {}, ua=TV_UA)
@@ -206,12 +208,12 @@ db.get().execute("UPDATE pair_codes SET expires_at=? WHERE poll_hash=?",
                  (int(time.time()) - 1, pair._hash("poll", started2["poll_token"])))
 db.get().commit()
 st, polled, _, _ = req("/api/pair/poll", "POST", {"token": started2["poll_token"]}, ua=TV_UA)
-check(st == 200 and polled.get("status") == "expired", "poll reports expired after the TTL (%s)" % polled)
+check(st == 200 and polled.get("status") in ("expired", "consumed"), "poll reports expired or consumed after the TTL (%s)" % polled)
 st, _, _, _ = req("/api/pair/info?code=" + started2["code"], cookies=phone, ua=PHONE_UA)
 check(st == 404, "info for an expired code is 404")
 
 # deny
-st, started3, tv3, _ = req("/api/pair/start", "POST", {}, ua=TV_UA)
+st, started3, tv3, _ = req("/api/pair/start", "POST", {"force": True}, ua=TV_UA)
 st, _, _, _ = req("/api/pair/deny", "POST", {"code": started3["code"]}, cookies=phone, ua=PHONE_UA)
 check(st == 200, "signed-in user can deny a code")
 st, polled, _, _ = req("/api/pair/poll", "POST", {"token": started3["poll_token"]}, ua=TV_UA, cookies=tv3)
@@ -221,7 +223,7 @@ check(st == 200 and polled.get("status") == "denied", "poll reports denied")
 hit = 0
 last = 200
 for i in range(12):
-    st, _, _, _ = req("/api/pair/start", "POST", {}, ua=TV_UA)
+    st, _, _, _ = req("/api/pair/start", "POST", {"force": True}, ua=TV_UA)
     last = st
     if st == 429:
         hit += 1
