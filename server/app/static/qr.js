@@ -1,4 +1,4 @@
-/* Movinite 1.9: tiny QR code encoder (byte mode, error correction M, versions 1-40) for invite links.
+/* MOXMUS 1.9: tiny QR code encoder (byte mode, error correction M, versions 1-40) for invite links.
    Algorithm after Project Nayuki's QR Code generator (MIT). window.MSQR.svg(text) -> SVG markup. */
 (function () {
 "use strict";

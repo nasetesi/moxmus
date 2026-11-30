@@ -36,7 +36,7 @@ import javax.crypto.spec.PSource;
 
 /**
  * Offline sign-in. With a secure lock screen, a Keystore RSA key whose private half needs the fingerprint, face or screen
- * lock (within 30 s) unwraps a random secret; the downloads open only after that works. An optional 6-digit Movinite PIN
+ * lock (within 30 s) unwraps a random secret; the downloads open only after that works. An optional 6-digit MOXMUS PIN
  * (PBKDF2, 150k rounds) is asked for as well, or instead when the phone has no screen lock. 10 wrong PINs remove the downloads.
  */
 final class Unlock {
@@ -143,7 +143,7 @@ final class Unlock {
         if (tryUnwrap(a)) { cb.done(true, null); return; }         // unlocked within the last 30 s
         if (Build.VERSION.SDK_INT >= 28) {
             BiometricPrompt.Builder b = new BiometricPrompt.Builder(a).setTitle("Unlock your downloads")
-                .setSubtitle("Movinite is offline. Confirm it's you to watch what you downloaded.");
+                .setSubtitle("MOXMUS is offline. Confirm it's you to watch what you downloaded.");
             if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
             else b.setDeviceCredentialAllowed(true);
             b.build().authenticate(new CancellationSignal(), a.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
@@ -156,7 +156,7 @@ final class Unlock {
             });
         } else {
             KeyguardManager k = (KeyguardManager) a.getSystemService(Context.KEYGUARD_SERVICE);
-            Intent i = k.createConfirmDeviceCredentialIntent("Unlock your downloads", "Movinite is offline. Confirm it's you.");
+            Intent i = k.createConfirmDeviceCredentialIntent("Unlock your downloads", "MOXMUS is offline. Confirm it's you.");
             if (i == null) { cb.done(false, "no_device_lock"); return; }
             pendingConfirm = cb;
             a.startActivityForResult(i, REQ_CONFIRM);
@@ -222,7 +222,7 @@ final class Unlock {
         TextView err = new TextView(a);
         err.setTextColor(0xffe5534b);
         box.addView(t); box.addView(p1); box.addView(p2); box.addView(err);
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Set a Movinite PIN").setView(box)
+        AlertDialog d = new AlertDialog.Builder(a).setTitle("Set a MOXMUS PIN").setView(box)
             .setPositiveButton("Save", null).setNegativeButton("Cancel", (x, w) -> cb.done(false, "cancelled"))
             .setOnCancelListener(x -> cb.done(false, "cancelled")).create();
         d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -240,13 +240,13 @@ final class Unlock {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (20 * a.getResources().getDisplayMetrics().density);
         box.setPadding(pad, pad / 2, pad, 0);
-        EditText p = pinField(a, "Movinite PIN");
+        EditText p = pinField(a, "MOXMUS PIN");
         TextView err = new TextView(a);
         err.setTextColor(0xffe5534b);
         int f = pinFails(a);
         if (f > 0) err.setText((10 - f) + " tries left before your downloads are removed.");
         box.addView(p); box.addView(err);
-        AlertDialog d = new AlertDialog.Builder(a).setTitle("Enter your Movinite PIN").setView(box)
+        AlertDialog d = new AlertDialog.Builder(a).setTitle("Enter your MOXMUS PIN").setView(box)
             .setPositiveButton("Unlock", null).setNegativeButton("Cancel", (x, w) -> cb.done(false, "cancelled"))
             .setOnCancelListener(x -> cb.done(false, "cancelled")).create();
         d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {

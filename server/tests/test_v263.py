@@ -76,8 +76,8 @@ except Exception as e:
     check(False, "playback_info mkv check raised: %s" % e)
 
 print("device name and session token")
-check(auth._device_name("Movinite-Roku/0.1 (Roku 3500X; 14.1)") == "Movinite app (Roku)",
-      "Movinite-Roku UA is labeled Movinite app (Roku)")
+check(auth._device_name("Movinite-Roku/0.1 (Roku 3500X; 14.1)") == "MOXMUS app (Roku)",
+      "Movinite-Roku UA is labeled MOXMUS app (Roku)")
 check(auth._device_name("Roku/DVP-14.1") == "Roku", "plain Roku UA is labeled Roku")
 check("Android" not in auth._device_name("Movinite-Roku/0.1"), "Roku is not labeled Android")
 
@@ -129,7 +129,7 @@ print("Roku channel files")
 roku = REPO / "roku"
 check((roku / "manifest").is_file(), "roku/manifest exists")
 man = (roku / "manifest").read_text()
-check("title=Movinite" in man, "manifest title is Movinite")
+check("title=MOXMUS" in man, "manifest title is MOXMUS")
 check("mm_icon_focus_hd=" in man and "splash_screen" in man, "manifest has icon and splash")
 check((roku / "source/main.brs").is_file(), "source/main.brs exists")
 check((roku / "components/MainScene.xml").is_file(), "MainScene exists")

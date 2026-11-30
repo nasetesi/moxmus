@@ -1,4 +1,4 @@
-"""1.5.0 static checks: Movinite name, purple theme (WCAG AA), icons + manifest, rotate-to-full-screen (web + Android)."""
+"""1.5.0 static checks: MOXMUS name, purple theme (WCAG AA), icons + manifest, rotate-to-full-screen (web + Android)."""
 import os, re, json, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, ".."); S = os.path.join(ROOT, "app", "static")
 rd = lambda *p: open(os.path.join(*p), encoding="utf-8").read()
@@ -18,16 +18,16 @@ def ratio(a, b):
     la, lb = sorted([lum(a), lum(b)], reverse=True); return (la + 0.05) / (lb + 0.05)
 check(tuple(int(x) for x in re.search(r'"([0-9.]+)"', ver).group(1).split(".")) >= (1, 5), "version (1, 5) or later (numeric; 1.6 > 1.5.5)")
 # ---- name
-check("<title>Movinite</title>" in html and 'name="application-name" content="Movinite"' in html, "page title + application-name Movinite")
-check('src="/static/logo-bar.png" alt="Movinite"' in html and 'src="/static/logo-full.png" alt="Movinite"' in js and 'class="top-brand"' in html, "official logo: compact in the menu / phone top bar, full on the sign-in page")
+check("<title>MOXMUS</title>" in html and 'name="application-name" content="MOXMUS"' in html, "page title + application-name MOXMUS")
+check('src="/static/logo-bar.png" alt="MOXMUS"' in html and 'src="/static/logo-full.png?v=mx1" alt="MOXMUS"' in js and 'class="top-brand"' in html, "official logo: compact in the menu / phone top bar, full on the sign-in page")
 from PIL import Image
 for f, mx in [("logo-full.png", 260000), ("logo-bar.png", 80000), ("logo-mark.png", 80000)]:
     p = os.path.join(S, f); im = Image.open(p)
     check(im.mode in ("RGBA", "P") and os.path.getsize(p) < mx, "%s: transparent background, %d KB" % (f, os.path.getsize(p) // 1024))
 check(Image.open(os.path.join(S, "logo-bar.png")).height >= 90, "top-bar logo sharp at 3x (30 px tall)")
-check("Movinite" in srv and 'title="Movinite"' in srv, "API title / start log say Movinite")
+check("MOXMUS" in srv and 'title="MOXMUS"' in srv, "API title / start log say MOXMUS")
 check("Media Server" not in html and not re.search(r'["`>]Media Server', js), "no visible 'Media Server' left in the web app")
-check("Movinite" in inst and "Movinite" in upd, "install.sh / update.sh messages say Movinite")
+check("MOXMUS" in inst and "MOXMUS" in upd, "install.sh / update.sh messages say MOXMUS")
 check('APP_NAME="media-server"' in inst and "/opt/media-server" in inst and 'SVC_USER="media-server"' in inst, "internal names (service, folder) unchanged")
 # ---- purple + contrast
 root = css.split(":root", 1)[1].split("}", 1)[0]
@@ -56,7 +56,7 @@ check(max(p[0] + p[1] + p[2] for p in px) < 200, "maskable icon: the M stays ins
 for f in ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]:
     p = os.path.join(S, f); check(os.path.exists(p) and open(p, "rb").read(8) == b"\x89PNG\r\n\x1a\n", "icon " + f)
 m = json.loads(rd(S, "manifest.webmanifest"))
-check(m.get("name") == "Movinite" and m.get("theme_color", "").lower() == "#0b0612" and any(i.get("purpose") == "maskable" for i in m["icons"]), "manifest: Movinite, purple, maskable icon")
+check(m.get("name") == "MOXMUS" and m.get("theme_color", "").lower() == "#0b0612" and any(i.get("purpose") == "maskable" for i in m["icons"]), "manifest: MOXMUS, purple, maskable icon")
 check('rel="manifest"' in html and 'rel="icon"' in html and "apple-touch-icon" in html and 'name="theme-color" content="#0b0612"' in html, "index.html links manifest/icons + theme colour")
 check("application/manifest+json" in srv, "manifest served with its MIME type")
 # ---- rotate to full screen
@@ -76,10 +76,10 @@ if os.path.isdir(A):
     R = os.path.join(A, "app", "src", "main"); g = rd(A, "app", "build.gradle"); ma = rd(R, "java", "com", "tukuia", "mediaserver", "MainActivity.java")
     _vc = re.search(r"versionCode (\d+)", g); _vn = re.search(r"versionName '1\.(\d+)'", g)
     check(_vc and int(_vc.group(1)) >= 5 and _vn and int(_vn.group(1)) >= 4 and "com.tukuia.mediaserver" in g, "Android: 1.4+ (code %s), same package" % (_vc and _vc.group(1)))   # 1.5.1: app 1.5 = code 6
-    check('<string name="app_name">Movinite</string>' in rd(R, "res", "values", "strings.xml"), "Android: app name Movinite")
+    check('<string name="app_name">MOXMUS</string>' in rd(R, "res", "values", "strings.xml"), "Android: app name MOXMUS")
     check("#9637FA" in rd(R, "res", "values", "colors.xml") and os.path.exists(os.path.join(R, "res", "drawable-nodpi", "logo.png")) and not os.path.exists(os.path.join(R, "res", "drawable", "logo.xml")), "Android: logo purple + the official M mark (no wording)")
     for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
         check(all(os.path.exists(os.path.join(R, "res", "mipmap-" + d, f)) for f in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png", "ic_launcher_monochrome.png"]), "Android: launcher icons for " + d)
     check("SCREEN_ORIENTATION_FULL_SENSOR" in ma and "onConfigurationChanged" in ma and "public void player(boolean open)" in ma, "Android: follows rotation while the player is open, immersive sideways")
-    check("movinite-android-v" in rd(A, "build-apk.sh"), "Android: APK named movinite-android-v*.apk")
+    check("moxmus-android-v" in rd(A, "build-apk.sh"), "Android: APK named moxmus-android-v*.apk")
 print("\n%s (%d failed)" % ("PASS" if not fails else "FAIL", fails)); sys.exit(1 if fails else 0)

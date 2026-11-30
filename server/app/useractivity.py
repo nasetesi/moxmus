@@ -28,7 +28,7 @@ KINDS = {
     "downloads": ("device_registered", "device_revoked", "download_requested", "download_ready", "download_started",
                   "download_complete", "download_deleted", "download_revoked", "download_failed"),
     "server": ("library_added", "library_removed", "scan_started", "settings_changed", "server_started"),
-    # 2.7: sharing with other Movinite servers
+    # 2.7: sharing with other MOXMUS servers
     "shared": ("share_code", "share_invite", "share_pair", "share_accept", "share_play", "share_stop", "share_remove",
                "share_revoked", "share_left", "share_blocked", "share_edit"),
 }

@@ -1,4 +1,4 @@
-"""2.7.6: admin alerts for the Movinite Settings phone app, self-hosted (no Google account needed).
+"""2.7.6: admin alerts for the MOXMUS Settings phone app, self-hosted (no Google account needed).
 
     events  -> data/push-events.jsonl: one JSON object per line with a rising integer `id` (the cursor). The last
                MAX_EVENTS are kept. The phone asks "what happened since cursor N" (poll) or holds a connection open (SSE).
@@ -28,7 +28,7 @@ KINDS = {
     "share_request": "Another server joined a share, or an invite for one was used",
     "user_signup": "A new person joined from an invite",
     "disk_low": "Free space on the data disk is low",
-    "update_available": "A newer Movinite is available",
+    "update_available": "A newer MOXMUS is available",
     "server_started": "This server (re)started",
 }
 SEVERITY = {"peer_down": "warn", "transcode_failed": "warn", "playback_problem": "info", "share_request": "info",
@@ -371,7 +371,7 @@ def check_update():
         except ValueError:
             return ()
     if tup(ver) and tup(ver) > tup(__version__):
-        emit("update_available", "Movinite %s is available" % ver[:20], "This server runs %s" % __version__,
+        emit("update_available", "MOXMUS %s is available" % ver[:20], "This server runs %s" % __version__,
              {"version": ver[:20]}, key=ver)
 
 

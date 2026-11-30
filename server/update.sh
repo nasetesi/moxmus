@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# update.sh -- apply a new Movinite (media-server) release to a server that ALREADY has it installed.
+# update.sh -- apply a new MOXMUS (media-server) release to a server that ALREADY has it installed.
 #
 #     cd /opt/media-server
 #     sudo bash update.sh /path/to/media-server-ver1.1.tar.gz     # apply an update
@@ -141,11 +141,11 @@ restart_and_check() {
     "$SYSTEMCTL" restart "$APP_NAME"
     if out="$(health_wait)"; then
       served="$(echo "$out" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("version",""))' 2>/dev/null)"
-      echo "    Movinite is up: $out"
+      echo "    MOXMUS is up: $out"
       [ -z "$want" ] || [ "$served" = "$want" ] || { echo "    serving v$served but v$want is on disk"; return 1; }
       return 0
     fi
-    echo "    Movinite did not answer within 30 s.  journalctl -u ${APP_NAME} -e"
+    echo "    MOXMUS did not answer within 30 s.  journalctl -u ${APP_NAME} -e"
     return 1
   fi
   echo "    (no systemd service here -- start it by hand: .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8099)"

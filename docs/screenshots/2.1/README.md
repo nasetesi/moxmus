@@ -1,4 +1,4 @@
-# Movinite 2.1 preview screenshots
+# MOXMUS 2.1 preview screenshots
 
 Isolated preview only (fake login `admin` / TestPass14!). 1920×1080. Not taken from the production servers.
 

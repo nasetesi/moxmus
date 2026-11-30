@@ -100,6 +100,11 @@ def main():
     server.person_photo(pid, u=U)
     check(mock_tmdb.stats["images"] - imgs0 == 1, "downloaded once, then cached")
     nophoto = [p for p in d["cast"] if not p["has_photo"]][0]["id"]
+    # The mock gives this actor a photo in other movies (1002, 5002, ...). People rows are shared, so a
+    # credits write for one of those, finishing late on a slow runner, put the photo back and this
+    # check then saw 200 instead of 404. Pin the row to "no photo" right before asking.
+    with db.tx() as c:
+        c.execute("UPDATE people SET profile_path=NULL, photo=NULL WHERE id=?", (nophoto,))
     try:
         server.person_photo(nophoto, u=U); check(False, "404")
     except HTTPException as e:

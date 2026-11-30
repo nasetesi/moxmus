@@ -1,4 +1,4 @@
-"""2.1: library sharing between Movinite servers (federation).
+"""2.1: library sharing between MOXMUS servers (federation).
 
 Pairing uses a one-time share code (or link). After that, every server-to-server
 call is an Ed25519-signed HTTP request using this server's identity key
@@ -107,9 +107,9 @@ def server_name() -> str:
     if n:
         return n[:80]
     try:
-        return (os.uname().nodename or "Movinite")[:80]
+        return (os.uname().nodename or "MOXMUS")[:80]
     except Exception:
-        return "Movinite"
+        return "MOXMUS"
 
 
 def pubkey_b64() -> str:
@@ -302,7 +302,7 @@ def _server_id_from_pub(pub_b64: str) -> str:
 
 
 class FedError(HTTPException):
-    """An error answer from another Movinite server. .code is its machine-readable reason, if it sent one."""
+    """An error answer from another MOXMUS server. .code is its machine-readable reason, if it sent one."""
 
     def __init__(self, status_code, detail, code=None):
         super().__init__(status_code, detail)
@@ -310,7 +310,7 @@ class FedError(HTTPException):
 
 
 def call(url_base, method, path, query="", obj=None, timeout=20, extra_headers=None, meta=None):
-    """Signed HTTP call to another Movinite server. Returns (status, parsed json or bytes, headers)."""
+    """Signed HTTP call to another MOXMUS server. Returns (status, parsed json or bytes, headers)."""
     body = b""
     if obj is not None:
         body = json.dumps(obj).encode()

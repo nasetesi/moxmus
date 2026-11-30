@@ -18,7 +18,14 @@ from fastapi import HTTPException, Request
 from . import config, db
 
 COOKIE = "ms_session"
-SETTINGS_DEVICE = "Movinite Settings"      # 2.7.6: sessions made by the hand-off for the Settings app carry this device name
+SETTINGS_DEVICE = "MOXMUS Settings"
+SETTINGS_DEVICE_OLD = "Movinite Settings"   # 2.8.5: sessions made before the rename keep working
+
+
+def is_settings_device(name):
+    n = name or ""
+    return n.startswith(SETTINGS_DEVICE) or n.startswith(SETTINGS_DEVICE_OLD)
+      # 2.7.6: sessions made by the hand-off for the Settings app carry this device name
 ROLES = ("admin", "download", "view")
 ROLE_LABEL = {"admin": "Admin", "download": "Viewer + Downloads", "view": "Viewer"}
 
@@ -90,17 +97,17 @@ def _device_name(ua):
     app = "MediaServerAndroid" in ua or "MoviniteAndroid" in ua or ("; wv)" in ua and "Android" in ua)
     roku_app = "Movinite-Roku" in ua or "MoviniteRoku" in ua
     if roku_app:
-        os_ = "Movinite app (Roku)"
-    elif "Roku" in ua and "Movinite" in ua:
-        os_ = "Movinite app (Roku)"
+        os_ = "MOXMUS app (Roku)"
+    elif "Roku" in ua and ("Movinite" in ua or "MOXMUS" in ua):
+        os_ = "MOXMUS app (Roku)"
     elif "Roku" in ua:
         os_ = "Roku"
     elif tv and app:
-        os_ = "Movinite app (TV)"
+        os_ = "MOXMUS app (TV)"
     elif tv:
         os_ = "Android TV"
     elif app:
-        os_ = "Movinite app (Android)"
+        os_ = "MOXMUS app (Android)"
     elif "Android" in ua:
         os_ = "Android"
     elif "iPhone" in ua or "iPad" in ua:
@@ -141,7 +148,7 @@ def new_session(user_id, ip=None, ua=None) -> str:
 
 
 def new_device_session(user_id, device_name, ip=None, ua=None) -> str:
-    """2.7.6: a long-lived, revocable session for the Movinite Settings app (listed with the user's devices; it slides
+    """2.7.6: a long-lived, revocable session for the MOXMUS Settings app (listed with the user's devices; it slides
     forward on use for config.DEVICE_TOKEN_DAYS). Same kind of token as any other session, so every API accepts it as
     `Authorization: Bearer <token>`."""
     tok = secrets.token_urlsafe(32)
@@ -207,7 +214,7 @@ def user_from_token(tok, ip=None, ua=None):
         try:
             with db.tx() as c:
                 # 2.0.2: stay signed in — slide the expiry forward on use (SESSION_DAYS from last activity)
-                days = config.DEVICE_TOKEN_DAYS if (u.get("s_dev") or "").startswith(SETTINGS_DEVICE) else config.SESSION_DAYS
+                days = config.DEVICE_TOKEN_DAYS if is_settings_device(u.get("s_dev")) else config.SESSION_DAYS
                 c.execute(
                     "UPDATE sessions SET last_seen=?, expires_at=?, ip=COALESCE(?, ip) WHERE token=?",
                     (int(now), int(now) + days * 86400, ip, th),
@@ -313,7 +320,7 @@ def list_sessions(user_id, current_sid=None):
                      "expires_at>? ORDER BY COALESCE(last_seen, created_at) DESC", (user_id, int(time.time()))):
         sid = r["token"][:16]
         out.append({"id": sid, "device": r.get("device") or _device_name(r.get("ua")), "ip": r.get("ip"),
-                    "kind": "settings_app" if (r.get("device") or "").startswith(SETTINGS_DEVICE) else "session",
+                    "kind": "settings_app" if is_settings_device(r.get("device")) else "session",
                     "created_at": r["created_at"], "last_seen": r.get("last_seen") or r["created_at"],
                     "expires_at": r["expires_at"], "current": sid == current_sid})
     return out

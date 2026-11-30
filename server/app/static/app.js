@@ -1,4 +1,4 @@
-/* Movinite UI (the media-server app) -- vanilla JS single page app */
+/* MOXMUS UI (the media-server app) -- vanilla JS single page app */
 (function () {
 "use strict";
 const $ = (s, el) => (el || document).querySelector(s);
@@ -275,7 +275,7 @@ async function fillRecentServers(el) {
   for (const s of others) {
     const j = await probeServer(s.url);
     if (!j) continue;
-    const label = (j.name || "Movinite") + (j.version ? " · v" + j.version : "");
+    const label = (j.name || "MOXMUS") + (j.version ? " · v" + j.version : "");
     rememberServer(s.url, label);
     const b = el.querySelector(`.pair-srv[data-url="${CSS.escape(s.url)}"]`);
     if (b) b.textContent = label;
@@ -295,7 +295,7 @@ function showLogin() {
 function showPasswordLogin(opts) {
   opts = opts || {};
   stopPairPoll();
-  showAuth(`<form class="auth-box" id="loginf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+  showAuth(`<form class="auth-box" id="loginf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
     <div class="muted">${opts.note || "Sign in to continue"}</div>
     <label>Username</label><input type="text" id="lu" autocomplete="username" autofocus>
     <label>Password</label><input type="password" id="lp" autocomplete="current-password">
@@ -318,7 +318,7 @@ function showPasswordLogin(opts) {
   focusAuth();
 }
 // ---- 2.7: forgot password / reset
-function authBrand() { return `<h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>`; }
+function authBrand() { return `<h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>`; }
 async function showForgot() {
   stopPairPoll();
   let mode = "ask_admin";
@@ -389,9 +389,9 @@ async function showReset(value, fromCode) {
 
 function showTvPairLogin() {
   showAuth(`<div class="auth-box auth-tv-pair" id="pairf">
-    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
     <h2 class="auth-h">Sign in with your phone</h2>
-    <p class="muted pair-lead">On a phone that's already signed in, open Movinite and scan this code — or visit the address below and enter the letters.</p>
+    <p class="muted pair-lead">On a phone that's already signed in, open MOXMUS and scan this code — or visit the address below and enter the letters.</p>
     <div class="pair-row">
       <div class="pair-qr" id="pair-qr" aria-hidden="true"></div>
       <div class="pair-side">
@@ -483,7 +483,7 @@ function tickPairPoll(gen) {
 function showPairCodeEntry() {
   stopPairPoll();
   showAuth(`<div class="auth-box" id="pair-entry">
-    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
     <h2 class="auth-h">Approve a TV</h2>
     <p class="muted">Enter the code shown on the television.</p>
     <label>Code</label><input type="text" id="pair-in" maxlength="8" autocomplete="off" autocapitalize="characters" autofocus>
@@ -514,7 +514,7 @@ async function showPairApprove(code) {
   try { info = await api("/api/pair/info?code=" + enc(code), { noAuthRedirect: true }); }
   catch (e) {
     showAuth(`<div class="auth-box" id="pair-bad">
-      <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+      <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
       <h2 class="auth-h">Can't approve this TV</h2>
       <p class="err">${esc(e.message || "That code is not valid or has expired")}</p>
       <button type="button" class="btn" id="pair-home" tabindex="0">Back</button>
@@ -525,7 +525,7 @@ async function showPairApprove(code) {
   }
   const device = info.device || "A television";
   showAuth(`<div class="auth-box auth-pair-ok" id="pair-ok">
-    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+    <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
     <h2 class="auth-h">Approve this TV?</h2>
     <p class="pair-device">You're about to sign <b>${esc(ME.username)}</b> in on:</p>
     <p class="pair-device-name" id="pair-device">${esc(device)}</p>
@@ -541,7 +541,7 @@ async function showPairApprove(code) {
     try {
       await api("/api/pair/approve", { method: "POST", body: { code }, noAuthRedirect: true });
       showAuth(`<div class="auth-box" id="pair-done">
-        <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+        <h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
         <h2 class="auth-h">You're signed in on the TV</h2>
         <p class="muted">${esc(device)} should open the library in a moment.</p>
         <button type="button" class="btn" id="pair-home" tabindex="0">Continue on this device</button>
@@ -561,7 +561,7 @@ async function showPairApprove(code) {
   focusAuth();
 }
 function showSetup() {
-  showAuth(`<form class="auth-box" id="setupf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1><h2 class="auth-h">Welcome</h2><div class="muted">Create the administrator account.</div>
+  showAuth(`<form class="auth-box" id="setupf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1><h2 class="auth-h">Welcome</h2><div class="muted">Create the administrator account.</div>
     <label>Username</label><input type="text" id="su" value="admin">
     <label>Password (8+ characters)</label><input type="password" id="sp" autocomplete="new-password">
     <label>Repeat password</label><input type="password" id="sp2" autocomplete="new-password">
@@ -874,7 +874,7 @@ async function boot() {
     ME = await api("/api/me", { noAuthRedirect: true });
   } catch (e) { showLogin(); return; }
   stopPairPoll();
-  rememberServer(location.origin, "Movinite" + (ME.version ? " · v" + ME.version : ""));
+  rememberServer(location.origin, "MOXMUS" + (ME.version ? " · v" + ME.version : ""));
   hideAuth(); $("#shell").classList.remove("hidden");
   $("#whoami").textContent = ME.username; $("#ver").textContent = "v" + ME.version;
   syncTopH();
@@ -990,7 +990,7 @@ const MOB = (() => {
     const ini = (ME.username || "?").trim().charAt(0).toUpperCase() || "?";
     av.textContent = ini; $("#acct-ini").textContent = ini;
     $("#acct-name").textContent = ME.username; $("#acct-role").textContent = ME.is_admin ? "Administrator" : "User";
-    $("#acct-ver").textContent = "Movinite v" + ME.version;
+    $("#acct-ver").textContent = "MOXMUS v" + ME.version;
     $("#acct-settings").hidden = !ME.is_admin;
     $("#tab-set-l").textContent = ME.is_admin ? "Settings" : "Account";
     OFF.applyTabs();   // 2.0: in the Android app (with the download role) Downloads replaces My List in the tab bar
@@ -2339,9 +2339,9 @@ async function viewMyList() {
 // no bridge, so nothing here shows there: the bottom tabs, detail pages and menus stay as they were.
 const ICO_DL = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11.5M7 10.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`;
 const ICO_MYLIST = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21l-6.5-4.5L5.5 21V4.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>`;
-const DL_HELP = `<p><b>Downloads stay inside the Movinite app.</b> Films are saved encrypted in the app's own storage and only play in the app's player, with no internet needed.</p>
+const DL_HELP = `<p><b>Downloads stay inside the MOXMUS app.</b> Films are saved encrypted in the app's own storage and only play in the app's player, with no internet needed.</p>
   <p><b>Each download has a licence</b> from your server that lasts <span class="dl-days">30</span> days. It renews by itself whenever the app reaches the server. If a title is taken off the server, your access changes, or this device is removed, the download is deleted the next time the app connects.</p>
-  <p><b>Signing in offline</b> uses your phone's fingerprint, face or screen lock (or a Movinite PIN you set here). If the app hasn't reached the server for 30 days, it signs you out and removes the downloads.</p>
+  <p><b>Signing in offline</b> uses your phone's fingerprint, face or screen lock (or a MOXMUS PIN you set here). If the app hasn't reached the server for 30 days, it signs you out and removes the downloads.</p>
   <p class="dl-warn"><b>This isn't studio-grade protection.</b> It stops casual copying and lets the server owner take downloads back, but someone with a rooted phone and enough know-how could still get at a file. It's meant for family and friends, not for protecting a film studio's rights.</p>`;
 const OFF = (() => {
   const B = () => window.MSAndroid;
@@ -2447,7 +2447,7 @@ async function downloadDialog(it) {
 // the Downloads tab (in the app): storage and quota, then Downloading / Ready / Needs attention
 let DL_USAGE = null;
 async function viewDownloads() {
-  if (!OFF.native()) { $("#view").innerHTML = `<h2 class="pg-h">Downloads</h2><div class="empty">Downloads work in the Movinite Android app. <a href="#/mylist">My List</a></div>`; return; }
+  if (!OFF.native()) { $("#view").innerHTML = `<h2 class="pg-h">Downloads</h2><div class="empty">Downloads work in the MOXMUS Android app. <a href="#/mylist">My List</a></div>`; return; }
   if (!ME.can_download) { $("#view").innerHTML = `<h2 class="pg-h">Downloads</h2><div class="empty">Downloading needs the <b>Viewer + Downloads</b> role. Ask the server's admin.</div>`; return; }
   drawDownloads();
   try { DL_USAGE = (await api("/api/devices")).usage; drawDownloads(); } catch (e) { /* quota line stays empty */ }
@@ -2487,7 +2487,7 @@ function drawDownloads() {
   const pctUsed = total ? Math.min(100, 100 * used / total) : 0, pctOther = total ? Math.min(100 - pctUsed, 100 * (total - free - used) / total) : 0;
   let html = `<div class="dl-head"><h2 class="pg-h">Downloads</h2><button class="iconbtn" id="dl-set" title="Download settings" aria-label="Download settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 2.8l1.6 2.3 2.7-.7.7 2.7 2.3 1.6-1.2 2.5 1.2 2.5-2.3 1.6-.7 2.7-2.7-.7L12 21.2l-1.6-2.3-2.7.7-.7-2.7-2.3-1.6L5.9 12 4.7 9.5 7 7.9l.7-2.7 2.7.7z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button></div>
     <div class="dl-store"><div class="dl-bar"><div class="mv" style="width:${pctUsed}%"></div><div class="ot" style="width:${pctOther}%"></div></div>
-      <div class="dl-store-l"><span><i class="k mv"></i>Movinite ${fmtSize(used) || "0 B"}</span><span><i class="k fr"></i>${fmtSize(free) || "?"} free</span>${DL_USAGE ? `<span class="dl-quota">${esc(dlUsageLine(DL_USAGE))}</span>` : ""}</div></div>`;
+      <div class="dl-store-l"><span><i class="k mv"></i>MOXMUS ${fmtSize(used) || "0 B"}</span><span><i class="k fr"></i>${fmtSize(free) || "?"} free</span>${DL_USAGE ? `<span class="dl-quota">${esc(dlUsageLine(DL_USAGE))}</span>` : ""}</div></div>`;
   if (going.length) html += `<h3 class="dl-sec">Downloading <span class="muted">${going.length}</span></h3><div class="dl-list">${going.map(dlCard).join("")}</div>`;
   if (ready.length) html += `<h3 class="dl-sec">Ready to watch offline <span class="muted">${ready.length}</span></h3><div class="dl-list">${ready.map(dlCard).join("")}</div>`;
   if (bad.length) html += `<h3 class="dl-sec">Needs attention <span class="muted">${bad.length}</span></h3><div class="dl-list">${bad.map(dlCard).join("")}</div>`;
@@ -2521,19 +2521,19 @@ function dlMore(d) {
 }
 function downloadSettings(caps) {
   const sw = (id, on, title, hint) => `<label class="aw-row" for="${id}"><span class="sw"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></span><span class="aw-txt"><b>${title}</b><span class="aw-hint">${hint}</span></span></label>`;
-  const lockTxt = { biometric: "Fingerprint or face unlock", device: "Your phone's screen lock (PIN, pattern or password)", pin: "A Movinite PIN", none: "Nothing yet" }[caps.lock || "none"];
+  const lockTxt = { biometric: "Fingerprint or face unlock", device: "Your phone's screen lock (PIN, pattern or password)", pin: "A MOXMUS PIN", none: "Nothing yet" }[caps.lock || "none"];
   modal(`<h2>Download settings</h2>
     ${sw("ds-wifi", caps.wifi_only !== false, "Wi-Fi only", "Don't use mobile data for downloads.")}
     <div class="form"><label for="ds-q">Quality</label><select id="ds-q">${[["ask", "Ask each time (720p suggested)"], ["720p", "Always 720p"], ["1080p", "Always 1080p"]].map(([k, n]) => `<option value="${k}" ${(caps.quality || "ask") === k ? "selected" : ""}>${n}</option>`).join("")}</select>
     ${caps.external_available ? `<label for="ds-loc">Save downloads on</label><select id="ds-loc"><option value="internal" ${caps.storage !== "external" ? "selected" : ""}>This device</option><option value="external" ${caps.storage === "external" ? "selected" : ""}>SD card</option></select>` : ""}</div>
     <h3>Offline sign-in</h3><p class="help">When there's no connection, the app opens your downloads after you unlock with: <b>${esc(lockTxt)}</b>.</p>
-    ${sw("ds-pin", !!caps.pin, "Movinite PIN", caps.device_secure ? "Ask for a separate 6-digit PIN too." : "Your phone has no screen lock, so set a PIN to protect offline sign-in.")}
+    ${sw("ds-pin", !!caps.pin, "MOXMUS PIN", caps.device_secure ? "Ask for a separate 6-digit PIN too." : "Your phone has no screen lock, so set a PIN to protect offline sign-in.")}
     <div class="modal-actions"><button class="btn danger" id="ds-all">Delete all downloads</button><button class="btn" id="ds-ok">Done</button></div>`, () => {
     const set = (k, val) => OFF.call("setting", { key: k, value: val }).catch(e => toast(e.message, true));
     $("#ds-wifi").onchange = (e) => set("wifi_only", e.target.checked);
     $("#ds-q").onchange = (e) => set("quality", e.target.value);
     if ($("#ds-loc")) $("#ds-loc").onchange = (e) => set("storage", e.target.value);
-    $("#ds-pin").onchange = async (e) => { try { await OFF.call(e.target.checked ? "setupPin" : "clearPin", {}, 300000); toast(e.target.checked ? "Movinite PIN set" : "Movinite PIN removed"); } catch (er) { e.target.checked = !e.target.checked; if (er.message !== "cancelled") toast(er.message, true); } };
+    $("#ds-pin").onchange = async (e) => { try { await OFF.call(e.target.checked ? "setupPin" : "clearPin", {}, 300000); toast(e.target.checked ? "MOXMUS PIN set" : "MOXMUS PIN removed"); } catch (er) { e.target.checked = !e.target.checked; if (er.message !== "cancelled") toast(er.message, true); } };
     $("#ds-all").onclick = async () => { if (!confirm("Delete every download on this device?")) return; try { await OFF.call("deleteAll", {}); closeModal(); toast("All downloads deleted"); drawDownloads(); } catch (e) { toast(e.message, true); } };
     $("#ds-ok").onclick = () => { closeModal(); drawDownloads(); };
   });
@@ -2552,10 +2552,10 @@ async function accountDownloads(v) {
   if (!d.can_download && !d.devices.length) return;
   const box = document.createElement("div");
   box.innerHTML = `<div class="panel dl-acct" style="max-width:760px"><h3 style="margin-top:0">Devices &amp; downloads</h3>
-    <p class="help">Phones and tablets with the Movinite app that can keep films for offline viewing. ${esc(dlUsageLine(d.usage))}${d.usage.devices_max != null ? ` · ${d.usage.devices} of ${d.usage.devices_max} devices` : ""}.</p>
+    <p class="help">Phones and tablets with the MOXMUS app that can keep films for offline viewing. ${esc(dlUsageLine(d.usage))}${d.usage.devices_max != null ? ` · ${d.usage.devices} of ${d.usage.devices_max} devices` : ""}.</p>
     ${d.devices.length ? d.devices.map(dv => `<div class="dl-dev"><div class="row-head"><div><b>${esc(dv.name || "Android device")}</b> <span class="muted">· set up ${fmtWhen(dv.created_at)} · last sync ${ago(dv.last_sync)}</span></div>
       <button class="btn danger small" data-rmdev="${dv.id}">Remove device</button></div>${dlGrantRows(dv.grants, false)}</div>`).join("")
-      : `<div class="muted">No devices yet. Sign in to the Movinite Android app and tap Download on a film.</div>`}
+      : `<div class="muted">No devices yet. Sign in to the MOXMUS Android app and tap Download on a film.</div>`}
     <p class="help">Removing a download frees your quota; the app deletes the file the next time it connects. Removing a device deletes all of its downloads and signs it out of offline mode.</p>
     <details class="dl-help"><summary>How downloads work</summary>${DL_HELP.replace('<span class="dl-days">30</span>', d.days || 30)}</details></div>`;
   v.appendChild(box);
@@ -2571,7 +2571,7 @@ async function viewOfflineAdmin(v, html) {
   const num = (id, val, lbl, hint, step) => `<label for="${id}">${lbl}</label><div><input type="number" id="${id}" value="${val}" min="0" step="${step || 1}" style="max-width:120px"> <span class="help">${hint}</span></div>`;
   const lim = (u) => u.role === "admin" ? `<span class="muted">unlimited (admin)</span>` : `${u.usage.titles}${u.limits.titles != null ? " / " + u.limits.titles : ""} titles · ${fmtSize(u.usage.bytes) || "0 B"}${u.limits.gb != null ? " / " + u.limits.gb + " GB" : ""} · ${u.usage.devices}${u.limits.devices != null ? " / " + u.limits.devices : ""} devices`;
   html += `<div class="panel" style="max-width:760px"><h3 style="margin-top:0">Offline downloads</h3>
-    <p class="help" style="margin-top:0">People with the <b>Viewer + Downloads</b> role (and admins) can download films in the Movinite Android app to watch without internet. Downloads are encrypted in the app and carry a licence that renews whenever the app connects; you can take them back here at any time. This is trust-based protection for family and friends, not studio-grade DRM.</p>
+    <p class="help" style="margin-top:0">People with the <b>Viewer + Downloads</b> role (and admins) can download films in the MOXMUS Android app to watch without internet. Downloads are encrypted in the app and carry a licence that renews whenever the app connects; you can take them back here at any time. This is trust-based protection for family and friends, not studio-grade DRM.</p>
     <label class="aw-row" for="of-on"><span class="sw"><input type="checkbox" id="of-on" ${s.enabled ? "checked" : ""}><i></i></span><span class="aw-txt"><b>Allow downloads</b><span class="aw-hint">Turning this off removes every download the next time each phone connects.</span></span></label>
     <div class="form of-form">
       ${num("of-titles", s.titles, "Titles per user", "0 = unlimited")}
@@ -2645,7 +2645,7 @@ function inviteResultDialog(r, email) {
   modal(`<h2>${sent ? "Invite sent" : "Share this invite"}</h2>
     ${sent ? `<p>Sent to <b>${esc(email)}</b> from ${r.from ? `<b>${esc(r.from_name || "")}</b> &lt;${esc(r.from)}&gt;` : "your email"}. It's in your Sent folder too.</p>`
       : `${r.error ? `<p class="inv-warn">${esc(r.error)}</p>` : r.manual ? `<p class="muted">New link made; nothing was emailed and any earlier link or code for this invite stops working. Send <b>${esc(email)}</b> ${sh ? "the code and link" : "this link"} yourself, or let them scan the code.</p>` : `<p class="muted">Email sending isn't set up, so nothing was emailed. Send <b>${esc(email)}</b> ${sh ? "the code and link" : "this link"} yourself, or let them scan the code.</p>`}`}
-    ${sh ? `<div class="inv-code"><label class="help">${srvOnly ? "Code for their own Movinite server" : "Server code, for someone with their own Movinite server"} (works once, expires ${esc(fmtWhen(sh.expires_at))})</label>
+    ${sh ? `<div class="inv-code"><label class="help">${srvOnly ? "Code for their own MOXMUS server" : "Server code, for someone with their own MOXMUS server"} (works once, expires ${esc(fmtWhen(sh.expires_at))})</label>
       <div class="share-code-big">${esc(sh.code)}</div><div class="help">This server's fingerprint: <code>${esc(sh.fingerprint)}</code>. They should check it matches when they add it.</div>
       <button class="btn small" id="inv-copycode">Copy code</button> <button class="btn ghost small" id="inv-copysh">Copy share link</button></div>` : ""}
     <div class="inv-share"><div class="inv-qr" aria-label="QR code for the link">${window.MSQR ? MSQR.svg(r.link, 200) : ""}</div>
@@ -2670,8 +2670,8 @@ async function inviteDialog(kind0) {
   modal(`<h2>Invite someone</h2>${from}
     <div class="form"><label for="iv-email">Email</label><input type="text" id="iv-email" inputmode="email" autocomplete="off" placeholder="friend@example.com">
     <label>What do they get?</label><div class="inv-kinds">
-      ${kopt("both", "A login or a server code", "One email with both. They use whichever fits: a code for their own Movinite server, or a login here.")}
-      ${kopt("server", "A server code only", "For someone who runs their own Movinite. Their server adds yours with the code. No account here.")}
+      ${kopt("both", "A login or a server code", "One email with both. They use whichever fits: a code for their own MOXMUS server, or a login here.")}
+      ${kopt("server", "A server code only", "For someone who runs their own MOXMUS. Their server adds yours with the code. No account here.")}
       ${kopt("account", "A login only", "They get an account on this server (the way invites always worked).")}</div>
     <div id="iv-acct"><label for="iv-role">Role for the login</label><select id="iv-role"><option value="view">Viewer — watch</option><option value="download">Viewer + Downloads — watch, and download for offline (Android app 2.0)</option></select></div>
     <label>Libraries</label>${libPicker("iv-libs", null)}
@@ -2814,7 +2814,7 @@ async function viewUsers(v, html) {
       <td>${x.last_seen ? esc(ago(x.last_seen)) : `<span class="muted">—</span>`}</td><td>${x.devices}</td>
       <td><div class="row-actions"><button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-dev="${x.id}">Devices</button><a class="btn ghost small" href="#/settings/activity" data-act="${x.id}">Activity</a><button class="btn ghost small" data-pw="${x.id}">Reset password</button>${x.id !== ME.id ? `<button class="btn danger small" data-deluser="${x.id}">Delete</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Pending invites</h3>${pending.length ? `<table class="inv-tbl"><tr><th>Email</th><th>Role</th><th>Libraries</th><th>Sent</th><th>Expires</th><th></th></tr>
-    ${pending.map(i => `<tr><td>${esc(i.email)}${i.kind === "both" ? ` <span class="chip pill" title="One email with a server code and an account link">login + server</span>` : i.kind === "server" ? ` <span class="chip pill" title="A code for their own Movinite server">server code</span>` : ""}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${i.libraries == null ? `<span class="muted">All</span>` : esc(i.library_names.join(", "))}</td>
+    ${pending.map(i => `<tr><td>${esc(i.email)}${i.kind === "both" ? ` <span class="chip pill" title="One email with a server code and an account link">login + server</span>` : i.kind === "server" ? ` <span class="chip pill" title="A code for their own MOXMUS server">server code</span>` : ""}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${i.libraries == null ? `<span class="muted">All</span>` : esc(i.library_names.join(", "))}</td>
       <td>${(i.sent_via === "gmail" || i.sent_via === "email") && i.sent_at ? `Emailed · ${esc(ago(i.sent_at))}` : i.send_error ? `<span class="inv-warn" title="${esc(i.send_error)}">not emailed</span>` : `link only`}</td><td>${esc(inTime(i.expires_at).replace("in ", ""))}</td>
       <td><div class="row-actions"><button class="btn ghost small" data-resend="${i.id}">${ms.ready ? "Resend" : "New link"}</button><button class="btn ghost small" data-newlink="${i.id}">Copy new link</button><button class="btn danger small" data-revoke="${i.id}">Revoke</button></div></td></tr>`).join("")}</table>`
     : `<div class="muted">None. Press <b>Invite by email</b> to add someone; they choose their own username and password.</div>`}
@@ -2852,7 +2852,7 @@ async function viewEmail(v, html, q) {
       <label for="sm-prov">Send with</label><select id="sm-prov"><option value="gmail" ${isG ? "selected" : ""}>Gmail (app password)</option><option value="custom" ${isG ? "" : "selected"}>Other email (SMTP server)</option></select>
       <label for="sm-user" id="sm-user-l">${isG ? "Gmail address" : "Username"}</label><input type="text" id="sm-user" value="${esc(m.user || "")}" placeholder="${isG ? "you@gmail.com" : "you@example.com"}" autocomplete="off" spellcheck="false" inputmode="email">
       <label for="sm-pw" id="sm-pw-l">${isG ? "App password" : "Password"}</label><div><input type="password" id="sm-pw" placeholder="${m.password_saved ? "••••••••  saved — type to replace" : (isG ? "abcd efgh ijkl mnop" : "")}" autocomplete="new-password" spellcheck="false">
-        <div class="help sm-g ${isG ? "" : "hidden"}">Not your normal Gmail password: a 16-letter <b>app password</b>. Turn on <b>2-Step Verification</b>, then create one at <a href="${esc(m.app_password_url)}" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (name it "Movinite"). Spaces are fine. <a href="/static/gmail-setup.html" target="_blank" rel="noopener">Step-by-step guide</a></div></div>
+        <div class="help sm-g ${isG ? "" : "hidden"}">Not your normal Gmail password: a 16-letter <b>app password</b>. Turn on <b>2-Step Verification</b>, then create one at <a href="${esc(m.app_password_url)}" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (name it "MOXMUS"). Spaces are fine. <a href="/static/gmail-setup.html" target="_blank" rel="noopener">Step-by-step guide</a></div></div>
       <label for="sm-name">From name</label><div><input type="text" id="sm-name" value="${esc(m.from_name || m.suggested_from_name || "")}" maxlength="80" placeholder="Your name"><div class="help">Shown as the sender, e.g. <b>${esc(m.from_name || m.suggested_from_name || "Your Name")}</b> &lt;${esc(m.from_addr || (isG ? "you@gmail.com" : "you@example.com"))}&gt;. Use the name on your Google account so people recognise it.</div></div>
       <label for="sm-host" class="sm-c ${isG ? "hidden" : ""}">SMTP server</label><input type="text" id="sm-host" class="sm-c ${isG ? "hidden" : ""}" value="${esc(isG ? "" : m.host || "")}" placeholder="smtp.example.com" spellcheck="false">
       <label for="sm-port" class="sm-c ${isG ? "hidden" : ""}">Port</label><input type="number" id="sm-port" class="sm-c ${isG ? "hidden" : ""}" min="1" max="65535" value="${esc(isG ? 587 : m.port || 587)}" style="max-width:120px">
@@ -2866,7 +2866,7 @@ async function viewEmail(v, html, q) {
   </div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Invite links</h3><div class="form" style="max-width:760px">
     <label for="em-pub">Public address</label><div><input type="text" id="em-pub" value="${esc(s.public_url)}" placeholder="https://movies.example.com"><div class="help">Used in invite links, server-share links, password-reset emails (those are only sent when this is set) and the Connect Gmail redirect. Empty: the address you're using now (<code>${esc(s.effective_base_url)}</code>).</div></div>
-    <label for="em-name">Server name</label><input type="text" id="em-name" value="${esc(s.server_name === "Movinite" ? "" : s.server_name)}" placeholder="Movinite" maxlength="60">
+    <label for="em-name">Server name</label><input type="text" id="em-name" value="${esc((s.server_name === "MOXMUS" || s.server_name === "Movinite") ? "" : s.server_name)}" placeholder="MOXMUS" maxlength="60">
     <label for="em-hcap">Invites per hour</label><input type="number" id="em-hcap" min="1" max="2000" value="${s.hourly_cap}" style="max-width:120px">
     <label for="em-dcap">Invites per day</label><input type="number" id="em-dcap" min="1" max="2000" value="${s.daily_cap}" style="max-width:120px"></div>
     <div class="err" id="em-err"></div><button class="btn" id="em-save">Save</button></div>`;
@@ -2877,20 +2877,20 @@ async function viewEmail(v, html, q) {
   const stChip = st === "connected" ? `<span class="chip ok pill">Connected</span>` : st === "needs_reconnect" ? `<span class="chip warn pill">Needs reconnect</span>` : `<span class="chip pill">Not connected</span>`;
   const credsOk = s.client_id && s.client_secret_saved;
   adv += `<div class="panel gm-panel"><div class="row-head"><h3 style="margin:0">Connect Gmail</h3>${stChip}</div>
-    <p class="help" style="margin-top:6px">Invites go out from your own Gmail, so people see a name they know and replies come straight to you. Movinite can <b>only send</b> email — it can't read, search or delete your mail. Your Google password is never seen by Movinite.</p>
+    <p class="help" style="margin-top:6px">Invites go out from your own Gmail, so people see a name they know and replies come straight to you. MOXMUS can <b>only send</b> email — it can't read, search or delete your mail. Your Google password is never seen by MOXMUS.</p>
     ${st === "connected" ? `<div class="gm-who"><span class="gm-av">${esc((me.display_name || me.email || "?").slice(0, 1).toUpperCase())}</span><div><b>${esc(me.display_name || "")}</b><div class="help">${esc(me.email)} · connected ${esc(fmtWhen(me.connected_at))}${me.last_used ? " · last sent " + esc(ago(me.last_used)) : ""}</div><div class="help">Invites show as from <b>${esc(me.display_name || me.email)}</b> &lt;${esc(me.email)}&gt; (the name on this Google account). Sent: ${me.sent_hour}/${me.hourly_cap} this hour, ${me.sent_day}/${me.daily_cap} today.</div></div></div>
       <div class="gm-actions"><button class="btn ghost" id="gm-test">Send test invite to myself</button><button class="btn ghost" id="gm-re">Reconnect</button><button class="btn danger" id="gm-off">Disconnect Gmail</button></div>`
     : `${st === "needs_reconnect" && me.last_error ? `<p class="inv-warn">${esc(me.last_error)}</p>` : ""}
       <div class="gm-actions"><button class="btn gm-connect" id="gm-connect" ${credsOk ? "" : "disabled"}><span class="g-ic" aria-hidden="true">G</span>Connect Gmail</button>${credsOk ? "" : `<span class="help">Add the Google OAuth client below first.</span>`}</div>`}
     ${!s.redirect_ok && credsOk && st !== "connected" ? `<div class="gm-paste"><b>This page isn't open at an https address</b>, so Google can't send you straight back here.
-      <ol><li>Open Movinite at its public https address, e.g. ${esc(s.public_url || "https://movies.example.com")}, and connect there, <b>or</b></li>
+      <ol><li>Open MOXMUS at its public https address, e.g. ${esc(s.public_url || "https://movies.example.com")}, and connect there, <b>or</b></li>
       <li>Use the copy-paste method: press <b>Connect with copy-paste</b>, sign in with Google, and when the browser ends on a page that can't load (address starting <code>${esc(s.paste_redirect_uri)}</code>), copy that whole address and paste it here.</li></ol>
       <button class="btn ghost" id="gm-pastego">Connect with copy-paste</button>
       <div class="gm-paste-in hidden" id="gm-pastebox"><input type="text" id="gm-pasteurl" placeholder="${esc(s.paste_redirect_uri)}?state=…&code=…"><button class="btn" id="gm-pastesave">Finish connecting</button></div><div class="err" id="gm-pasteerr"></div></div>` : ""}
     ${s.accounts && s.accounts.filter(a => a.user_id !== ME.id).length ? `<div class="help" style="margin-top:10px">Other admins: ${s.accounts.filter(a => a.user_id !== ME.id).map(a => `${esc(a.username)} (${esc(a.email)}, ${esc(a.status)})`).join(" · ")}</div>` : ""}
   </div>`;
   adv += `<div class="panel"><h3 style="margin-top:0">Google OAuth client (for Connect Gmail)</h3>
-    <p class="help" style="margin-top:0">Each Movinite server uses its own free Google Cloud project for now (about 10 minutes, once). Follow <a href="/static/gmail-setup.html" target="_blank" rel="noopener" style="color:var(--acc-text)">the setup guide</a>, then paste the client ID and secret here. The secret is stored encrypted on this server and is never shown again.</p>
+    <p class="help" style="margin-top:0">Each MOXMUS server uses its own free Google Cloud project for now (about 10 minutes, once). Follow <a href="/static/gmail-setup.html" target="_blank" rel="noopener" style="color:var(--acc-text)">the setup guide</a>, then paste the client ID and secret here. The secret is stored encrypted on this server and is never shown again.</p>
     <div class="form" style="max-width:760px"><label for="gm-cid">Client ID</label><input type="text" id="gm-cid" value="${esc(s.client_id)}" placeholder="1234567890-abc….apps.googleusercontent.com" autocomplete="off" spellcheck="false">
     <label for="gm-sec">Client secret</label><input type="password" id="gm-sec" placeholder="${s.client_secret_saved ? "••••••••  saved — type to replace" : "GOCSPX-…"}" autocomplete="new-password" spellcheck="false">
     <label>Redirect URI</label><div class="gm-uri"><code id="gm-uri">${esc(s.redirect_uri)}</code><button class="btn ghost small" data-copy="${esc(s.redirect_uri)}">Copy</button>${s.redirect_ok ? "" : ` <span class="chip warn pill" title="Google only accepts https addresses (or localhost)">not https</span>`}</div>
@@ -2931,7 +2931,7 @@ async function viewEmail(v, html, q) {
   if ($("#gm-pastego")) $("#gm-pastego").onclick = () => go(true);
   if ($("#gm-pastesave")) $("#gm-pastesave").onclick = async () => { try { await api("/api/gmail/paste", { method: "POST", body: { url: $("#gm-pasteurl").value } }); toast("Gmail connected"); route(); } catch (e) { $("#gm-pasteerr").textContent = e.message; } };
   if ($("#gm-test")) $("#gm-test").onclick = async () => { $("#gm-test").disabled = true; try { const r = await api("/api/gmail/test", { method: "POST" }); toast("Test email sent to " + r.to); } catch (e) { toast(e.message, true); } $("#gm-test").disabled = false; };
-  if ($("#gm-off")) $("#gm-off").onclick = async () => { if (!confirm("Disconnect Gmail? Movinite's access is revoked at Google and its saved sign-in is deleted.")) return; try { const r = await api("/api/gmail", { method: "DELETE" }); toast(r.revoked ? "Gmail disconnected" : "Disconnected here; also remove Movinite at myaccount.google.com > Security", !r.revoked); route(); } catch (e) { toast(e.message, true); } };
+  if ($("#gm-off")) $("#gm-off").onclick = async () => { if (!confirm("Disconnect Gmail? MOXMUS's access is revoked at Google and its saved sign-in is deleted.")) return; try { const r = await api("/api/gmail", { method: "DELETE" }); toast(r.revoked ? "Gmail disconnected" : "Disconnected here; also remove MOXMUS at myaccount.google.com > Security", !r.revoked); route(); } catch (e) { toast(e.message, true); } };
 }
 
 // ---- Settings > Activity
@@ -3075,7 +3075,7 @@ async function networkPanel(v) {
   const box = document.createElement("div");
   box.className = "panel"; box.id = "net-panel";
   box.innerHTML = `<h3 style="margin-top:0">Reverse proxy</h3>
-    <p class="help" style="margin-top:0">If Movinite sits behind a proxy (for example OpenResty or nginx, with Cloudflare in front), list the proxy's address so the server sees each visitor's real address. Sign-in limits and Activity use it.</p>
+    <p class="help" style="margin-top:0">If MOXMUS sits behind a proxy (for example OpenResty or nginx, with Cloudflare in front), list the proxy's address so the server sees each visitor's real address. Sign-in limits and Activity use it.</p>
     ${n.untrusted_proxy ? `<div class="inv-warn">Requests are arriving through <b>${esc(n.untrusted_proxy.ip)}</b> with forwarded-address headers, but it isn't trusted yet, so every visitor looks like ${esc(n.untrusted_proxy.ip)}. <button class="btn small" id="net-trust" data-ip="${esc(n.untrusted_proxy.ip)}">Trust ${esc(n.untrusted_proxy.ip)}</button></div>` : ""}
     <div class="form" style="max-width:760px"><label for="net-tp">Trusted proxies</label><div><input type="text" id="net-tp" value="${esc(n.trusted_proxies)}" placeholder="e.g. 192.0.2.10"><div class="help">IP addresses or networks, comma-separated. 127.0.0.1 is always trusted${n.env ? `; also from .env: ${esc(n.env)}` : ""}.</div></div>
     <label>You are seen as</label><b>${esc(n.your_ip)}${n.peer && n.peer !== n.your_ip ? ` <span class="help">(via ${esc(n.peer)})</span>` : ""}</b></div>
@@ -3091,10 +3091,10 @@ async function showJoin(token) {
   stopAll();
   let p;
   try { p = await api("/api/invite/" + enc(token), { noAuthRedirect: true }); }
-  catch (e) { showAuth(`<div class="auth-box join-box"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1><h2 class="auth-h">Invite not valid</h2><p class="muted">${esc(e.message)}</p><button class="btn" id="jn-login">Go to sign in</button></div>`);
+  catch (e) { showAuth(`<div class="auth-box join-box"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1><h2 class="auth-h">Invite not valid</h2><p class="muted">${esc(e.message)}</p><button class="btn" id="jn-login">Go to sign in</button></div>`);
     $("#jn-login").onclick = () => { location.hash = "#/home"; boot(); }; return; }
   const libs = p.all_libraries ? "all libraries" : p.libraries.join(", ");
-  showAuth(`<form class="auth-box join-box" id="joinf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png" alt="Movinite" width="300" height="155"></h1>
+  showAuth(`<form class="auth-box join-box" id="joinf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1>
     <h2 class="auth-h">${esc(p.inviter)} invited you</h2><div class="muted">to ${esc(p.server)} as <b>${esc(p.role_label)}</b> · ${esc(libs)}</div>
     ${p.note ? `<div class="join-note">${esc(p.note)}</div>` : ""}
     <label>Email</label><input type="text" value="${esc(p.email)}" disabled>
@@ -3115,7 +3115,7 @@ async function showJoin(token) {
 
 // ---------------------------------------------------------------- 2.7 server-share link
 // The page a share link opens. It lives on the SHARER's server, needs no sign-in, and sends the visitor on to their own
-// Movinite server, where they confirm. The code never leaves the two servers and the page keeps nothing.
+// MOXMUS server, where they confirm. The code never leaves the two servers and the page keeps nothing.
 async function showShareLanding(code) {
   stopAll();
   let h = null, err = "";
@@ -3131,7 +3131,7 @@ async function showShareLanding(code) {
   showAuth(`<form class="auth-box join-box" id="slf">${authBrand()}
     <h2 class="auth-h">${esc(h.shared_by || h.name)} shared ${esc(names || "libraries")} with you</h2>
     <div class="muted">from ${esc(h.name)} (${esc(location.host)}). It plays straight from their server. Nothing is copied to yours.</div>
-    <label for="sl-addr">Your own Movinite server's address</label>
+    <label for="sl-addr">Your own MOXMUS server's address</label>
     <input type="text" id="sl-addr" inputmode="url" autocomplete="url" list="sl-recent" placeholder="https://movies.example.net" value="${esc(recent[0] ? recent[0].url : "")}">
     <datalist id="sl-recent">${recent.map(s => `<option value="${esc(s.url)}">`).join("")}</datalist>
     <button class="btn" type="submit">Add to my server</button>
@@ -3141,7 +3141,7 @@ async function showShareLanding(code) {
   $("#slf").onsubmit = (e) => {
     e.preventDefault();
     let a = $("#sl-addr").value.trim();
-    if (!a) { $("#sl-err").textContent = "Type the address of your own Movinite server"; return; }
+    if (!a) { $("#sl-err").textContent = "Type the address of your own MOXMUS server"; return; }
     if (!/^https?:\/\//i.test(a)) a = "https://" + a;
     let u;
     try { u = new URL(a); } catch (x) { $("#sl-err").textContent = "That doesn't look like an address"; return; }
@@ -3217,7 +3217,7 @@ async function viewSharing() {
   </div>`; };
   const pending = codes.filter(c => c.status === "pending");
   return `<div class="panel"><div class="row-head"><h3 style="margin:0">This server</h3></div>
-      <p class="help" style="margin-top:0">Share a library with another Movinite server by emailing its owner a code (Invite a server), or by creating a link yourself. The code is added on their server; they don't need an account on yours. The two servers then trust each other with a signed identity (no central service). Public addresses must use HTTPS; a LAN address may use plain HTTP.</p>
+      <p class="help" style="margin-top:0">Share a library with another MOXMUS server by emailing its owner a code (Invite a server), or by creating a link yourself. The code is added on their server; they don't need an account on yours. The two servers then trust each other with a signed identity (no central service). Public addresses must use HTTPS; a LAN address may use plain HTTP.</p>
       <form id="share-name" class="row-head" style="gap:8px;align-items:center">
         <label class="muted">Name</label>
         <input name="name" value="${esc(me.name || "")}" maxlength="80" style="max-width:16em">
@@ -3573,7 +3573,7 @@ async function viewSettings(tab) {
     const capOn = qualityCapOn(), capNow = capBaseFromPx(displayLongPx()) || "1080p";
     const capHint = `This device is about ${displayLongPx() || "?"} pixels on the long side, so the cap is ${capNow}. A 1080p-class tablet will not be sent 4K, even if that quality was saved earlier. Turn this off to allow a higher quality here.`;
     html += `<div class="panel" style="max-width:560px"><h3 style="margin-top:0">Sign out</h3>
-      <p class="help">Sign out of Movinite on this device. On a television you can also open the account button in the top-right corner.</p>
+      <p class="help">Sign out of MOXMUS on this device. On a television you can also open the account button in the top-right corner.</p>
       <button class="btn danger" type="button" id="acct-page-logout" tabindex="0">Sign out</button></div>`;
     html += `<div class="panel" style="max-width:560px"><h3 style="margin-top:0">This device</h3>
       <label class="aw-row" for="qcap-on"><span class="sw"><input type="checkbox" id="qcap-on" ${capOn ? "checked" : ""}><i></i></span><span class="aw-txt"><b>Cap quality to this screen</b><span class="aw-hint">${capHint}</span></span></label>
@@ -4040,7 +4040,7 @@ function artworkDialog(l, opts0 = {}) {
         <div class="aw-step-h"><span class="aw-num">1</span><h3>Share access</h3><span id="aw-mode"></span></div>
         ${row("aw-rw", "Allow writing (artwork only)", `Remounts <span class="aw-code">${esc(sh.remote)}</span> read-write. Your other shares stay read-only.`, sh.allow_write)}
         <details class="aw-details"><summary>Details</summary>
-          <p>Movinite only ever creates poster, fanart and .nfo files. While writing is allowed, though, anything running as the <span class="aw-code">media-server</span> user could change files on this share, so leave it off if you don't need folder artwork.</p>
+          <p>MOXMUS only ever creates poster, fanart and .nfo files. While writing is allowed, though, anything running as the <span class="aw-code">media-server</span> user could change files on this share, so leave it off if you don't need folder artwork.</p>
           <p>The share's user must also be allowed to write on the NAS. If it isn't, you'll see a message right away and nothing is written. Turning this off remounts the share read-only; files already written stay.</p>
         </details>
         <div class="err" id="aw-rwerr"></div>
@@ -4109,7 +4109,7 @@ function artworkDialog(l, opts0 = {}) {
   $("#aw-save").onclick = async () => { $("#aw-err").textContent = ""; try { await save(); toast("Artwork settings saved"); } catch (e) { $("#aw-err").textContent = e.message; } };
   if ($("#aw-rw")) $("#aw-rw").onchange = async (e) => {
     const on = e.target.checked; $("#aw-rwerr").textContent = "";
-    if (on && !confirm("Remount " + sh.remote + " read-write?\n\nMovinite only creates poster / fanart / .nfo files, but the share will be writable by the service user until you turn this off.")) { e.target.checked = false; return; }
+    if (on && !confirm("Remount " + sh.remote + " read-write?\n\nMOXMUS only creates poster / fanart / .nfo files, but the share will be writable by the service user until you turn this off.")) { e.target.checked = false; return; }
     e.target.disabled = true;
     try {
       const r = await api(`/api/shares/${sh.id}/access`, { method: "POST", body: { allow_write: on } });
@@ -5304,7 +5304,7 @@ const ROT = (() => {
   let last = null, mine = false, manual = false, pseudo = false, leaving = false;
   const landscape = () => { try { if (screen.orientation && screen.orientation.type) return screen.orientation.type.startsWith("landscape"); } catch (e) {} return lq.matches; };
   const active = () => touch && P && !$("#player").classList.contains("hidden") && !(typeof PIP !== "undefined" && PIP.minimized()) && !document.documentElement.classList.contains("android-pip");
-  // Movinite Android app 1.4+: let it follow the phone's rotation (and go immersive sideways) while the player is open
+  // MOXMUS Android app 1.4+: let it follow the phone's rotation (and go immersive sideways) while the player is open
   function app(open) { try { if (window.MSAndroid && typeof window.MSAndroid.player === "function") window.MSAndroid.player(!!open); } catch (e) {} }
   function setPseudo(on) {
     pseudo = !!on; document.documentElement.classList.toggle("pl-pseudo-fs", pseudo);
@@ -5697,7 +5697,7 @@ async function loadTrack() {
   eqResume();
   audio.play().catch(() => {});
   $$(".li.playing").forEach(el => el.classList.remove("playing"));
-  document.title = t.title + " · Movinite";
+  document.title = t.title + " · MOXMUS";
   syncAbButtons();
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || "", album: t.album || "", artwork: [{ src: t.poster ? thumbUrl(t.poster) : LOGO_MARK }] });
@@ -5857,7 +5857,7 @@ function stopAudio() {
   audio.pause(); if (Q.hls) { Q.hls.destroy(); Q.hls = null; }
   audio.removeAttribute("src"); audio.load(); Q = { list: [], idx: -1, hls: null, mode: null };
   closeAudioFull();
-  $("#audiobar").classList.add("hidden"); document.documentElement.classList.remove("ab-open"); document.title = "Movinite";
+  $("#audiobar").classList.add("hidden"); document.documentElement.classList.remove("ab-open"); document.title = "MOXMUS";
   $("#ab-play").classList.remove("playing");
   vizStop();
 }

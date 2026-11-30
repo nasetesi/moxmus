@@ -21,7 +21,7 @@ from . import db, media
 
 log = logging.getLogger("media-server.folderart")
 
-OWN_MARKERS = (b"written by Movinite", b"written by Media Server")
+OWN_MARKERS = (b"written by MOXMUS", b"written by Movinite", b"written by Media Server")
 _ID_RES = (re.compile(rb'<uniqueid[^>]*type=["\']tmdb["\'][^>]*>\s*(\d+)\s*<', re.I),
            re.compile(rb"<tmdbid>\s*(\d+)\s*<", re.I),
            re.compile(rb"themoviedb\.org/movie/(\d+)", re.I))

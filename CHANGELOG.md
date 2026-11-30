@@ -1,5 +1,13 @@
 # Changelog
 
+## MOXMUS: new name and logo -- 2026-11-30
+The project is now **MOXMUS** (Movie and Music Sharing). It was called Movinite until this release; that name was already taken. Server **2.8.5**, Android player **2.9.9** (`versionCode` 50) and Roku channel **1.0.5** carry the new name and logo. Nothing else changes in how they work.
+
+- **What changed:** the name shown in the web app, the Android/TV app, the Roku channel, emails and docs; the logo, favicons, PWA icons, Android launcher icon and TV banner, and the Roku channel art.
+- **Public Android package:** `org.moxmus.app` (was `org.movinite.app`). Android treats it as a different app, so install the new APK fresh; the old one will not update to it. Release files are now `moxmus-android-vX.Y.apk`.
+- **What did not change, so old and new versions keep working together:** the `X-Movinite-*` request headers, the `_movinite._tcp` LAN discovery name and `/.well-known/movinite.json`, app User-Agent strings, the Gmail paste address `http://localhost/movinite-gmail-callback`, stored keys and settings, the Java package namespace, and the `media-server` install paths and service name. A server name left at the old default follows the rename; `.nfo` files written under the old name are still recognised.
+- Entries below this one keep the name that was current when they were written. Screenshots in `docs/` still show the old logo.
+
 ## Server 2.8.4 + player 2.9.8 + Roku 1.0.4 -- 2026-11-30
 Current source in this branch: server **2.8.4** (schema 16), Android player **2.9.8** (`versionCode` 49), and the Roku channel **1.0.4**. Phone player 2.9.4 (`versionCode` 45) remains the last user-verified mobile build and is included in this source as a predecessor. This update is the player only; there is no new GitHub Release tag yet.
 

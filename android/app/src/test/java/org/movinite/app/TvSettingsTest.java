@@ -30,9 +30,9 @@ public class TvSettingsTest {
     }
 
     @Test public void serverLabelJoinsNameAndHost() {
-        assertEquals("Movinite  ·  movies.example.com", TvSettings.serverLabel(null, "movies.example.com"));
+        assertEquals("MOXMUS  ·  movies.example.com", TvSettings.serverLabel(null, "movies.example.com"));
         assertEquals("Home  ·  movies.example.com", TvSettings.serverLabel("Home", "movies.example.com"));
-        assertEquals("Movinite", TvSettings.serverLabel("", ""));
+        assertEquals("MOXMUS", TvSettings.serverLabel("", ""));
         assertEquals("movies.example.com", TvSettings.serverLabel("movies.example.com", "movies.example.com"));
     }
 

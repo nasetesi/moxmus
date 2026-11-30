@@ -31,7 +31,7 @@ _state = {"zc": None, "info": None}
 
 def info_payload(request=None) -> dict:
     """Public JSON at /.well-known/movinite.json — used by the app and by JS probes."""
-    name = "Movinite"
+    name = "MOXMUS"
     try:
         from . import settings
         name = (settings.get("server_name") or "").strip() or name
@@ -79,11 +79,11 @@ def start(stop_fn=None):
         return
     addrs = _addresses()
     if not addrs:
-        log.info("No LAN address to advertise for Movinite discovery")
+        log.info("No LAN address to advertise for MOXMUS discovery")
         return
     try:
         host = (socket.gethostname() or "movinite").split(".")[0] or "movinite"
-        inst = "Movinite (%s)" % host
+        inst = "MOXMUS (%s)" % host
         name = "%s.%s" % (inst, SERVICE_TYPE)
         packed = [socket.inet_aton(a) for a in addrs]
         info = ServiceInfo(
@@ -102,7 +102,7 @@ def start(stop_fn=None):
         zc.register_service(info)
         _state["zc"] = zc
         _state["info"] = info
-        log.info("Advertising Movinite on the LAN as %s at %s:%s", inst, ", ".join(addrs), listen_port())
+        log.info("Advertising MOXMUS on the LAN as %s at %s:%s", inst, ", ".join(addrs), listen_port())
     except Exception:
         log.exception("LAN discovery advertisement failed")
         return

@@ -134,7 +134,7 @@ def seal(purpose: str, obj) -> bytes:
 def unseal(purpose: str, blob: bytes):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     if not blob.startswith(b"MVS1") or len(blob) < 4 + 12 + 16:
-        raise ValueError("not a sealed Movinite secret")
+        raise ValueError("not a sealed MOXMUS secret")
     return json.loads(AESGCM(derive_key(purpose)).decrypt(blob[4:16], blob[16:], purpose.encode()))
 
 

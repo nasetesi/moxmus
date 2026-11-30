@@ -15,7 +15,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 2.0 offline mode: no connection to the server. Unlock (fingerprint / face / screen lock, then the Movinite PIN if set),
+ * 2.0 offline mode: no connection to the server. Unlock (fingerprint / face / screen lock, then the MOXMUS PIN if set),
  * then a bundled page lists the downloads through the same bridge as the online Downloads tab and plays them.
  */
 public class OfflineActivity extends Activity {

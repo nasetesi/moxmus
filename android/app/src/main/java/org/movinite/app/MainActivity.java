@@ -42,7 +42,7 @@ import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 
 /**
- * Movinite for Android (package org.movinite.app): a full-screen WebView around the Movinite web app.
+ * MOXMUS for Android (package org.movinite.app): a full-screen WebView around the MOXMUS web app.
  * - Signed out (no ms_session cookie, web sign-out, or an expired session): the native LoginActivity; the web sign-in page is never shown.
  * - Back: closes the video player / side menu, then goes back in the web history; on Home it offers Exit / Reload / Sign out.
  * - Long-press the app icon for "Server settings" and "Reload" shortcuts.
@@ -489,7 +489,7 @@ public class MainActivity extends Activity {
         /** 2.8.0: native phone Account screen. */
         @android.webkit.JavascriptInterface
         public void openPhoneSettings() { runOnUiThread(MainActivity.this::openPhoneSettings); }
-        /** 2.8.0: hand-off to the Movinite Settings app when it is installed. */
+        /** 2.8.0: hand-off to the MOXMUS Settings app when it is installed. */
         @android.webkit.JavascriptInterface
         public void openSettingsApp(String dest) { runOnUiThread(() -> MainActivity.this.openSettingsApp(dest)); }
         /** 2.8.0: first-run admin setup is not done in the player. */
@@ -652,7 +652,7 @@ public class MainActivity extends Activity {
                 if (cookie != null) r.addRequestHeader("Cookie", cookie);
                 r.addRequestHeader("User-Agent", ua);
                 r.setTitle(name);
-                r.setDescription("Movinite download");
+                r.setDescription("MOXMUS download");
                 r.setMimeType(mime);
                 r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                 r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);

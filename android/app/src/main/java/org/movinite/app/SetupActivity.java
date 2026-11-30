@@ -24,7 +24,7 @@ import java.net.URL;
 
 /**
  * Server address screen.
- * First launch (no server saved yet): a welcome screen that asks for the Movinite server address, then the sign-in screen follows.
+ * First launch (no server saved yet): a welcome screen that asks for the MOXMUS server address, then the sign-in screen follows.
  * Later: Server settings, opened with the gear on the sign-in screen (also logo long-press, or the app icon shortcut).
  */
 public class SetupActivity extends Activity {
@@ -64,7 +64,7 @@ public class SetupActivity extends Activity {
         TextView current = findViewById(R.id.current);
         if (cur == null) current.setVisibility(View.GONE); else current.setText("Current server: " + cur);
         if (firstRun) {
-            ((TextView) findViewById(R.id.subtitle)).setText("Welcome! Enter the address of your Movinite server to get started.");
+            ((TextView) findViewById(R.id.subtitle)).setText("Welcome! Enter the address of your MOXMUS server to get started.");
             ((TextView) findViewById(R.id.help)).setText(getString(R.string.setup_help_first));
             findViewById(R.id.close).setVisibility(View.GONE);      // nothing to go back to yet
             url.requestFocus();
@@ -88,7 +88,7 @@ public class SetupActivity extends Activity {
         super.onDestroy();
     }
 
-    /** 2.0.2: list Movinite servers found on the LAN; tap one to fill the address. Manual entry stays. */
+    /** 2.0.2: list MOXMUS servers found on the LAN; tap one to fill the address. Manual entry stays. */
     private void showFound(java.util.List<LanServers.Found> list) {
         if (foundBox == null) return;
         foundBox.removeAllViews();
@@ -143,9 +143,9 @@ public class SetupActivity extends Activity {
                     String line; while ((line = r.readLine()) != null && sb.length() < 4096) sb.append(line);
                 }
                 JSONObject j = new JSONObject(sb.toString());
-                if (!"ok".equals(j.optString("status"))) throw new Exception("this doesn't look like a Movinite server");
+                if (!"ok".equals(j.optString("status"))) throw new Exception("this doesn't look like a MOXMUS server");
                 ok = true;
-                msg = "Connected: Movinite v" + j.optString("version", "?") + (base.startsWith("http://") ? "  (not encrypted - fine at home)" : "");
+                msg = "Connected: MOXMUS v" + j.optString("version", "?") + (base.startsWith("http://") ? "  (not encrypted - fine at home)" : "");
             } catch (Exception e) {
                 ok = false;
                 String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

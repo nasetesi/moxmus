@@ -19,7 +19,7 @@ import org.json.JSONObject;
 
 /**
  * 2.8.0: phone Account screen — user, server, App version, Server version,
- * playback prefs, Change server, Approve a TV, hand-off to Movinite Settings,
+ * playback prefs, Change server, Approve a TV, hand-off to MOXMUS Settings,
  * and Sign out. Televisions keep {@link TvSettingsActivity}.
  */
 public class PhoneSettingsActivity extends Activity {

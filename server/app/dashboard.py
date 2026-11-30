@@ -1,4 +1,4 @@
-"""2.7.6: one combined, admin-only snapshot for the Movinite Settings app's home screen (GET /api/settings/dashboard).
+"""2.7.6: one combined, admin-only snapshot for the MOXMUS Settings app's home screen (GET /api/settings/dashboard).
 Cheap enough to poll every few seconds: cached counts are plain COUNT(*) queries, system numbers come from sysstat's sampler."""
 import shutil
 import time

@@ -102,7 +102,7 @@ sub hidePairQr()
     if m.qrFrame <> invalid then m.qrFrame.visible = false
     QrClear(m.qrMods)
     if m.codeRow <> invalid then m.codeRow.translation = [610, 250]
-    if m.hint <> invalid then m.hint.text = "Open Movinite on a signed-in phone and approve this TV."
+    if m.hint <> invalid then m.hint.text = "Open MOXMUS on a signed-in phone and approve this TV."
 end sub
 
 sub showPairQr(url as String)
@@ -119,7 +119,7 @@ sub showPairQr(url as String)
     if m.codeRow <> invalid then m.codeRow.translation = [430, 250]
     m.qrFrame.translation = [740, 0]
     m.qrFrame.visible = true
-    if m.hint <> invalid then m.hint.text = "Scan this code with a signed-in phone, or open Movinite and approve this TV."
+    if m.hint <> invalid then m.hint.text = "Scan this code with a signed-in phone, or open MOXMUS and approve this TV."
 end sub
 
 sub showPairCode(disp as String)

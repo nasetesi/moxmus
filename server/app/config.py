@@ -47,7 +47,7 @@ MAX_TRANSCODES = _int("MS_MAX_TRANSCODES", 4)  # 1.7.7: same login may use sever
 X264_PRESET = os.environ.get("MS_X264_PRESET") or "veryfast"
 HWACCEL = os.environ.get("MS_HWACCEL") or ""
 SESSION_DAYS = _int("MS_SESSION_DAYS", 30)
-DEVICE_TOKEN_DAYS = _int("MS_DEVICE_TOKEN_DAYS", 180)      # 2.7.6: a Movinite Settings app token (slides forward on use)
+DEVICE_TOKEN_DAYS = _int("MS_DEVICE_TOKEN_DAYS", 180)      # 2.7.6: a MOXMUS Settings app token (slides forward on use)
 MOUNT_HELPER = os.environ.get("MS_MOUNT_HELPER") or "/usr/local/sbin/media-server-mount"
 # TMDB (v1.1). The key can also be set in Settings -> Metadata (stored in the database, wins over .env).
 TMDB_KEY = os.environ.get("MS_TMDB_KEY") or ""

@@ -11,7 +11,7 @@
     <Rectangle width="1920" height="1080" color="0x0F1115FF" />
     <Poster id="logo" uri="pkg:/images/logo.png" width="640" height="200" translation="[640, 160]" loadDisplayMode="scaleToFit" />
     <Label translation="[0, 380]" width="1920" height="50" horizAlign="center" font="font:MediumSystemFont"
-           color="0xB8BCC4FF" text="Connect this Roku to your Movinite server" />
+           color="0xB8BCC4FF" text="Connect this Roku to your MOXMUS server" />
     <Poster id="urlBox" translation="[460, 470]" width="1000" height="80" uri="pkg:/images/patches/round-8.9.png" blendColor="0x1A1D24FF">
       <Label id="urlLabel" translation="[24, 0]" width="952" height="80" vertAlign="center"
              font="font:MediumSystemFont" color="0xFFFFFFFF" text="" />

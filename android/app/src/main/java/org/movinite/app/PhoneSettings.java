@@ -2,7 +2,7 @@ package org.movinite.app;
 
 /**
  * 2.8.0: labels and phone-only route policy for the player-only phone app.
- * Admin Settings move to the separate Movinite Settings app. Pure Java so
+ * Admin Settings move to the separate MOXMUS Settings app. Pure Java so
  * unit tests can run on the JVM. Television mode is unchanged (see TvSettings).
  */
 final class PhoneSettings {
@@ -58,7 +58,7 @@ final class PhoneSettings {
         return "settings".equals(topOf(hash));
     }
 
-    /** Adding a shared server belongs in Movinite Settings. */
+    /** Adding a shared server belongs in MOXMUS Settings. */
     static boolean isShareHandOff(String hash) {
         return "add-share".equals(topOf(hash));
     }

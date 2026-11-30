@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile-gate and package the Movinite Roku channel.
+"""Compile-gate and package the MOXMUS Roku channel.
 
 Fails the build if the Roku-accurate reserved-word lexer or brighterscript
 reports an error. Warnings (for example BS1107 auto-import) do not fail the
@@ -80,7 +80,7 @@ def version_from_manifest() -> str:
 
 def package(version: str) -> Path:
     OUT.mkdir(exist_ok=True)
-    dest = OUT / f"movinite-roku-{version}.zip"
+    dest = OUT / f"moxmus-roku-{version}.zip"
     include_dirs = ["source", "components", "images", "fonts"]
     include_files = ["manifest", "README.md"]
     files = []

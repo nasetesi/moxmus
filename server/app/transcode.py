@@ -1153,7 +1153,7 @@ def session_id(item_id, profile, audio_idx, user_id, player_id="", surr=0, burn=
     return hashlib.sha1(("%s|%s|%s|%s|%s|%s|%s|%s" % (item_id, profile, audio_idx, user_id, normalize_player(player_id), surr, burn, acopy)).encode()).hexdigest()[:16]
 
 
-PEER_PLAYER_PREFIX = "fedpeer-"        # 2.7: player ids of streams for another Movinite server's people
+PEER_PLAYER_PREFIX = "fedpeer-"        # 2.7: player ids of streams for another MOXMUS server's people
 PEER_LIVE_S = 45
 
 

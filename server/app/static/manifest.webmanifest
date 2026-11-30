@@ -1,7 +1,7 @@
 {
-  "name": "Movinite",
-  "short_name": "Movinite",
-  "description": "Your movies, TV and music, streamed from your own server.",
+  "name": "MOXMUS",
+  "short_name": "MOXMUS",
+  "description": "MOXMUS, Movie and Music Sharing: your movies, TV and music, streamed from your own server.",
   "start_url": "/#/home",
   "scope": "/",
   "display": "standalone",

@@ -1,5 +1,5 @@
-/* 1.5.0 Movinite purple theme. --acc: lines, bars, outlines, toggles; --acc-fill + --on-acc: filled controls with text
-   (white on #8424EA = 6.1:1, WCAG AA); --acc-text / --acc2: purple text on the dark panels (>= 5.9:1). Purple sampled from the Movinite logo (#9637FA). Warnings stay amber (--warn). */
+/* 1.5.0 MOXMUS purple theme. --acc: lines, bars, outlines, toggles; --acc-fill + --on-acc: filled controls with text
+   (white on #8424EA = 6.1:1, WCAG AA); --acc-text / --acc2: purple text on the dark panels (>= 5.9:1). Purple sampled from the MOXMUS logo (#9637FA). Warnings stay amber (--warn). */
 :root{--bg:#0f1115;--panel:#171a21;--panel2:#1f232c;--line:#2a2f3a;--text:#e8e9ec;--muted:#8d93a0;--acc:#9637FA;--acc2:#D4BBFF;--acc-text:#B07CFF;--acc-fill:#8424EA;--acc-fill-h:#6A16C4;--on-acc:#fff;--acc-rgb:150,55,250;--acc-tint:#26163d;--warn:#e5a00d;--warn-rgb:229,160,13;--bad:#e5534b;--ok:#3fb950;--r:10px;--glass-bg:color-mix(in srgb, var(--panel) 88%, var(--acc) 12%);--glass-border:color-mix(in srgb, var(--acc) 32%, var(--line));--glass-shadow:0 16px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);--glass-blur:blur(16px);--top-h:64px;
   /* 2.5.1: shared dropdown / popover chrome (glossy charcoal to graphite, frosted) */
   --pop-bg:linear-gradient(180deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,.045) 32%,transparent 58%),linear-gradient(180deg,rgba(43,46,53,.92) 0%,rgba(22,24,29,.95) 100%);
@@ -933,7 +933,7 @@ html.android-pip .pl-bar,html.android-pip .pl-pop{display:none!important}
   .fp-open{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){.fp-spin{animation-duration:2s}}
-/* ---------------------------------------------------------------- 1.5.0: Movinite brand */
+/* ---------------------------------------------------------------- 1.5.0: MOXMUS brand */
 .brand{padding:2px 8px 16px}
 .brand-logo{display:block;height:30px;width:auto;max-width:100%}
 .top-brand{display:none;flex:none;align-items:center}

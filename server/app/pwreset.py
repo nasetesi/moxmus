@@ -96,7 +96,8 @@ def mode():
 
 
 def server_name():
-    return (settings.get("server_name", "") or "").strip() or "Movinite"
+    n = (settings.get("server_name", "") or "").strip()
+    return "MOXMUS" if n in ("", "Movinite") else n      # 2.8.5: the old default name follows the rename
 
 
 def mask(username):
@@ -245,7 +246,7 @@ def _fmt_ttl(ttl):
 def compose(link, code, ttl, base):
     name = server_name()
     host = urlparse(base).netloc or base
-    subject = "Reset your Movinite password on %s" % name
+    subject = "Reset your MOXMUS password on %s" % name
     text = ["Hi,", "",
             "Someone asked to reset the password for your account on %s (%s)." % (name, host), "",
             "Choose a new password:", link, "",
@@ -258,7 +259,7 @@ def compose(link, code, ttl, base):
     html = """<!doctype html><html><body style="margin:0;padding:0;background:#0d0a14">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:#0d0a14;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%%;background:#151020;border:1px solid #2a2140;border-radius:16px;font-family:Segoe UI,Helvetica,Arial,sans-serif">
-<tr><td align="center" style="padding:28px 32px 8px"><img src="%(logo)s" width="180" alt="Movinite" style="display:block;border:0;max-width:180px;height:auto;color:#B07CFF;font-size:24px;font-weight:700"></td></tr>
+<tr><td align="center" style="padding:28px 32px 8px"><img src="%(logo)s" width="180" alt="MOXMUS" style="display:block;border:0;max-width:180px;height:auto;color:#B07CFF;font-size:24px;font-weight:700"></td></tr>
 <tr><td style="padding:8px 32px 6px;color:#f3eefc;font-size:20px;font-weight:600">Reset your password on %(name)s</td></tr>
 <tr><td style="padding:0 32px 18px;color:#bfb4d6;font-size:15px;line-height:1.5">Someone asked to reset the password for your account on <span style="color:#B07CFF">%(host)s</span>.</td></tr>
 <tr><td align="center" style="padding:0 32px 18px"><a href="%(link)s" style="display:inline-block;background:#8424EA;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:13px 28px;border-radius:10px">Choose a new password</a></td></tr>

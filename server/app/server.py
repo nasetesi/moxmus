@@ -25,7 +25,7 @@ log = logging.getLogger("media-server")
 
 STATIC = Path(__file__).parent / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
-app = FastAPI(title="Movinite", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="MOXMUS", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(guard.Guard)    # 1.9: per-library access + Activity > Now playing
 app.include_router(offline.router)  # 2.0: devices, offline grants, sync, Settings > Downloads
 _stop = False
@@ -64,9 +64,9 @@ def _startup():
         log.exception("repair peers")
     threading.Thread(target=lambda: fed.sync_loop(lambda: _stop), daemon=True, name="fed-sync").start()      # 2.1
     threading.Thread(target=push.loop, args=(lambda: _stop,), daemon=True, name="push").start()               # 2.7.6
-    push.emit("server_started", "%s started" % fed.server_name(), "Movinite %s" % __version__, key="boot")
+    push.emit("server_started", "%s started" % fed.server_name(), "MOXMUS %s" % __version__, key="boot")
     fed.health_refresh()                            # 2.7.1: first check of the servers that share with this one
-    log.info("Movinite (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
+    log.info("MOXMUS (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
 
 
 @app.on_event("shutdown")
@@ -107,7 +107,7 @@ def health():
 
 @app.get("/.well-known/movinite.json")
 def movinite_discover(request: Request):
-    """LAN / recent-server probe: confirms this is a Movinite server (no auth)."""
+    """LAN / recent-server probe: confirms this is a MOXMUS server (no auth)."""
     return discover.info_payload(request)
 
 
@@ -793,7 +793,7 @@ def smtp_test(request: Request, u=Depends(auth.require_admin)):
     base = _base_url(request)
     name = st["from_name"] or mailer.suggested_name(u)
     fake = {"email": st["from_addr"], "role": "view", "libraries": None,
-            "note": "This is a test of Movinite invites. The link below is only a sample.",
+            "note": "This is a test of MOXMUS invites. The link below is only a sample.",
             "expires_at": int(time.time()) + 7 * 86400}
     subject, text, html = invites.compose(fake, base + "/#/invite/sample-link-not-valid", name, base)
     try:
@@ -815,7 +815,7 @@ def gmail_connect(request: Request, body: dict = Body(default={}), u=Depends(aut
 
 
 def _gmail_done_page(ok, msg):
-    body = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><title>Movinite</title>"
+    body = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><title>MOXMUS</title>"
             "<body style='background:#0d0a14;color:#eee;font-family:sans-serif;padding:40px'><p>%s</p>"
             "<p><a style='color:#B07CFF' href='/#/settings/email'>Back to Settings &gt; Email</a></p>"
             "<script>setTimeout(function(){location.replace('/#/settings/email?%s')},%d)</script></body>"
@@ -827,7 +827,7 @@ def _gmail_done_page(ok, msg):
 def gmail_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     u = auth.user_from_request(request)
     if not u or not u["is_admin"]:
-        return _gmail_done_page(False, "Sign in to Movinite as an admin in this browser, then press Connect Gmail again.")
+        return _gmail_done_page(False, "Sign in to MOXMUS as an admin in this browser, then press Connect Gmail again.")
     if error:
         return _gmail_done_page(False, "Google sign-in was cancelled." if error == "access_denied" else "Google returned an error (%s)." % error)
     try:
@@ -870,7 +870,7 @@ def gmail_test(request: Request, u=Depends(auth.require_admin)):
     if st.get("status") != "connected":
         raise HTTPException(409, "Connect Gmail first")
     base = _base_url(request)
-    fake = {"email": st["email"], "role": "view", "libraries": None, "note": "This is a test of Movinite invites. The link below is only a sample.",
+    fake = {"email": st["email"], "role": "view", "libraries": None, "note": "This is a test of MOXMUS invites. The link below is only a sample.",
             "expires_at": int(time.time()) + 7 * 86400}
     subject, text, html = invites.compose(fake, base + "/#/invite/sample-link-not-valid", st.get("display_name") or u["username"], base)
     try:
@@ -918,7 +918,7 @@ def admin_activity_csv(user: int = 0, group: str = "", q: str = "", since: int =
         pass
     data = useractivity.to_csv(rows)
     return Response(data, media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=movinite-activity-%s.csv" % time.strftime("%Y%m%d-%H%M"),
+                    headers={"Content-Disposition": "attachment; filename=moxmus-activity-%s.csv" % time.strftime("%Y%m%d-%H%M"),
                              "Cache-Control": "no-store"})
 
 
@@ -3547,7 +3547,7 @@ def system_info(u=Depends(auth.require_admin)):
 
 
 # ---------------------------------------------------------------------------
-# 2.7.6: Movinite Settings (admin phone app): hand-off sign-in, one-call dashboard, self-hosted alerts
+# 2.7.6: MOXMUS Settings (admin phone app): hand-off sign-in, one-call dashboard, self-hosted alerts
 # ---------------------------------------------------------------------------
 def _no_store(resp):
     resp.headers["Cache-Control"] = "no-store"
@@ -3584,7 +3584,7 @@ def handoff_redeem(request: Request, response: Response, body: dict = Body(...))
         raise HTTPException(400, str(e))
     except PermissionError as e:
         raise HTTPException(403, str(e))
-    name = ("Movinite Settings \u00b7 %s" % (body.get("device_name") or "Android phone").strip()[:60])
+    name = ("MOXMUS Settings \u00b7 %s" % (body.get("device_name") or "Android phone").strip()[:60])
     useractivity.record("login", user=u, ip=ip, device=name, detail={"via": "handoff"})
     role = auth.norm_role(u.get("role"), u.get("is_admin"))
     _no_store(response)

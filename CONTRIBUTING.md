@@ -1,4 +1,4 @@
-# Contributing to Movinite
+# Contributing to MOXMUS
 
 Thanks for helping! Bug reports, fixes, translations and ideas are all welcome.
 

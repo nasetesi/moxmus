@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 2.0.2: listen for Movinite servers advertising _movinite._tcp on the LAN (the server uses mDNS).
+ * 2.0.2: listen for MOXMUS servers advertising _movinite._tcp on the LAN (the server uses mDNS).
  * Manual entry remains the fallback when nothing is found.
  */
 final class LanServers {
@@ -100,7 +100,7 @@ final class LanServers {
         int port = info.getPort() > 0 ? info.getPort() : 8099;
         String url = "http://" + host + ":" + port;
         String name = info.getServiceName();
-        if (name == null || name.isEmpty()) name = "Movinite";
+        if (name == null || name.isEmpty()) name = "MOXMUS";
         return new Found(name, url);
     }
 }

@@ -1,6 +1,6 @@
-# Movinite server 2.7.6: API for the Movinite Settings app
+# MOXMUS server 2.7.6: API for the MOXMUS Settings app
 
-Server 2.7.6 adds what the **Movinite Settings** admin phone app needs: signing in from the player app with no password typed
+Server 2.7.6 adds what the **MOXMUS Settings** admin phone app needs: signing in from the player app with no password typed
 on the phone, one call for the home screen, and self-hosted alerts (no Google / Firebase account). It stays on **database
 schema 16**: nothing here changes the database. Examples use `192.0.2.10`.
 
@@ -14,7 +14,7 @@ A token is the same kind of session the web UI uses. Send it on every call as
 
 (`X-Movinite-Session: <token>` and the `ms_session` cookie also work.) `GET /api/me` tells you who it is.
 
-* A token made by the hand-off below is named **"Movinite Settings · <phone name>"** and is listed in `GET /api/me/sessions`
+* A token made by the hand-off below is named **"MOXMUS Settings · <phone name>"** and is listed in `GET /api/me/sessions`
   (`"kind": "settings_app"`). The admin can sign it out from the player app (Account > Devices) or
   `DELETE /api/me/sessions/{id}`; it stops working at once.
 * It lasts **180 days** (`MS_DEVICE_TOKEN_DAYS`) and slides forward each time it is used. Ordinary sessions last 30 days.
@@ -40,7 +40,7 @@ A token is the same kind of session the web UI uses. Send it on every call as
           "token": "<long-lived device token>",
           "token_days": 180,
           "user": { "id": 1, "username": "admin", "is_admin": true, "role": "admin", "email": null },
-          "server_name": "Movinite", "server_version": "2.7.6"
+          "server_name": "MOXMUS", "server_version": "2.7.6"
         }
 
 * `400` for a wrong, reused, expired or other-device code (one message on purpose: "That code is not valid. Ask the player
@@ -48,7 +48,7 @@ A token is the same kind of session the web UI uses. Send it on every call as
 * `403` if the code's user is not an admin (or has to change their password first).
 * `429` after 10 failed tries from one address in 5 minutes (the same limit as password sign-in).
 * The code is case-insensitive; spaces and dashes are ignored.
-* The sign-in shows in Activity > Sign-ins as "Movinite Settings · <phone>", `via: handoff`.
+* The sign-in shows in Activity > Sign-ins as "MOXMUS Settings · <phone>", `via: handoff`.
 
 ## 2. `GET /api/settings/dashboard`
 
@@ -57,7 +57,7 @@ One call for the home screen (cheap; poll every 5-10 s while the screen is open)
     {
       "generated_at": 1795965669,
       "server": {
-        "name": "Movinite", "version": "2.7.6", "started_at": 1795960000, "uptime_s": 5669,   // this program
+        "name": "MOXMUS", "version": "2.7.6", "started_at": 1795960000, "uptime_s": 5669,   // this program
         "host_uptime_s": 1234567,                                                            // the machine
         "cpu_percent": 12.5, "cpus": 8, "load": [0.4, 0.3, 0.2],
         "mem": { "total": 33554432000, "used": 9000000000, "available": 24554432000 },       // bytes
@@ -85,7 +85,7 @@ One call for the home screen (cheap; poll every 5-10 s while the screen is open)
       "handoff": { "open_codes": 0 }
     }
 
-"Pending share requests": a Movinite share starts from a code this server made (`share_codes`, waiting to be used), so
+"Pending share requests": a MOXMUS share starts from a code this server made (`share_codes`, waiting to be used), so
 `pending.share_codes` is the list of waiting share codes; a server that connects shows up as a `share_request` alert.
 
 ## 3. Alerts (self-hosted push)

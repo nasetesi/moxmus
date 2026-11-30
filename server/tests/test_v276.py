@@ -1,4 +1,4 @@
-"""2.7.6: what the Movinite Settings phone app needs. Hand-off sign-in, long-lived revocable device token, the combined
+"""2.7.6: what the MOXMUS Settings phone app needs. Hand-off sign-in, long-lived revocable device token, the combined
 dashboard, self-hosted alerts (register / poll / SSE), and the guard now applying to Bearer tokens.
 
     PYTHONPATH=<site with fastapi/uvicorn/requests> python3 tests/test_v276.py
@@ -118,17 +118,17 @@ check(me.status_code == 200 and me.json()["is_admin"], "the device token works a
 check(requests.get(BASE + "/api/me", headers={"X-Movinite-Session": dtok}).status_code == 200, "...and as X-Movinite-Session")
 sess = requests.get(BASE + "/api/me/sessions", headers=H(dtok)).json()
 sess = sess if isinstance(sess, list) else sess.get("sessions", [])
-mine = [s for s in sess if s["device"].startswith("Movinite Settings")]
-check(len(mine) == 1 and mine[0]["device"] == "Movinite Settings \u00b7 Galaxy S24 Ultra" and mine[0].get("kind") == "settings_app" and mine[0].get("current"),
-      "it is listed under the user's devices as 'Movinite Settings . Galaxy S24 Ultra' (%s)" % mine)
-exp = db.row("SELECT expires_at e FROM sessions WHERE device LIKE 'Movinite Settings%'")["e"]
+mine = [s for s in sess if s["device"].startswith("MOXMUS Settings")]
+check(len(mine) == 1 and mine[0]["device"] == "MOXMUS Settings \u00b7 Galaxy S24 Ultra" and mine[0].get("kind") == "settings_app" and mine[0].get("current"),
+      "it is listed under the user's devices as 'MOXMUS Settings . Galaxy S24 Ultra' (%s)" % mine)
+exp = db.row("SELECT expires_at e FROM sessions WHERE device LIKE 'MOXMUS Settings%'")["e"]
 check(abs(exp - (time.time() + config.DEVICE_TOKEN_DAYS * 86400)) < 120 and config.DEVICE_TOKEN_DAYS == 180, "the token lasts 180 days (not 30)")
 db.row  # noqa
 with db.tx() as c:
-    c.execute("UPDATE sessions SET expires_at=?, last_seen=? WHERE device LIKE 'Movinite Settings%'", (int(time.time()) + 10 * 86400, 0))
+    c.execute("UPDATE sessions SET expires_at=?, last_seen=? WHERE device LIKE 'MOXMUS Settings%'", (int(time.time()) + 10 * 86400, 0))
 auth._cache.clear() if hasattr(auth, "_cache") else None
 requests.get(BASE + "/api/me", headers=H(dtok))
-exp2 = db.row("SELECT expires_at e FROM sessions WHERE device LIKE 'Movinite Settings%'")["e"]
+exp2 = db.row("SELECT expires_at e FROM sessions WHERE device LIKE 'MOXMUS Settings%'")["e"]
 check(exp2 > time.time() + 170 * 86400, "using it slides the expiry forward by 180 days")
 check(requests.post(BASE + "/api/handoff/start", json={"device_id": "second-device-0002"}, headers=H(dtok)).status_code == 200, "a device token can itself start a hand-off")
 
@@ -224,7 +224,7 @@ for line in it:
     if time.time() - t0 > 10:
         break
 check(any(g.startswith("event: alert") for g in got) and any(g.startswith("id: ") for g in got), "past events replay from the cursor (%d lines)" % len(got))
-threading.Timer(0.5, lambda: push.emit("update_available", "Movinite 9.9.9 is available", "", {"version": "9.9.9"}, key="9.9.9")).start()
+threading.Timer(0.5, lambda: push.emit("update_available", "MOXMUS 9.9.9 is available", "", {"version": "9.9.9"}, key="9.9.9")).start()
 live = None
 t0 = time.time()
 for line in it:
@@ -247,7 +247,7 @@ check(requests.delete(BASE + "/api/push/register?device_id=" + DEV, headers=H(dt
 check(requests.delete(BASE + "/api/push/register", json={"device_id": DEV}, headers=H(dtok)).status_code == 404, "unregister again -> 404")
 
 print("revoking the device")
-sid = [s for s in requests.get(BASE + "/api/me/sessions", headers=H(admin)).json() if s["device"].startswith("Movinite Settings")][0]["id"]
+sid = [s for s in requests.get(BASE + "/api/me/sessions", headers=H(admin)).json() if s["device"].startswith("MOXMUS Settings")][0]["id"]
 requests.post(BASE + "/api/push/register", json={"device_id": DEV, "kinds": ["disk_low"]}, headers=H(dtok))
 check(requests.delete(BASE + "/api/me/sessions/" + sid, headers=H(admin)).status_code == 200, "the admin revokes it from the player app's devices list")
 check(requests.get(BASE + "/api/me", headers=H(dtok)).status_code == 401 and requests.get(BASE + "/api/settings/dashboard", headers=H(dtok)).status_code == 401, "the token stops working at once")

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.8.5 -- 2026-11-30
+**New name and logo: MOXMUS (Movie and Music Sharing).** The web app, emails, install scripts and docs say MOXMUS, and the logo, favicons and PWA icons are new. No schema change (stays 16) and no behaviour change. Protocol names are unchanged so older apps and paired servers keep working: `X-Movinite-*` headers, `_movinite._tcp`, `/.well-known/movinite.json`, User-Agent checks and the Gmail paste address. A server name still set to the old default "Movinite" is shown as MOXMUS; sessions made for "Movinite Settings" stay valid; `.nfo` files marked "written by Movinite" are still treated as ours.
+
 ## 2.8.4 -- 2026-11-29
 Mid-title HEVC remux start is mapped through the keyframe list. A remux playlist path that cleared `bounds` and then used a segment-sized `start=` as a keyframe index could raise `IndexError`. 2.8.4 maps that start through the list and clamps it. **No schema change (stays 16).** Tests: `tests/test_v284.py` (and earlier remux tests still pass).
 

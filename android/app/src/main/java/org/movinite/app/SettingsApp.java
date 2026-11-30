@@ -5,7 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 
 /**
- * 2.8.0: hand-off hook for the future Movinite Settings app (a separate package).
+ * 2.8.0: hand-off hook for the future MOXMUS Settings app (a separate package).
  * The settings app is not shipped in this release; {@link #isInstalled} is false
  * until that APK is installed beside the player. Destinations and the intent
  * contract are fixed here so the settings app can honour them later.
@@ -67,7 +67,7 @@ final class SettingsApp {
     }
 
     /**
-     * Opens Movinite Settings at {@code dest} if the app is installed.
+     * Opens MOXMUS Settings at {@code dest} if the app is installed.
      * @return true if an activity was started
      */
     static boolean open(Context c, String dest) {
@@ -75,7 +75,7 @@ final class SettingsApp {
     }
 
     /**
-     * Opens Movinite Settings at {@code dest}. {@code server} and {@code code} are
+     * Opens MOXMUS Settings at {@code dest}. {@code server} and {@code code} are
      * optional 2.8.1 extras so Settings can redeem a password-less hand-off.
      * @return true if an activity was started
      */
@@ -121,9 +121,9 @@ final class SettingsApp {
     static String notInstalledMessage(String dest) {
         String d = normalizeDestination(dest);
         if (DEST_SETUP.equals(d))
-            return "This server isn't set up yet. Install Movinite Settings, a separate app, to create the administrator account.";
+            return "This server isn't set up yet. Install MOXMUS Settings, a separate app, to create the administrator account.";
         if (DEST_SHARE.equals(d))
-            return "Adding a shared server is done in Movinite Settings. Install that app, then try again.";
-        return "Server administration lives in Movinite Settings, a separate app. Install it, then try Open Movinite Settings again. This app is for watching.";
+            return "Adding a shared server is done in MOXMUS Settings. Install that app, then try again.";
+        return "Server administration lives in MOXMUS Settings, a separate app. Install it, then try Open MOXMUS Settings again. This app is for watching.";
     }
 }

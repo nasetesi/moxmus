@@ -1,4 +1,4 @@
-# Movinite 2.1.2 screenshots
+# MOXMUS 2.1.2 screenshots
 
 These shots use a 1920×1080 television layout on a test library with placeholder posters and made-up names. Documentation addresses use `192.0.2.10`.
 

@@ -32,7 +32,7 @@
              font="font:MediumSystemFont" color="0xB8BCC4FF" text="" />
       <Label id="hint" translation="[160, 676]" width="1600" height="56" horizAlign="center" wrap="true"
              font="font:MediumSystemFont" color="0xB8BCC4FF"
-             text="Open Movinite on a signed-in phone and approve this TV." />
+             text="Open MOXMUS on a signed-in phone and approve this TV." />
       <Label id="pairError" translation="[160, 732]" width="1600" height="40" horizAlign="center"
              font="font:SmallSystemFont" color="0xE07070FF" text="" />
       <Group id="btnPassword" focusable="true" translation="[760, 784]">
@@ -49,7 +49,7 @@
 
     <Group id="passGroup" visible="false">
       <Label translation="[0, 280]" width="1920" height="40" horizAlign="center" font="font:MediumSystemFont"
-             color="0xB8BCC4FF" text="Sign in with your Movinite account" />
+             color="0xB8BCC4FF" text="Sign in with your MOXMUS account" />
       <Group id="btnUser" focusable="true" translation="[560, 360]">
         <Poster id="userBg" width="800" height="72" uri="pkg:/images/patches/round-8.9.png" blendColor="0x1A1D24FF"/>
         <Label id="userLabel" translation="[24, 0]" width="752" height="72" vertAlign="center"

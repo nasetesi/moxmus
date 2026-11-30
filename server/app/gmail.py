@@ -1,7 +1,7 @@
 """1.9: "Connect Gmail" -- invites are sent from the inviting admin's own Gmail through the Gmail API.
 
 OAuth 2.0 authorization code flow with PKCE (S256), access_type=offline + prompt=consent so Google returns a
-refresh token.  Scopes: gmail.send (send only; Movinite cannot read, list or delete mail) plus openid / email /
+refresh token.  Scopes: gmail.send (send only; MOXMUS cannot read, list or delete mail) plus openid / email /
 profile so we learn the connected address and the account's own name, which becomes the From display name.
 
 Secrets: the OAuth client secret and every refresh token live in data/secrets/gmail.sealed (0600, AES-256-GCM
@@ -227,10 +227,10 @@ def finish(user, code, state):
     granted = set((tok.get("scope") or "").split())
     if SEND_SCOPE not in granted:
         _revoke(tok.get("refresh_token") or tok.get("access_token"))
-        raise GmailError("scope", "Movinite needs permission to send email. Try again and leave \"Send email on your behalf\" ticked.")
+        raise GmailError("scope", "MOXMUS needs permission to send email. Try again and leave \"Send email on your behalf\" ticked.")
     rt = tok.get("refresh_token")
     if not rt:
-        raise GmailError("no_refresh", "Google didn't return a long-lived sign-in. Remove Movinite at myaccount.google.com > Security > Third-party connections, then connect again.")
+        raise GmailError("no_refresh", "Google didn't return a long-lived sign-in. Remove MOXMUS at myaccount.google.com > Security > Third-party connections, then connect again.")
     claims = _jwt_claims(tok.get("id_token") or "")
     email = (claims.get("email") or "").strip()
     if not email or claims.get("email_verified") is False:
@@ -305,7 +305,7 @@ def disconnect(uid):
     ok = _revoke(rt) if rt else True
     with db.tx() as c:
         c.execute("UPDATE gmail_accounts SET status='disconnected', last_error=? WHERE user_id=?",
-                  (None if ok else "Couldn't reach Google to revoke; remove Movinite at myaccount.google.com > Security", uid))
+                  (None if ok else "Couldn't reach Google to revoke; remove MOXMUS at myaccount.google.com > Security", uid))
     return ok
 
 
@@ -416,7 +416,7 @@ def send(uid, to_addr, subject, text, html, msgid_domain=None):
         if status == 403 and reason in ("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "PERMISSION_DENIED"):
             _drop_refresh(uid)
             _mark(uid, "needs_reconnect", "Permission to send email was removed")
-            raise GmailError(reason, "Permission to send email was removed from Movinite. Reconnect Gmail in Settings > Email.", reconnect=True, status=status)
+            raise GmailError(reason, "Permission to send email was removed from MOXMUS. Reconnect Gmail in Settings > Email.", reconnect=True, status=status)
         if status == 401:
             _mark(uid, "needs_reconnect", "Google rejected the sign-in")
             raise GmailError(reason, "Google rejected the Gmail sign-in. Reconnect Gmail in Settings > Email.", reconnect=True, status=status)

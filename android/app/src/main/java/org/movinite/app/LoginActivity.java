@@ -165,7 +165,7 @@ public class LoginActivity extends Activity {
                     }
                     boolean got = false;
                     for (String v : cookies) if (v.trim().startsWith(Session.COOKIE + "=")) got = true;
-                    if (!got) err = "The server didn't start a session. Is this a Movinite server?";
+                    if (!got) err = "The server didn't start a session. Is this a MOXMUS server?";
                     else {   // 2.5.0: a temporary password (admin reset) means "choose your own" before anything else works
                         PasswordApi.Result me = PasswordApi.call(base, "GET", "/api/me", null, PasswordApi.sessionCookie(cookies));
                         mustChange = me.ok() && PasswordApi.mustChangePw(me.json);
