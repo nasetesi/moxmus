@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="ms-v26-"))
+from _ciutil import schema_at_least
 (TMP / "data").mkdir()
 os.environ["MS_DATA_DIR"] = str(TMP / "data")
 os.environ["MS_SESSION_DAYS"] = "30"
@@ -76,9 +77,9 @@ def dovi(profile, compat=None, level=6):
 
 
 print("version and schema")
-check(__version__.startswith("2.6"), "version is 2.6 or a 2.6.x fix (2.5.10 rolls to the next minor)")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6), "version is 2.6 or later, got %s" % __version__)
 dbpy = (ROOT / "app/db.py").read_text()
-check("SCHEMA_VERSION = 15" in dbpy, "schema stays at 15")
+check(schema_at_least(dbpy, 15), "schema is 15 or later")
 check('("items", "hdr_type", "TEXT")' in dbpy, "additive hdr_type column, no schema bump")
 check('("items", "hdr_primaries", "TEXT")' in dbpy, "additive hdr_primaries column, no schema bump")
 db.row("SELECT hdr_primaries FROM items LIMIT 1")

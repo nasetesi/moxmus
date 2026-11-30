@@ -27,7 +27,8 @@ check('btn.classList.toggle("hidden", m === "none")' in js, "button hidden where
 check("enterpictureinpicture" in js and "leavepictureinpicture" in js and 'pl.classList.toggle("pip-min", on)' in js, "player steps aside in PiP and returns after")
 cp = js.split("function closePlayer() {")[1].split("\n}")[0]
 check("PIP.leave()" in cp, "closing the player leaves PiP")
-check("PIP.minimized()" in js.split('document.addEventListener("keydown", (e) => {\n  if (!P')[1].split("\n")[0], "player keys ignored while browsing in PiP")
+check("PIP.minimized()" in js and "in PiP the page is free for browsing" in js,
+      "player keys ignored while browsing in PiP")
 check("if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }" in js, "starting another film from PiP is clean")
 check("MSAndroid.pipAvailable" in js and "MSAndroid.pip(" in js and "MSAndroid.playing(" in js and "__msAndroidPip" in js, "Android app bridge for native PiP")
 check("html.android-pip .pl-top" in css, "Android PiP window shows only the picture")

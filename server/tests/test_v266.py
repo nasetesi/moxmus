@@ -37,7 +37,7 @@ srv = (ROOT / "app/server.py").read_text()
 trc = (ROOT / "app/transcode.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.6.6", "version is 2.6.6, got %s" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 6), "version is 2.6.6 or later, got %s" % __version__)
 check("## 2.6.6" in ch and ch.find("## 2.6.6") < ch.find("## 2.6.5"), "CHANGELOG has 2.6.6 above 2.6.5")
 sec = ch.split("## 2.6.6", 1)[1].split("## 2.6.5", 1)[0]
 check("ring" in sec.lower() and "9637FA" not in sec or "purple" in sec.lower(),
@@ -54,7 +54,7 @@ for bad in ("192.168.", "password=", "ms_session=secret", "ADMIN_PASSWORD", "BEG
 
 db.migrate()
 ver = db.get().execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
-check(str(ver) == "15", "schema stays at 15, got %s" % ver)
+check(int(ver) == int(__import__("app.db", fromlist=["SCHEMA_VERSION"]).SCHEMA_VERSION), "fresh migrate lands on the current schema (got %s)" % ver)
 
 print("overlay markup and styles")
 check('id="pl-ring"' in html and 'role="progressbar"' in html, "wait overlay has a progress ring")

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from _ciutil import schema_at_least
 FAILED = []
 
 
@@ -27,9 +28,9 @@ def check(cond, msg):
 # --------------------------------------------------------------------------- static
 print("== static ==")
 ver = (ROOT / "app" / "version.py").read_text()
-check('__version__ = "2.5.8"' in ver, "version is 2.5.8")
+check(__import__("re").search(r'__version__\s*=\s*"(\d+\.\d+(?:\.\d+)?)"', ver) and tuple(int(x) for x in __import__("re").search(r'__version__\s*=\s*"(\d+\.\d+(?:\.\d+)?)"', ver).group(1).split(".")) >= (2, 5, 8), "version is 2.5.8 or later")
 dbt = (ROOT / "app" / "db.py").read_text()
-check("SCHEMA_VERSION = 15" in dbt, "schema stays at 15")
+check(schema_at_least(dbt, 15), "schema is 15 or later")
 check('("remote_items", "show_poster", "TEXT")' in dbt, "remote_items can store show_poster without a schema bump")
 tmdb = (ROOT / "app" / "tmdb.py").read_text()
 check("def series_card_art(" in tmdb, "series_card_art helper exists")
@@ -346,149 +347,153 @@ try:
     check(summary.get("show") == "The Office" and summary.get("season") == 1 and summary.get("episode") == 5,
           "fed catalog includes show/season/episode")
 
-    from playwright.sync_api import sync_playwright
-    PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
-                "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
-    TV_UA = ("Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2) AppleWebKit/537.36 (KHTML, like Gecko) "
-             "Chrome/120.0.0.0 Mobile Safari/537.36 MediaServerAndroid/2.4.4 AndroidTV")
-    with sync_playwright() as p:
-        br = p.chromium.launch(channel="chrome", headless=True,
-                               args=["--no-sandbox", "--disable-gpu", "--disk-cache-size=1"])
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as e:
+        print("skip: Playwright is not installed; skipping the live browser test (%s)" % e)
+    else:
+        PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+                    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+        TV_UA = ("Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2) AppleWebKit/537.36 (KHTML, like Gecko) "
+                 "Chrome/120.0.0.0 Mobile Safari/537.36 MediaServerAndroid/2.4.4 AndroidTV")
+        with sync_playwright() as p:
+            br = p.chromium.launch(channel="chrome", headless=True,
+                                   args=["--no-sandbox", "--disable-gpu", "--disk-cache-size=1"])
 
-        # Phone home
-        ctx = br.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
-                             user_agent=PHONE_UA, is_mobile=True, has_touch=True)
-        page = ctx.new_page()
-        login_page(page, PORT)
-        page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
-        page.wait_for_selector("#view .strip.cw .card", timeout=15000)
-        page.wait_for_timeout(400)
-        info = page.evaluate("""() => {
-          const cards = [...document.querySelectorAll('#view .strip.cw .card')].map(c => {
-            const art = c.querySelector('.art');
-            const r = art ? art.getBoundingClientRect() : {width:0,height:0};
-            return {
+            # Phone home
+            ctx = br.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                 user_agent=PHONE_UA, is_mobile=True, has_touch=True)
+            page = ctx.new_page()
+            login_page(page, PORT)
+            page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
+            page.wait_for_selector("#view .strip.cw .card", timeout=15000)
+            page.wait_for_timeout(400)
+            info = page.evaluate("""() => {
+              const cards = [...document.querySelectorAll('#view .strip.cw .card')].map(c => {
+                const art = c.querySelector('.art');
+                const r = art ? art.getBoundingClientRect() : {width:0,height:0};
+                return {
+                  title: (c.querySelector('.t')||{}).textContent||'',
+                  sub: (c.querySelector('.s')||{}).textContent||'',
+                  land: c.classList.contains('landscape'),
+                  ratio: r.height ? r.width / r.height : 0,
+                  bg: art ? (art.getAttribute('data-bg')||'') : '',
+                  bar: !!c.querySelector('.bar'),
+                };
+              });
+              return cards;
+            }""")
+            office_c = next((c for c in info if "The Office" in c["title"]), None)
+            adams_c = next((c for c in info if "John Adams" in c["title"]), None)
+            ember_c = next((c for c in info if "Ember Road" in c["title"]), None)
+            check(bool(office_c), "phone Continue Watching shows The Office")
+            check(bool(adams_c), "phone Continue Watching shows John Adams")
+            if office_c:
+                check(not office_c["land"], "The Office card is not landscape")
+                check(office_c["ratio"] < 0.85, "The Office card is tall (ratio=%.2f, expected ~2/3)" % office_c["ratio"])
+                check(ids["The Office poster"] in office_c["bg"], "The Office card art is the series poster, not the still")
+                check(ids["The Office S01E05 still"] not in office_c["bg"],
+                      "The Office card art is not the episode still")
+                check("S01E05" in office_c["sub"], "The Office subtitle includes S01E05")
+                check(office_c["bar"], "The Office card keeps the progress bar")
+            if adams_c:
+                check(not adams_c["land"] and ids["John Adams poster"] in adams_c["bg"],
+                      "John Adams card is a tall series poster")
+                check("S01E01" in adams_c["sub"], "John Adams subtitle includes S01E01")
+            if ember_c and office_c:
+                check(abs(ember_c["ratio"] - office_c["ratio"]) < 0.12,
+                      "episode and movie cards are the same size (ratios %.2f vs %.2f)" % (office_c["ratio"], ember_c["ratio"]))
+
+            # My List page
+            page.goto("http://127.0.0.1:%d/#/mylist" % PORT, wait_until="domcontentloaded")
+            page.wait_for_selector("#view .card", timeout=15000)
+            page.wait_for_timeout(300)
+            mlinfo = page.evaluate("""() => [...document.querySelectorAll('#view .card')].map(c => ({
+              title: (c.querySelector('.t')||{}).textContent||'',
+              land: c.classList.contains('landscape'),
+              bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
+            }))""")
+            oc = next((c for c in mlinfo if "The Office" in c["title"]), None)
+            check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
+                  "My List uses the series poster for The Office")
+
+            # Show details list keeps stills (wide thumbs, not cardItem posters)
+            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], "The%20Office"),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector("#view .list .li .thumb", timeout=15000)
+            page.wait_for_timeout(300)
+            thumbs = page.evaluate("""() => [...document.querySelectorAll('#view .list .li .thumb')].map(t => ({
+              bg: t.getAttribute('style')||t.style.backgroundImage||'',
+            }))""")
+            check(any(ids["The Office S01E05 still"] in (t["bg"] or "") for t in thumbs),
+                  "the show details episode list still uses the episode still")
+            check(not any(ids["The Office poster"] in (t["bg"] or "") for t in thumbs),
+                  "the show details episode list does not use the series poster as the still")
+            ctx.close()
+
+            # TV home hero
+            ctx = br.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1, user_agent=TV_UA)
+            page = ctx.new_page()
+            page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
+            login_page(page, PORT)
+            page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
+            page.wait_for_selector("#tv-hero, #view .strip.cw .card", timeout=20000)
+            page.evaluate("""() => {
+              const c = document.querySelector('#view .strip.cw .card');
+              if (c && window.TV) TV.focus(c);
+            }""")
+            page.wait_for_timeout(500)
+            hero = page.evaluate("""() => {
+              const title = (document.getElementById('tv-hero-title')||{}).textContent||'';
+              const facts = (document.getElementById('tv-hero-facts')||{}).textContent||'';
+              const a = document.getElementById('tv-hero-a');
+              const b = document.getElementById('tv-hero-b');
+              const bg = ((a && a.style.backgroundImage) || '') + ' ' + ((b && b.style.backgroundImage) || '');
+              const c = document.activeElement && document.activeElement.closest
+                ? document.activeElement.closest('#view .card') : document.querySelector('#view .strip.cw .card');
+              const art = c && c.querySelector('.art');
+              const r = art ? art.getBoundingClientRect() : {width:0,height:0};
+              return {
+                title, facts, bg,
+                land: !!(c && c.classList.contains('landscape')),
+                ratio: r.height ? r.width / r.height : 0,
+                cardBg: art ? (art.getAttribute('data-bg')||'') : '',
+                cardTitle: (c && c.querySelector('.t') && c.querySelector('.t').textContent) || '',
+              };
+            }""")
+            check("The Office" in hero["title"] or "John Adams" in hero["title"] or "Ember Road" in hero["title"],
+                  "TV hero has a title (%r)" % hero["title"])
+            # Focus first continue card, which should be The Office S01E05 (newest)
+            if "The Office" in (hero["title"] or "") or "The Office" in (hero.get("cardTitle") or ""):
+                check("The Office" in hero["title"], "TV hero title for an Office episode is the series name, not the episode")
+                check("S01E" in hero["facts"], "TV hero facts include the episode code")
+                check(ids["The Office backdrop"] in hero["bg"], "TV hero uses the series backdrop")
+                check(ids["The Office S01E05 still"] not in hero["bg"], "TV hero does not use the episode still as the backdrop")
+                check(not hero["land"] and ids["The Office poster"] in hero["cardBg"],
+                      "TV Continue Watching card is the series poster")
+                check(hero["ratio"] < 0.85, "TV episode card is tall (ratio=%.2f)" % hero["ratio"])
+            ctx.close()
+
+            # Desktop
+            ctx = br.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+            page = ctx.new_page()
+            login_page(page, PORT)
+            page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
+            page.wait_for_selector("#view .strip.cw .card", timeout=15000)
+            page.wait_for_timeout(300)
+            dinfo = page.evaluate("""() => [...document.querySelectorAll('#view .strip.cw .card')].map(c => ({
               title: (c.querySelector('.t')||{}).textContent||'',
               sub: (c.querySelector('.s')||{}).textContent||'',
               land: c.classList.contains('landscape'),
-              ratio: r.height ? r.width / r.height : 0,
-              bg: art ? (art.getAttribute('data-bg')||'') : '',
-              bar: !!c.querySelector('.bar'),
-            };
-          });
-          return cards;
-        }""")
-        office_c = next((c for c in info if "The Office" in c["title"]), None)
-        adams_c = next((c for c in info if "John Adams" in c["title"]), None)
-        ember_c = next((c for c in info if "Ember Road" in c["title"]), None)
-        check(bool(office_c), "phone Continue Watching shows The Office")
-        check(bool(adams_c), "phone Continue Watching shows John Adams")
-        if office_c:
-            check(not office_c["land"], "The Office card is not landscape")
-            check(office_c["ratio"] < 0.85, "The Office card is tall (ratio=%.2f, expected ~2/3)" % office_c["ratio"])
-            check(ids["The Office poster"] in office_c["bg"], "The Office card art is the series poster, not the still")
-            check(ids["The Office S01E05 still"] not in office_c["bg"],
-                  "The Office card art is not the episode still")
-            check("S01E05" in office_c["sub"], "The Office subtitle includes S01E05")
-            check(office_c["bar"], "The Office card keeps the progress bar")
-        if adams_c:
-            check(not adams_c["land"] and ids["John Adams poster"] in adams_c["bg"],
-                  "John Adams card is a tall series poster")
-            check("S01E01" in adams_c["sub"], "John Adams subtitle includes S01E01")
-        if ember_c and office_c:
-            check(abs(ember_c["ratio"] - office_c["ratio"]) < 0.12,
-                  "episode and movie cards are the same size (ratios %.2f vs %.2f)" % (office_c["ratio"], ember_c["ratio"]))
-
-        # My List page
-        page.goto("http://127.0.0.1:%d/#/mylist" % PORT, wait_until="domcontentloaded")
-        page.wait_for_selector("#view .card", timeout=15000)
-        page.wait_for_timeout(300)
-        mlinfo = page.evaluate("""() => [...document.querySelectorAll('#view .card')].map(c => ({
-          title: (c.querySelector('.t')||{}).textContent||'',
-          land: c.classList.contains('landscape'),
-          bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
-        }))""")
-        oc = next((c for c in mlinfo if "The Office" in c["title"]), None)
-        check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
-              "My List uses the series poster for The Office")
-
-        # Show details list keeps stills (wide thumbs, not cardItem posters)
-        page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], "The%20Office"),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector("#view .list .li .thumb", timeout=15000)
-        page.wait_for_timeout(300)
-        thumbs = page.evaluate("""() => [...document.querySelectorAll('#view .list .li .thumb')].map(t => ({
-          bg: t.getAttribute('style')||t.style.backgroundImage||'',
-        }))""")
-        check(any(ids["The Office S01E05 still"] in (t["bg"] or "") for t in thumbs),
-              "the show details episode list still uses the episode still")
-        check(not any(ids["The Office poster"] in (t["bg"] or "") for t in thumbs),
-              "the show details episode list does not use the series poster as the still")
-        ctx.close()
-
-        # TV home hero
-        ctx = br.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1, user_agent=TV_UA)
-        page = ctx.new_page()
-        page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
-        login_page(page, PORT)
-        page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
-        page.wait_for_selector("#tv-hero, #view .strip.cw .card", timeout=20000)
-        page.evaluate("""() => {
-          const c = document.querySelector('#view .strip.cw .card');
-          if (c && window.TV) TV.focus(c);
-        }""")
-        page.wait_for_timeout(500)
-        hero = page.evaluate("""() => {
-          const title = (document.getElementById('tv-hero-title')||{}).textContent||'';
-          const facts = (document.getElementById('tv-hero-facts')||{}).textContent||'';
-          const a = document.getElementById('tv-hero-a');
-          const b = document.getElementById('tv-hero-b');
-          const bg = ((a && a.style.backgroundImage) || '') + ' ' + ((b && b.style.backgroundImage) || '');
-          const c = document.activeElement && document.activeElement.closest
-            ? document.activeElement.closest('#view .card') : document.querySelector('#view .strip.cw .card');
-          const art = c && c.querySelector('.art');
-          const r = art ? art.getBoundingClientRect() : {width:0,height:0};
-          return {
-            title, facts, bg,
-            land: !!(c && c.classList.contains('landscape')),
-            ratio: r.height ? r.width / r.height : 0,
-            cardBg: art ? (art.getAttribute('data-bg')||'') : '',
-            cardTitle: (c && c.querySelector('.t') && c.querySelector('.t').textContent) || '',
-          };
-        }""")
-        check("The Office" in hero["title"] or "John Adams" in hero["title"] or "Ember Road" in hero["title"],
-              "TV hero has a title (%r)" % hero["title"])
-        # Focus first continue card, which should be The Office S01E05 (newest)
-        if "The Office" in (hero["title"] or "") or "The Office" in (hero.get("cardTitle") or ""):
-            check("The Office" in hero["title"], "TV hero title for an Office episode is the series name, not the episode")
-            check("S01E" in hero["facts"], "TV hero facts include the episode code")
-            check(ids["The Office backdrop"] in hero["bg"], "TV hero uses the series backdrop")
-            check(ids["The Office S01E05 still"] not in hero["bg"], "TV hero does not use the episode still as the backdrop")
-            check(not hero["land"] and ids["The Office poster"] in hero["cardBg"],
-                  "TV Continue Watching card is the series poster")
-            check(hero["ratio"] < 0.85, "TV episode card is tall (ratio=%.2f)" % hero["ratio"])
-        ctx.close()
-
-        # Desktop
-        ctx = br.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
-        page = ctx.new_page()
-        login_page(page, PORT)
-        page.goto("http://127.0.0.1:%d/#/home" % PORT, wait_until="domcontentloaded")
-        page.wait_for_selector("#view .strip.cw .card", timeout=15000)
-        page.wait_for_timeout(300)
-        dinfo = page.evaluate("""() => [...document.querySelectorAll('#view .strip.cw .card')].map(c => ({
-          title: (c.querySelector('.t')||{}).textContent||'',
-          sub: (c.querySelector('.s')||{}).textContent||'',
-          land: c.classList.contains('landscape'),
-          bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
-        }))""")
-        oc = next((c for c in dinfo if "The Office" in c["title"]), None)
-        check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
-              "desktop Continue Watching uses the series poster for The Office")
-        check(bool(oc) and "S01E05" in oc["sub"] and "Basketball" in oc["sub"],
-              "desktop subtitle includes S01E05 and the episode name")
-        ctx.close()
-        br.close()
+              bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
+            }))""")
+            oc = next((c for c in dinfo if "The Office" in c["title"]), None)
+            check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
+                  "desktop Continue Watching uses the series poster for The Office")
+            check(bool(oc) and "S01E05" in oc["sub"] and "Basketball" in oc["sub"],
+                  "desktop subtitle includes S01E05 and the episode name")
+            ctx.close()
+            br.close()
 finally:
     stop(proc)
 

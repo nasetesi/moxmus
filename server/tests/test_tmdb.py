@@ -22,7 +22,7 @@ os.environ.update({"MS_DATA_DIR": TMP, "MS_TMDB_API_BASE": "http://127.0.0.1:%d/
 import mock_tmdb  # noqa: E402
 from app import config, db, scanner, settings, tmdb  # noqa: E402
 
-MEDIA = Path(sys.argv[1] if len(sys.argv) > 1 else "/workspace/media-server/testmedia")
+MEDIA = Path(sys.argv[1] if len(sys.argv) > 1 else str(HERE / "testmedia"))
 ok_count = 0
 
 

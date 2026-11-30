@@ -12,6 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from _ciutil import schema_at_least
+from _ciutil import at_least
 FAILED = []
 
 
@@ -25,9 +27,9 @@ def check(cond, msg):
 
 print("== static ==")
 ver = (ROOT / "app" / "version.py").read_text()
-check('__version__ = "2.5.10"' in ver, "version is 2.5.10")
+check(__import__("re").search(r'__version__\s*=\s*"(\d+\.\d+(?:\.\d+)?)"', ver) and tuple(int(x) for x in __import__("re").search(r'__version__\s*=\s*"(\d+\.\d+(?:\.\d+)?)"', ver).group(1).split(".")) >= (2, 5, 10), "version is 2.5.10 or later")
 dbt = (ROOT / "app" / "db.py").read_text()
-check("SCHEMA_VERSION = 15" in dbt, "schema stays at 15")
+check(schema_at_least(dbt, 15), "schema is 15 or later")
 js = (ROOT / "app" / "static" / "app.js").read_text()
 check("function seriesPoster(i)" in js, "app.js has seriesPoster")
 check("function seriesPosterOnly(i)" in js, "app.js has seriesPosterOnly")
@@ -330,158 +332,162 @@ try:
           "when there is no series or season poster, the still is used")
 
     health = api.call("/api/health")
-    check(health.get("version") == "2.5.10", "health reports 2.5.10")
+    check(at_least(health.get("version") or "0", (2, 5, 10)), "health reports 2.5.10")
 
-    from playwright.sync_api import sync_playwright
-    PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
-                "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
-    TV_UA = ("Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2) AppleWebKit/537.36 (KHTML, like Gecko) "
-             "Chrome/120.0.0.0 Mobile Safari/537.36 MediaServerAndroid/2.4.4 AndroidTV")
-    with sync_playwright() as p:
-        br = p.chromium.launch(channel="chrome", headless=True,
-                               args=["--no-sandbox", "--disable-gpu", "--disk-cache-size=1"])
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as e:
+        print("skip: Playwright is not installed; skipping the live browser test (%s)" % e)
+    else:
+        PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+                    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+        TV_UA = ("Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2) AppleWebKit/537.36 (KHTML, like Gecko) "
+                 "Chrome/120.0.0.0 Mobile Safari/537.36 MediaServerAndroid/2.4.4 AndroidTV")
+        with sync_playwright() as p:
+            br = p.chromium.launch(channel="chrome", headless=True,
+                                   args=["--no-sandbox", "--disable-gpu", "--disk-cache-size=1"])
 
-        ctx = br.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
-                             user_agent=PHONE_UA, is_mobile=True, has_touch=True)
-        page = ctx.new_page()
-        login_page(page, PORT)
+            ctx = br.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                 user_agent=PHONE_UA, is_mobile=True, has_touch=True)
+            page = ctx.new_page()
+            login_page(page, PORT)
 
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(300)
-        info = art_info(page, ".detail .poster")
-        check(info and info["series"] and not info["land"], "phone episode details poster is portrait .series")
-        check(info and ids["John Adams poster"] in (info["bg"] or ""),
-              "phone episode details uses the series poster file")
-        check(info and ids["John Adams S01E01 still"] not in (info["bg"] or ""),
-              "phone episode details does not use the episode still")
-        if info:
-            check(200 <= info["w"] <= 270, "phone episode poster width is about 55–60%% of 390px (got %.1f)" % info["w"])
-            check(0.62 <= info["ratio"] <= 0.72, "phone episode poster aspect is ~2:3 (got %.3f)" % info["ratio"])
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(300)
+            info = art_info(page, ".detail .poster")
+            check(info and info["series"] and not info["land"], "phone episode details poster is portrait .series")
+            check(info and ids["John Adams poster"] in (info["bg"] or ""),
+                  "phone episode details uses the series poster file")
+            check(info and ids["John Adams S01E01 still"] not in (info["bg"] or ""),
+                  "phone episode details does not use the episode still")
+            if info:
+                check(200 <= info["w"] <= 270, "phone episode poster width is about 55–60%% of 390px (got %.1f)" % info["w"])
+                check(0.62 <= info["ratio"] <= 0.72, "phone episode poster aspect is ~2:3 (got %.3f)" % info["ratio"])
 
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Ember Road"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(300)
-        minfo = art_info(page, ".detail .poster")
-        check(minfo and not minfo["series"] and not minfo["land"], "phone movie poster is not .series")
-        if minfo:
-            check(250 <= minfo["w"] <= 310, "phone movie poster keeps ~70vw/300px size (got %.1f)" % minfo["w"])
-            check(minfo["w"] > (info["w"] if info else 0), "phone movie poster is wider than the episode series poster")
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Ember Road"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(300)
+            minfo = art_info(page, ".detail .poster")
+            check(minfo and not minfo["series"] and not minfo["land"], "phone movie poster is not .series")
+            if minfo:
+                check(250 <= minfo["w"] <= 310, "phone movie poster keeps ~70vw/300px size (got %.1f)" % minfo["w"])
+                check(minfo["w"] > (info["w"] if info else 0), "phone movie poster is wider than the episode series poster")
 
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Lone Season S01E01"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(250)
-        linfo = art_info(page, ".detail .poster")
-        check(linfo and linfo["series"] and ids["Lone Season season"] in (linfo["bg"] or ""),
-              "phone details fall back to the season poster")
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Lone Season S01E01"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(250)
+            linfo = art_info(page, ".detail .poster")
+            check(linfo and linfo["series"] and ids["Lone Season season"] in (linfo["bg"] or ""),
+                  "phone details fall back to the season poster")
 
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Still Only S01E01"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(250)
-        sinfo = art_info(page, ".detail .poster")
-        check(sinfo and sinfo["land"] and not sinfo["series"],
-              "phone details stay landscape when only a still is available")
-        check(sinfo and ids["Still Only S01E01 still"] in (sinfo["bg"] or ""),
-              "phone details last-resort art is the still")
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Still Only S01E01"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(250)
+            sinfo = art_info(page, ".detail .poster")
+            check(sinfo and sinfo["land"] and not sinfo["series"],
+                  "phone details stay landscape when only a still is available")
+            check(sinfo and ids["Still Only S01E01 still"] in (sinfo["bg"] or ""),
+                  "phone details last-resort art is the still")
 
-        page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
-        page.wait_for_timeout(300)
-        rows = page.evaluate(
-            """() => Array.from(document.querySelectorAll('.list .li.ep')).map(li => {
-              const thumb = li.querySelector('.thumb.portrait');
-              const code = (li.querySelector('.ep-code') || {}).textContent || '';
-              const title = (li.querySelector('.ttl b') || {}).textContent || '';
-              const cs = thumb ? getComputedStyle(thumb) : {};
-              const r = thumb ? thumb.getBoundingClientRect() : {width:0,height:0};
-              return {code, title, bg: cs.backgroundImage || '', w: r.width, h: r.height,
-                      ratio: r.height ? r.width / r.height : 0};
-            })""")
-        check(len(rows) >= 2, "show details lists the season's episodes")
-        check(any(r["code"].replace(" ", "") == "S01E05" and "Basketball" in r["title"] for r in rows),
-              "episode list shows S01E05 and the episode name")
-        check(all(ids["The Office poster"] in r["bg"] for r in rows),
-              "every show-list thumb uses the series poster")
-        check(all(ids["The Office S01E05 still"] not in r["bg"] and ids["The Office S01E04 still"] not in r["bg"]
-                  for r in rows),
-              "show-list thumbs do not use episode stills")
-        check(all(0.62 <= r["ratio"] <= 0.72 for r in rows), "show-list thumbs are 2:3")
-        check(all(60 <= r["w"] <= 100 for r in rows),
-              "phone show-list thumbs stay compact (got %s)" % [round(r["w"], 1) for r in rows])
-        ctx.close()
+            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
+            page.wait_for_timeout(300)
+            rows = page.evaluate(
+                """() => Array.from(document.querySelectorAll('.list .li.ep')).map(li => {
+                  const thumb = li.querySelector('.thumb.portrait');
+                  const code = (li.querySelector('.ep-code') || {}).textContent || '';
+                  const title = (li.querySelector('.ttl b') || {}).textContent || '';
+                  const cs = thumb ? getComputedStyle(thumb) : {};
+                  const r = thumb ? thumb.getBoundingClientRect() : {width:0,height:0};
+                  return {code, title, bg: cs.backgroundImage || '', w: r.width, h: r.height,
+                          ratio: r.height ? r.width / r.height : 0};
+                })""")
+            check(len(rows) >= 2, "show details lists the season's episodes")
+            check(any(r["code"].replace(" ", "") == "S01E05" and "Basketball" in r["title"] for r in rows),
+                  "episode list shows S01E05 and the episode name")
+            check(all(ids["The Office poster"] in r["bg"] for r in rows),
+                  "every show-list thumb uses the series poster")
+            check(all(ids["The Office S01E05 still"] not in r["bg"] and ids["The Office S01E04 still"] not in r["bg"]
+                      for r in rows),
+                  "show-list thumbs do not use episode stills")
+            check(all(0.62 <= r["ratio"] <= 0.72 for r in rows), "show-list thumbs are 2:3")
+            check(all(60 <= r["w"] <= 100 for r in rows),
+                  "phone show-list thumbs stay compact (got %s)" % [round(r["w"], 1) for r in rows])
+            ctx.close()
 
-        # TV 1920x1080 episode details
-        ctx = br.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1, user_agent=TV_UA)
-        page = ctx.new_page()
-        page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
-        login_page(page, PORT)
-        page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(400)
-        tinfo = art_info(page, ".detail .poster")
-        check(tinfo and tinfo["series"] and not tinfo["land"], "TV episode details poster is portrait .series")
-        check(tinfo and ids["John Adams poster"] in (tinfo["bg"] or ""),
-              "TV episode details uses the series poster")
-        if tinfo:
-            check(tinfo["w"] <= 330, "TV episode poster stays within the first-screen size (got %.1f)" % tinfo["w"])
-            check(0.62 <= tinfo["ratio"] <= 0.72, "TV episode poster aspect is ~2:3")
-        # backdrop
-        dbg = page.evaluate(
-            """() => {
-              const el = document.querySelector('.detail-bg .dbg-img');
-              return el ? getComputedStyle(el).backgroundImage : '';
-            }""")
-        check(ids["John Adams backdrop"] in (dbg or ""), "TV episode details backdrop is the series backdrop")
-        # first-screen cast was a 2.5.6 constraint; there may be no cast in this seed
-        poster_bottom = page.evaluate(
-            "() => { const el = document.querySelector('.detail .poster'); return el ? el.getBoundingClientRect().bottom : 0; }")
-        check(poster_bottom and poster_bottom < 1080, "TV episode poster fits on the first screen")
+            # TV 1920x1080 episode details
+            ctx = br.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=1, user_agent=TV_UA)
+            page = ctx.new_page()
+            page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
+            login_page(page, PORT)
+            page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(400)
+            tinfo = art_info(page, ".detail .poster")
+            check(tinfo and tinfo["series"] and not tinfo["land"], "TV episode details poster is portrait .series")
+            check(tinfo and ids["John Adams poster"] in (tinfo["bg"] or ""),
+                  "TV episode details uses the series poster")
+            if tinfo:
+                check(tinfo["w"] <= 330, "TV episode poster stays within the first-screen size (got %.1f)" % tinfo["w"])
+                check(0.62 <= tinfo["ratio"] <= 0.72, "TV episode poster aspect is ~2:3")
+            # backdrop
+            dbg = page.evaluate(
+                """() => {
+                  const el = document.querySelector('.detail-bg .dbg-img');
+                  return el ? getComputedStyle(el).backgroundImage : '';
+                }""")
+            check(ids["John Adams backdrop"] in (dbg or ""), "TV episode details backdrop is the series backdrop")
+            # first-screen cast was a 2.5.6 constraint; there may be no cast in this seed
+            poster_bottom = page.evaluate(
+                "() => { const el = document.querySelector('.detail .poster'); return el ? el.getBoundingClientRect().bottom : 0; }")
+            check(poster_bottom and poster_bottom < 1080, "TV episode poster fits on the first screen")
 
-        page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
-        page.wait_for_timeout(300)
-        tvrows = page.evaluate(
-            """() => Array.from(document.querySelectorAll('.list .li.ep')).map(li => {
-              const thumb = li.querySelector('.thumb.portrait');
-              const code = (li.querySelector('.ep-code') || {}).textContent || '';
-              const bg = thumb ? getComputedStyle(thumb).backgroundImage : '';
-              const r = thumb ? thumb.getBoundingClientRect() : {width:0,height:0};
-              return {code, bg, ratio: r.height ? r.width / r.height : 0, w: r.width};
-            })""")
-        check(any(r["code"].replace(" ", "") == "S01E04" for r in tvrows), "TV show list includes S01E04")
-        check(all(ids["The Office poster"] in r["bg"] for r in tvrows),
-              "TV show-list thumbs use the series poster")
-        check(all(0.62 <= r["ratio"] <= 0.72 for r in tvrows), "TV show-list thumbs are 2:3")
-        check(all(100 <= r["w"] <= 160 for r in tvrows),
-              "TV show-list thumbs stay compact (got %s)" % [round(r["w"], 1) for r in tvrows])
-        ctx.close()
+            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
+            page.wait_for_timeout(300)
+            tvrows = page.evaluate(
+                """() => Array.from(document.querySelectorAll('.list .li.ep')).map(li => {
+                  const thumb = li.querySelector('.thumb.portrait');
+                  const code = (li.querySelector('.ep-code') || {}).textContent || '';
+                  const bg = thumb ? getComputedStyle(thumb).backgroundImage : '';
+                  const r = thumb ? thumb.getBoundingClientRect() : {width:0,height:0};
+                  return {code, bg, ratio: r.height ? r.width / r.height : 0, w: r.width};
+                })""")
+            check(any(r["code"].replace(" ", "") == "S01E04" for r in tvrows), "TV show list includes S01E04")
+            check(all(ids["The Office poster"] in r["bg"] for r in tvrows),
+                  "TV show-list thumbs use the series poster")
+            check(all(0.62 <= r["ratio"] <= 0.72 for r in tvrows), "TV show-list thumbs are 2:3")
+            check(all(100 <= r["w"] <= 160 for r in tvrows),
+                  "TV show-list thumbs stay compact (got %s)" % [round(r["w"], 1) for r in tvrows])
+            ctx.close()
 
-        # 960x540 DPR 2
-        ctx = br.new_context(viewport={"width": 960, "height": 540}, device_scale_factor=2, user_agent=TV_UA)
-        page = ctx.new_page()
-        page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
-        login_page(page, PORT)
-        page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
-        page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
-                  wait_until="domcontentloaded")
-        page.wait_for_selector(".detail .poster", timeout=15000)
-        page.wait_for_timeout(400)
-        s540 = art_info(page, ".detail .poster")
-        check(s540 and s540["series"] and not s540["land"], "960x540 TV episode details poster is portrait")
-        check(s540 and ids["John Adams poster"] in (s540["bg"] or ""),
-              "960x540 TV episode details uses the series poster")
-        if s540:
-            check(0.62 <= s540["ratio"] <= 0.72, "960x540 TV episode poster aspect is ~2:3")
-        ctx.close()
-        br.close()
+            # 960x540 DPR 2
+            ctx = br.new_context(viewport={"width": 960, "height": 540}, device_scale_factor=2, user_agent=TV_UA)
+            page = ctx.new_page()
+            page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
+            login_page(page, PORT)
+            page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+                      wait_until="domcontentloaded")
+            page.wait_for_selector(".detail .poster", timeout=15000)
+            page.wait_for_timeout(400)
+            s540 = art_info(page, ".detail .poster")
+            check(s540 and s540["series"] and not s540["land"], "960x540 TV episode details poster is portrait")
+            check(s540 and ids["John Adams poster"] in (s540["bg"] or ""),
+                  "960x540 TV episode details uses the series poster")
+            if s540:
+                check(0.62 <= s540["ratio"] <= 0.72, "960x540 TV episode poster aspect is ~2:3")
+            ctx.close()
+            br.close()
 finally:
     stop(proc)
 

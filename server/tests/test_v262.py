@@ -1,5 +1,6 @@
 """2.6.2: Direct Play start hang — yield preload, start timeout, phone native=1."""
 import os
+import re
 import sys
 import tempfile
 import time
@@ -38,9 +39,13 @@ rd = (ROOT / "README.md").read_text()
 ver = (ROOT / "app/version.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.6.2", "version is 2.6.2")
-check("## 2.6.2" in ch and ch.find("## 2.6.2") < ch.find("## 2.6.1"), "CHANGELOG has 2.6.2 above 2.6.1")
-sec = ch.split("## 2.6.2", 1)[1].split("## 2.6.1", 1)[0]
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 2), "version is 2.6.2 or later, got %s" % __version__)
+def _heading_pos(text, ver):
+    m = re.search(r"^## " + re.escape(ver) + r"(?:\s|--|$)", text, re.M)
+    return m.start() if m else -1
+_p262, _p261 = _heading_pos(ch, "2.6.2"), _heading_pos(ch, "2.6.1")
+check(_p262 != -1 and _p261 != -1 and _p262 < _p261, "CHANGELOG has 2.6.2 above 2.6.1")
+sec = ch[_p262:_p261] if _p262 != -1 and _p261 != -1 else ""
 check("Waiting for the first picture" in sec or "Direct Play" in sec,
       "CHANGELOG 2.6.2 describes the Direct Play start fix")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public docs use 192.0.2.10")

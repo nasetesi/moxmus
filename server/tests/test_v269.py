@@ -42,7 +42,7 @@ SHORT = dict(ITEM, duration=30.0, id=1)
 
 
 print("version")
-check(__version__ == "2.6.9", "version is 2.6.9, got %s" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 9), "version is 2.6.9 or later, got %s" % __version__)
 
 print("mid-start transcode playlist")
 pl = transcode.playlist(ITEM, "?session=x", None, None, start=47)
@@ -107,7 +107,8 @@ with tempfile.TemporaryDirectory() as td:
 ch = (ROOT / "CHANGELOG.md").read_text()
 rd = (ROOT / "README.md").read_text()
 print("docs")
-check(__version__ == "2.6.9" and "## 2.6.9" in ch and ch.find("## 2.6.9") < ch.find("## 2.6.8"),
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 9), "version is 2.6.9 or later, got %s" % __version__)
+check("## 2.6.9" in ch and ch.find("## 2.6.9") < ch.find("## 2.6.8"),
       "CHANGELOG has 2.6.9 above 2.6.8")
 sec = ch.split("## 2.6.9", 1)[1].split("## 2.6.8", 1)[0]
 check("500" in sec and ("MEDIA-SEQUENCE" in sec or "start_seg" in sec or "playhead" in sec.lower()),

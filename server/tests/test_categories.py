@@ -12,6 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+from _ciutil import item_request
 PORT = 9561
 TMP = tempfile.mkdtemp(prefix="ms-cat-test-")
 os.environ.update({"MS_DATA_DIR": TMP, "MS_TMDB_API_BASE": "http://127.0.0.1:%d/3" % PORT,
@@ -169,7 +170,7 @@ def main():
     check(server.library_collections(1, q="nothing", u=U)["collections"] == [], "collection search")
 
     print("item detail / home")
-    d = server.item_detail(1, u=U)
+    d = server.item_detail(1, item_request(), u=U)
     check(d["genres"] == ["Drama", "Science Fiction"] and d["collection"]["id"] == 9001, "detail: genres + collection")
     check(d["certification"] == "PG-13" and d["tags"] == [], "detail: rating + tags")
     h = server.home(u=U)

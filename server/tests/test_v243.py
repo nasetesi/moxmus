@@ -15,7 +15,7 @@ def check(cond, msg):
 
 def test_version():
     from app.version import __version__
-    check(__version__ == "2.4.3", "version is 2.4.3, got " + __version__)
+    check(tuple(int(x) for x in __version__.split(".")) >= (2, 4, 3), "version is 2.4.3 or later, got %s" % __version__)
 
 
 def test_hls_segment_accepts_acopy():

@@ -1,8 +1,10 @@
 """2.4.1: player stats overlay — long GPU names stay inside the Encoder cell."""
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 JS = (ROOT / "app/static/app.js").read_text()
 CSS = (ROOT / "app/static/style.css").read_text()
 

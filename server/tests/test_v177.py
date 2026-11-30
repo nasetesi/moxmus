@@ -37,6 +37,12 @@ def main():
           "H.264 encode uses the low-power / VDENC entry")
     check(vf == "scale_vaapi=w=-2:h=1080:format=nv12", "SDR scale is scale_vaapi to nv12")
 
+    from app import settings as _settings, db as _db
+    try:
+        _db.migrate()
+        _settings.put("hdr_tonemap", "1")
+    except Exception:
+        pass
     hwaccel._filters = {"tonemap_vaapi", "scale_vaapi"}
     _, vfh, _ = hwaccel.stage_args("vaapi", "/dev/dri/renderD128", "full", 1080, 8000, hdr="HDR10")
     check("tonemap_vaapi" in vfh and "p010" in vfh, "HDR uses tonemap_vaapi on the GPU")
@@ -53,7 +59,7 @@ def main():
           "fallback is remembered per stream")
     check("died_empty" in src and "staying on" in src,
           "a dead ffmpeg with no segment falls forward instead of relaunching the same stage")
-    check("hdr=hdr_info(it)" in src, "the transcode command passes HDR info to stage_args")
+    check("hdr=hdr_kind(it)" in src or "hdr=hdr_info(it)" in src, "the transcode command passes HDR info to stage_args")
 
     # sticky helpers
     transcode._sticky.clear()

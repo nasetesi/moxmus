@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+from _ciutil import item_request
 PORT = 9562
 TMP = tempfile.mkdtemp(prefix="ms-home-test-")
 os.environ.update({"MS_DATA_DIR": TMP, "MS_TMDB_API_BASE": "http://127.0.0.1:%d/3" % PORT,
@@ -155,7 +156,7 @@ def main():
     check(ids("recommended", U2)[0] == 12 and ids("recommended")[0] == 12, "recommended pin for everyone")
     server.pin_item(12, {"row": "recommended", "mode": 0}, u=U1)
     check(ids("recommended", U2)[0] != 12, "back to automatic")
-    check(server.item_detail(11, u=U1)["pins"] == {"top": 1}, "item detail shows pins")
+    check(server.item_detail(11, item_request(), u=U1)["pins"] == {"top": 1}, "item detail shows pins")
     try:
         server.pin_item(11, {"row": "nope", "mode": 1}, u=U1)
         check(False, "bad row rejected")

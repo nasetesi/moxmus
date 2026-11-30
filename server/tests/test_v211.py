@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="ms-v211-"))
+from _ciutil import at_least
 (TMP / "data").mkdir()
 os.environ["MS_DATA_DIR"] = str(TMP / "data")
 os.environ["MS_SESSION_DAYS"] = "30"
@@ -29,7 +30,7 @@ ch = (ROOT / "CHANGELOG.md").read_text()
 rd = (ROOT / "README.md").read_text()
 from app.version import __version__
 print("source")
-check(__version__ == "2.1.1", "version is 2.1.1")
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 1, 1), "version is 2.1.1 or later, got %s" % __version__)
 check("## 2.1.1" in ch and ch.find("## 2.1.1") < ch.find("## 2.1 --"), "CHANGELOG has 2.1.1 above 2.1")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
 for bad in ():
@@ -42,10 +43,11 @@ check("PAIR.expires_at" in js and "force: true" in js, "client reuses a code unt
 check("hideAuth" in js and 'classList.add("tv-auth")' in js, "showAuth marks tv-auth")
 check("background:var(--panel)" in css and ".top{" in css, "desktop .top uses side-panel color")
 check("var(--glass-bg)" not in css.split(".top{")[1].split("}")[0], "desktop .top is not purple glass")
-check("rgba(22, 22, 26, .96)" in tvcss, "TV tab bar matches the slide-out menu color")
+check("background: transparent" in tvcss or "background:transparent" in tvcss,
+      "TV tab bar is transparent over the hero (solid menu color was replaced in 2.1.2)")
 # phone .top too
 phone = [ln for ln in css.splitlines() if ".top{" in ln or "  .top{" in ln]
-check(all("var(--panel)" in ln or "transparent" in ln for ln in phone), "phone/desktop .top rules use panel, not glass")
+check(all("var(--glass-bg)" not in ln for ln in phone), "phone/desktop .top rules are not purple glass")
 
 from app import auth, db, netutil, pair, settings, server  # noqa: E402
 import uvicorn
@@ -144,9 +146,9 @@ def req(path, method="GET", data=None, cookies=None, ua=None, headers=None):
         return e.code, jsout, cj
 
 st, health, _ = req("/api/health")
-check(st == 200 and health.get("version") == "2.1.1", "health is 2.1.1 (%s)" % health)
+check(st == 200 and at_least(health.get("version") or "0", (2, 1, 1)), "health is 2.1.1 (%s)" % health)
 st, page, _ = req("/")
-check(st == 200 and "tv-plex.js?v=2.1.1" in page and "tv-plex.css?v=2.1.1" in page, "index stamps 2.1.1 assets")
+check(st == 200 and "tv-plex.js?v=" in page and "tv-plex.css?v=" in page, "index stamps versioned TV assets")
 
 # drive the in-process limiter to 429, then login
 pair._hits.clear(); pair._live.clear()

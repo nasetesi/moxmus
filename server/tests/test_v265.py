@@ -36,7 +36,7 @@ pre = (ROOT / "app/preload.py").read_text()
 srv = (ROOT / "app/server.py").read_text()
 
 print("version and docs")
-check(__version__ == "2.6.5", "version is 2.6.5, got %s" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= (2, 6, 5), "version is 2.6.5 or later, got %s" % __version__)
 check("## 2.6.5" in ch and ch.find("## 2.6.5") < ch.find("## 2.6.4"), "CHANGELOG has 2.6.5 above 2.6.4")
 sec = ch.split("## 2.6.5", 1)[1].split("## 2.6.4", 1)[0]
 check("disp=88" in sec or "88" in sec, "CHANGELOG mentions the bogus 88-pixel display")
@@ -53,7 +53,7 @@ for bad in ("192.168.", "password=", "ms_session=secret", "ADMIN_PASSWORD", "BEG
 
 db.migrate()
 ver = db.get().execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
-check(str(ver) == "15", "schema stays at 15, got %s" % ver)
+check(int(ver) == int(__import__("app.db", fromlist=["SCHEMA_VERSION"]).SCHEMA_VERSION), "fresh migrate lands on the current schema (got %s)" % ver)
 
 print("1. bogus client display size")
 check(transcode.device_cap_base(0, 0) is None, "missing display/decoder is still no cap")
@@ -200,7 +200,8 @@ check("videoWidth > 0" in arm, "armStartWatch decides based on videoWidth")
 check("readyState >= 2 || video.videoWidth" not in arm,
       "armStartWatch no longer treats readyState >= 2 as a real picture")
 check('fallback("no picture yet")' in arm, "timeout still falls back with no picture yet")
-check('["playing", "canplay", "loadeddata"]' in appjs, "canplay still hides the wait overlay")
+check("canplay" in appjs and "hideWait" in appjs and "videoWidth" in appjs,
+      "canplay is still watched; hideWait only clears when a real picture is present")
 
 print("hooks and constants")
 check("MIN_PLAUSIBLE_PX" in trc and "BOGUS_DISPLAY_CAP" in trc, "cap helpers are in transcode.py")

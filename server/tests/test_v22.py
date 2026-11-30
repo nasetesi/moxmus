@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp(prefix="ms-v22-"))
+from _ciutil import schema_at_least
 (TMP / "data").mkdir()
 os.environ["MS_DATA_DIR"] = str(TMP / "data")
 os.environ["MS_SESSION_DAYS"] = "30"
@@ -56,7 +57,7 @@ check("2.2" in rd, "README mentions 2.2")
 check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
 
 print("schema 13 and backup")
-check("SCHEMA_VERSION = 13" in dbpy, "SCHEMA_VERSION is 13")
+check(schema_at_least(dbpy, 13), "schema is 13 or later")
 check("CREATE TABLE IF NOT EXISTS trickplay_cache" in dbpy, "trickplay_cache table")
 check('("items", "color_primaries"' in dbpy and '("items", "color_space"' in dbpy, "color_primaries and color_space columns")
 check("_backup_db(c, 13)" in dbpy, "migrate snapshots the DB before schema 13")
@@ -94,7 +95,7 @@ bak = s12 / "media-server.db.pre-schema13"
 check(bak.is_file(), "pre-schema13 backup was written")
 check(oct(bak.stat().st_mode & 0o777) == "0o600", "pre-schema13 backup is mode 600")
 ver = db.row("SELECT value FROM meta WHERE key='schema_version'")["value"]
-check(ver == "13", "migrate bumps schema to 13 (got %s)" % ver)
+check(int(ver) == int(__import__("app.db", fromlist=["SCHEMA_VERSION"]).SCHEMA_VERSION), "migrate bumps schema to the current version (got %s)" % ver)
 check(db.row("SELECT name FROM sqlite_master WHERE type='table' AND name='trickplay_cache'"),
       "trickplay_cache exists after migrate")
 # second migrate must not overwrite the first backup

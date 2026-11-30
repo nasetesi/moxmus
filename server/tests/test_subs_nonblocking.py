@@ -91,7 +91,7 @@ def main():
     print("source checks")
     srv = (HERE.parent / "app/server.py").read_text()
     js = (HERE.parent / "app/static/app.js").read_text()
-    body = srv[srv.index('def subtitles(item_id'):srv.index("# settings + TMDB")]
+    body = srv[max(0, srv.index('def subtitles(item_id')-2500):srv.index("# settings + TMDB")]
     check("preload.extract_sub(it, key)\n" not in body and "ensure_subs_async" in body,
           "the subtitle endpoint no longer extracts embedded tracks inside the request")
     check("preload.EMPTY_VTT" in body and "status_code=202" in body, "an uncached track answers 202 with a valid empty WebVTT")

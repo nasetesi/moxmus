@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+from _ciutil import item_request
 TMP = tempfile.mkdtemp(prefix="ms-v17-")
 os.environ["MS_DATA_DIR"] = TMP + "/data"
 from app import auth, db, homerows, server, sharehealth, titles  # noqa: E402
@@ -105,12 +106,12 @@ def main():
     check(len(e1) == 1 and e1[0]["id"] == ids["dupep"] and e1[0]["versions"] == 2, "S01E01 once, the 4K file first")
 
     print("details page: versions best first, copies, offline fallback")
-    d = server.item_detail(ids[(1, "A1080")], u=U)
+    d = server.item_detail(ids[(1, "A1080")], item_request(), u=U)
     check([v["id"] for v in d["versions"]] == [ids[(1, "A4k")], ids[(1, "A1080")]] and d["versions"][0]["res"] == "4K",
           "versions of this library, 4K first")
     check(d["copies"] == 1 and d["offline"] is False and d["fallback"] is None, "one copy elsewhere; share up -> no fallback")
     state(1, "offline")
-    d = server.item_detail(ids[(1, "A1080")], u=U)
+    d = server.item_detail(ids[(1, "A1080")], item_request(), u=U)
     check(d["offline"] and d["fallback"] == ids[(2, "A1080")] and d["fallback_library"] == "Primary Movies",
           "Secondary offline: plays the same-resolution copy on Primary")
     state(1, None)
@@ -166,7 +167,7 @@ def main():
     check({r["item_id"] for r in w} == {ids[(1, "B")], ids[(2, "B")]}, "Mark watched: both copies")
     ml = server.mylist(u=U)
     check([i["title"] for i in ml["watched"]] == ["Bravo"], "My List watched: once")
-    d = server.item_detail(ids[(1, "B")], u=U)
+    d = server.item_detail(ids[(1, "B")], item_request(), u=U)
     check(d["watched"], "the other copy shows as watched")
     server.save_progress(ids[(11, 1)], {"position": 100, "duration": 1500}, u=U)
     check(len(db.rows("SELECT 1 FROM progress WHERE user_id=1 AND position=100")) == 3, "episode progress: both shares + the 4K file")
