@@ -5,6 +5,13 @@ plugins { id 'com.android.application' }
 def ksPropsPath = project.findProperty('keystoreProps') ?: System.getenv('KEYSTORE_PROPS')
 def ksProps = new Properties()
 if (ksPropsPath && file(ksPropsPath).exists()) { file(ksPropsPath).withInputStream { ksProps.load(it) } }
+// CI (GitHub Actions): the same four values can come from repository secrets via
+// MOVINITE_KEYSTORE_FILE / MOVINITE_KEYSTORE_PASSWORD / MOVINITE_KEY_ALIAS /
+// MOVINITE_KEY_PASSWORD, so the keystore itself is never committed.
+['storeFile': 'MOVINITE_KEYSTORE_FILE', 'storePassword': 'MOVINITE_KEYSTORE_PASSWORD',
+ 'keyAlias': 'MOVINITE_KEY_ALIAS', 'keyPassword': 'MOVINITE_KEY_PASSWORD'].each { k, env ->
+    if (!ksProps[k] && System.getenv(env)) ksProps[k] = System.getenv(env)
+}
 
 android {
     namespace 'org.movinite.app'
@@ -23,7 +30,7 @@ android {
         release {
             if (ksProps['storeFile']) {
                 def sf = new File(ksProps['storeFile'])
-                storeFile sf.isAbsolute() ? sf : new File(file(ksPropsPath).parentFile, ksProps['storeFile'])
+                storeFile((sf.isAbsolute() || !ksPropsPath) ? sf : new File(file(ksPropsPath).parentFile, ksProps['storeFile']))
                 storePassword ksProps['storePassword']
                 keyAlias ksProps['keyAlias']
                 keyPassword ksProps['keyPassword']
