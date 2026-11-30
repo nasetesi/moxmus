@@ -25,9 +25,9 @@ public class SettingsAppTest {
     }
 
     @Test public void notInstalledMessagesMentionTheSettingsApp() {
-        assertTrue(SettingsApp.notInstalledMessage("setup").contains("Movinite Settings"));
-        assertTrue(SettingsApp.notInstalledMessage("share").contains("Movinite Settings"));
-        assertTrue(SettingsApp.notInstalledMessage("home").contains("Movinite Settings"));
+        assertTrue(SettingsApp.notInstalledMessage("setup").contains("MOXMUS Settings"));
+        assertTrue(SettingsApp.notInstalledMessage("share").contains("MOXMUS Settings"));
+        assertTrue(SettingsApp.notInstalledMessage("home").contains("MOXMUS Settings"));
     }
 
     @Test public void actionContract() {

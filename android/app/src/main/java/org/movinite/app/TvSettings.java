@@ -32,10 +32,10 @@ final class TvSettings {
         return "Signed in";
     }
 
-    /** "Movinite  ·  media.example.com" — name defaults to Movinite. */
+    /** "MOXMUS  ·  media.example.com" — name defaults to MOXMUS. */
     static String serverLabel(String serverName, String host) {
         String n = serverName == null ? "" : serverName.trim();
-        if (n.isEmpty()) n = "Movinite";
+        if (n.isEmpty()) n = "MOXMUS";
         String h = host == null ? "" : host.trim();
         if (h.isEmpty()) return n;
         if (n.equalsIgnoreCase(h)) return n;

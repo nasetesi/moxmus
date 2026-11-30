@@ -8,13 +8,13 @@
 3. Commit, then tag and push:
 
    ```bash
-   git tag -a v1.6 -m "Movinite 1.6"
+   git tag -a v1.6 -m "MOXMUS 1.6"
    git push origin main --tags
    ```
 
 4. The **Release** workflow (`.github/workflows/release.yml`) builds:
    - `media-server-verX.Y.Z.tar.gz` and `.sha256`, using `scripts/pack-server.sh`
-   - `movinite-android-vX.Y.apk` and `.sha256`, signed with the repository secrets (see
+   - `moxmus-android-vX.Y.apk` and `.sha256`, signed with the repository secrets (see
      [android-signing.md](android-signing.md)), or `...-debug.apk` if those aren't set
 
    It then creates a **draft** GitHub Release for the tag with these files attached. Review the notes, then publish it.

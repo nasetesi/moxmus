@@ -27,7 +27,7 @@ sub init()
     lines = []
     lines.Push("Signed in as " + FirstNonEmpty(m.global.username, "(your account)"))
     lines.Push("Server  " + m.global.serverUrl)
-    lines.Push("App  Movinite for Roku " + AppVersion())
+    lines.Push("App  MOXMUS for Roku " + AppVersion())
     if caps <> invalid
         bits = []
         if caps.hevc then bits.Push("HEVC")

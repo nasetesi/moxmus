@@ -1,10 +1,10 @@
-"""2.7.6: sign the Movinite Settings phone app in from the Movinite player app, without typing a password.
+"""2.7.6: sign the MOXMUS Settings phone app in from the MOXMUS player app, without typing a password.
 
     1. The admin is signed in to the player app. It calls POST /api/handoff/start {device_id}; the server answers with a short
        one-time code (valid 2 minutes) that is tied to that phone's device_id.
     2. The player opens the Settings app with the server address + code (deep link or Android intent).
     3. The Settings app calls POST /api/handoff/redeem {code, device_id, device_name} and gets a long-lived, revocable device
-       token (a normal session named "Movinite Settings . <phone>", listed and revocable under Account > Devices).
+       token (a normal session named "MOXMUS Settings . <phone>", listed and revocable under Account > Devices).
 
 Codes live in memory only (a server restart simply makes an unused code invalid) and only their hash is held. Admins only.
 """
@@ -47,7 +47,7 @@ def _sweep(now):
 def start(user, device_id):
     """-> {code, expires_in}. Raises PermissionError / ValueError / OverflowError (too many) for the route to map."""
     if not user.get("is_admin"):
-        raise PermissionError("Only an admin can set up Movinite Settings")
+        raise PermissionError("Only an admin can set up MOXMUS Settings")
     did = _valid_device(device_id)
     if not did:
         raise ValueError("device_id must be 8 to 64 letters, digits, - or _")
@@ -83,7 +83,7 @@ def redeem(code, device_id, device_name, ip=None, ua=None):
     if not u:
         raise LookupError("That code is not valid. Ask the player app for a new one")
     if auth.norm_role(u.get("role"), u.get("is_admin")) != "admin":
-        raise PermissionError("Only an admin can use Movinite Settings")
+        raise PermissionError("Only an admin can use MOXMUS Settings")
     if u.get("must_change_pw"):
         raise PermissionError("Change your password in the player app first")
     tok = auth.new_device_session(u["id"], device_name, ip=ip, ua=ua)

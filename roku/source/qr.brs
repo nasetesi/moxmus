@@ -1,4 +1,4 @@
-' Movinite Roku 0.1.3: byte-mode QR (ECC M, versions 1-10) for the pair-screen URL.
+' MOXMUS Roku 0.1.3: byte-mode QR (ECC M, versions 1-10) for the pair-screen URL.
 ' Painted as SceneGraph rectangles. ASCII-only; safe to call from the render thread.
 
 function QrFill(n as Integer, val as Integer) as Object

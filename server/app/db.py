@@ -264,7 +264,7 @@ CREATE TABLE IF NOT EXISTS pair_codes (
 );
 CREATE INDEX IF NOT EXISTS pair_codes_status ON pair_codes(status, expires_at);
 
--- 2.1: library sharing between Movinite servers (schema 12)
+-- 2.1: library sharing between MOXMUS servers (schema 12)
 CREATE TABLE IF NOT EXISTS peers (
     id INTEGER PRIMARY KEY,
     server_id TEXT NOT NULL UNIQUE,

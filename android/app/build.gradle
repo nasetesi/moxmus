@@ -17,13 +17,14 @@ android {
     namespace 'org.movinite.app'
     compileSdk 34
     defaultConfig {
-        // Public source stays org.movinite.app. A private APK can override with
+        // Public package is org.moxmus.app (org.movinite.app until 2.9.8; the Java namespace keeps the old
+        // name so component class names do not change). A private APK can override with
         // -PapplicationIdOverride=... or the APPLICATION_ID environment variable.
-        applicationId (project.findProperty('applicationIdOverride') ?: (System.getenv('APPLICATION_ID') ?: 'org.movinite.app'))
+        applicationId (project.findProperty('applicationIdOverride') ?: (System.getenv('APPLICATION_ID') ?: 'org.moxmus.app'))
         minSdk 24
         targetSdk 34
-        versionCode 49
-        versionName '2.9.8'
+        versionCode 50
+        versionName '2.9.9'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     signingConfigs {

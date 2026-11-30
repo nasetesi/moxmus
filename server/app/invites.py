@@ -5,7 +5,7 @@
 - sent from the inviting admin's own Gmail when it is connected (gmail.py); otherwise the admin gets a
   Copy link / QR code to share it themselves
 - accepting creates the account and signs the person in; wrong / used / expired links all get the same message
-- 2.7: an invite has a kind. account (the 1.9 behaviour), server (only a share code for the person's own Movinite
+- 2.7: an invite has a kind. account (the 1.9 behaviour), server (only a share code for the person's own MOXMUS
   server) or both (one email with the code and the account link; whichever is used first retires the other).
 """
 import hashlib
@@ -41,7 +41,8 @@ def valid_email(e):
 
 
 def server_name():
-    return (settings.get("server_name", "") or "").strip() or "Movinite"
+    n = (settings.get("server_name", "") or "").strip()
+    return "MOXMUS" if n in ("", "Movinite") else n      # 2.8.5: the old default name follows the rename
 
 
 def link_for(base_url, tok):
@@ -252,7 +253,7 @@ def _fmt_expiry(ts):
 
 def compose(inv, link, sender_name, base_url, share=None):
     """Returns (subject, text, html) for one invite. share: the share-code dict (fed.create_share_code) when the invite
-    also, or only, carries a code for the person's own Movinite server."""
+    also, or only, carries a code for the person's own MOXMUS server."""
     p = urlparse(base_url)
     host = p.netloc or base_url
     who = (sender_name or "").strip() or "Someone you know"
@@ -266,22 +267,22 @@ def compose(inv, link, sender_name, base_url, share=None):
     lib_txt = ", ".join(names) if names else "all of the libraries"
     exp = _fmt_expiry(inv["expires_at"])
     note = (inv.get("note") or "").strip()
-    subject = "%s invited you to their Movinite" % first if kind != "server" else "%s shared their Movinite library with you" % first
+    subject = "%s invited you to their MOXMUS" % first if kind != "server" else "%s shared their MOXMUS library with you" % first
     text = ["Hi,", ""]
     if kind == "server":
-        text += ["%s shared the libraries on %s (%s) with your own Movinite server." % (who, server_name(), host), ""]
+        text += ["%s shared the libraries on %s (%s) with your own MOXMUS server." % (who, server_name(), host), ""]
     else:
         text += ["%s invited you to watch movies and shows on %s (%s)." % (who, server_name(), host), ""]
     if note:
         text += ["Their note:", ""] + ["  > " + ln for ln in note.splitlines()] + [""]
     sh_link = (share or {}).get("link") or ""
     if share:
-        text += ["IF YOU RUN YOUR OWN MOVINITE SERVER" if kind == "both" else "ADD IT TO YOUR SERVER",
+        text += ["IF YOU RUN YOUR OWN MOXMUS SERVER" if kind == "both" else "ADD IT TO YOUR SERVER",
                  "Add %s to your server. You don't need an account on theirs." % lib_txt,
                  "  Code: %s" % share["code"],
                  "  Or open: %s" % sh_link,
                  "  This server's fingerprint: %s (check it matches when you add it)" % share["fingerprint"],
-                 "  In your own Movinite: Sharing > Add a shared server.", ""]
+                 "  In your own MOXMUS: Sharing > Add a shared server.", ""]
     if kind != "server":
         text += ["IF YOU DON'T HAVE A SERVER" if kind == "both" else "ACCEPT THE INVITE",
                  "You'll be able to %s: %s." % (role_txt, lib_txt),
@@ -305,8 +306,8 @@ def compose(inv, link, sender_name, base_url, share=None):
 <tr><td style="padding:0 32px 10px;color:#bfb4d6;font-size:14px;line-height:1.5">Add <b style="color:#e9e3f5">%(libs)s</b> to your server. You don't need an account on theirs.</td></tr>
 <tr><td align="center" style="padding:0 32px 10px"><div style="display:inline-block;background:#0d0a14;border:1px solid #2a2140;border-radius:10px;padding:12px 22px;color:#f3eefc;font-size:24px;letter-spacing:3px;font-family:Consolas,Menlo,monospace">%(code)s</div></td></tr>
 <tr><td align="center" style="padding:0 32px 10px"><a href="%(shlink)s" style="display:inline-block;background:#8424EA;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:13px 28px;border-radius:10px">Add to my server</a></td></tr>
-<tr><td style="padding:0 32px 18px;color:#8f84a8;font-size:12px;line-height:1.5">This server's fingerprint is <span style="font-family:Consolas,Menlo,monospace;color:#bfb4d6">%(fp)s</span>. Check that it matches when you add it. In your own Movinite: Sharing, then Add a shared server.</td></tr>
-""" % {"h": e("If you run your own Movinite server" if kind == "both" else "Add it to your server"), "libs": e(lib_txt),
+<tr><td style="padding:0 32px 18px;color:#8f84a8;font-size:12px;line-height:1.5">This server's fingerprint is <span style="font-family:Consolas,Menlo,monospace;color:#bfb4d6">%(fp)s</span>. Check that it matches when you add it. In your own MOXMUS: Sharing, then Add a shared server.</td></tr>
+""" % {"h": e("If you run your own MOXMUS server" if kind == "both" else "Add it to your server"), "libs": e(lib_txt),
        "code": e(share["code"]), "shlink": e(sh_link), "fp": e(share["fingerprint"])}
     if kind != "server":
         blocks += """<tr><td style="padding:0 32px 6px;color:#e9e3f5;font-size:14px;font-weight:600">%(h)s</td></tr>
@@ -320,7 +321,7 @@ def compose(inv, link, sender_name, base_url, share=None):
     html = """<!doctype html><html><body style="margin:0;padding:0;background:#0d0a14">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:#0d0a14;padding:24px 0"><tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%%;background:#151020;border:1px solid #2a2140;border-radius:16px;font-family:Segoe UI,Helvetica,Arial,sans-serif">
-<tr><td align="center" style="padding:28px 32px 8px"><img src="%(logo)s" width="180" alt="Movinite" style="display:block;border:0;max-width:180px;height:auto;color:#B07CFF;font-size:24px;font-weight:700"></td></tr>
+<tr><td align="center" style="padding:28px 32px 8px"><img src="%(logo)s" width="180" alt="MOXMUS" style="display:block;border:0;max-width:180px;height:auto;color:#B07CFF;font-size:24px;font-weight:700"></td></tr>
 <tr><td style="padding:8px 32px 6px;color:#f3eefc;font-size:20px;font-weight:600">%(title)s</td></tr>
 <tr><td style="padding:0 32px 18px;color:#bfb4d6;font-size:15px;line-height:1.5">Movies and shows on <span style="color:#B07CFF">%(host)s</span>.</td></tr>
 %(note)s

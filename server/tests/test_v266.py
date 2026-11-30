@@ -64,7 +64,7 @@ check('class="spin"' not in html.split('id="pl-wait"', 1)[1].split("pl-cues", 1)
 check(".pl-ring" in css and "pl-ring-spin" in css, "CSS defines the ring and the spin animation")
 check("var(--acc" in css[css.find(".pl-ring-fill"):css.find(".pl-ring-fill")+400]
       or "#9637FA" in css[css.find(".pl-ring-fill"):css.find(".pl-ring-fill")+400],
-      "ring fill uses the Movinite purple accent")
+      "ring fill uses the MOXMUS purple accent")
 check(".pl-ring.indeterminate" in css, "indeterminate spin is a CSS class")
 
 print("player logic")

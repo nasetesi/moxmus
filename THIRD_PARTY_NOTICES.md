@@ -1,6 +1,6 @@
 # Third-party notices
 
-Movinite is licensed under the GNU AGPL-3.0 (see [LICENSE](LICENSE)). It includes or uses the following third-party
+MOXMUS is licensed under the GNU AGPL-3.0 (see [LICENSE](LICENSE)). It includes or uses the following third-party
 components, each under its own license.
 
 ## Bundled in this repository and in the release files
@@ -10,9 +10,9 @@ components, each under its own license.
 | **hls.js** 1.5.17 (Dailymotion and contributors) | `server/app/static/hls.min.js` | Apache-2.0 | Unmodified minified build. License text: [server/licenses/hls.js-LICENSE.txt](server/licenses/hls.js-LICENSE.txt), [Apache-2.0](server/licenses/Apache-2.0.txt) |
 | **Gradle Wrapper** | `android/gradlew`, `android/gradle/wrapper/` | Apache-2.0 | Downloads Gradle 8.7 at build time |
 | **TMDB logo** | `server/app/static/tmdb-logo.svg` | TMDB brand assets | Used only for the attribution TMDB requires. Use is governed by the [TMDB API terms](https://www.themoviedb.org/api-terms-of-use) and logo guidelines. Not covered by the AGPL. |
-| **Movinite logo and icons** | `server/app/static/logo-*.png`, `icon-*.png`, `favicon*`, `android/app/src/main/res/**/ic_launcher*`, `logo*.png` | See below | Project branding |
+| **MOXMUS logo and icons** | `server/app/static/logo-*.png`, `icon-*.png`, `favicon*`, `android/app/src/main/res/**/ic_launcher*`, `logo*.png` | See below | Project branding |
 
-**Branding:** the Movinite name and logo identify this project. *(Maintainer to confirm: the logo's ownership and
+**Branding:** the MOXMUS name and logo identify this project. *(Maintainer to confirm: the logo's ownership and
 redistribution rights, and whether it falls under the AGPL like the code or under a separate trademark/branding
 policy.)*
 
@@ -52,7 +52,7 @@ The versions below were checked with a clean `pip install -r server/requirements
 | cifs-utils, nfs-common, smbclient (Samba) | GPL-2.0+/GPL-3.0+ |
 | intel-media-va-driver(-non-free), libvpl2, libmfx-gen1.2, vainfo, mesa-va-drivers | MIT / BSD-style |
 
-Movinite calls ffmpeg as a separate program. It doesn't link to it or redistribute it.
+MOXMUS calls ffmpeg as a separate program. It doesn't link to it or redistribute it.
 
 ## Online services
 

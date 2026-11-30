@@ -7,7 +7,7 @@ import android.content.SharedPreferences;
 import org.json.JSONObject;
 
 /**
- * 2.8.1: start a short-lived hand-off code on the server and open Movinite Settings
+ * 2.8.1: start a short-lived hand-off code on the server and open MOXMUS Settings
  * with the server URL and code. Pure helpers are unit-tested on the JVM.
  */
 final class SettingsHandoff {
@@ -116,7 +116,7 @@ final class SettingsHandoff {
     }
 
     /**
-     * Opens Movinite Settings. If the app is missing, returns false (caller shows the message).
+     * Opens MOXMUS Settings. If the app is missing, returns false (caller shows the message).
      * For {@link SettingsApp#DEST_SETUP}, or when there is no session, only the server URL is passed.
      * Otherwise posts {@code /api/handoff/start} and includes the code when the server returns one.
      * A start failure still opens Settings so the user can sign in with a password.

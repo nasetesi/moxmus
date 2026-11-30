@@ -1,4 +1,4 @@
-# Movinite for Roku
+# MOXMUS for Roku
 
 A sideloadable Roku channel for your own [Movinite](../README.md) server. Version **1.0**
 (`AppVersion()` 1.0.0, `manifest` 1.0.00000). It is the source of the 0.1.47 build, numbered 1.0
@@ -28,7 +28,7 @@ Channel Store.** It is sideloaded through Developer Mode. See [Known issues](#kn
 
 ## Needs
 
-- A Movinite server, **2.6.4 or newer** (it must return the session token in `/api/login` and `/api/pair/poll`, and accept it as a header
+- A MOXMUS server, **2.6.4 or newer** (it must return the session token in `/api/login` and `/api/pair/poll`, and accept it as a header
   or `ms_session` query). 2.6.8 or newer is recommended. Server 2.7.0 is not required.
 - A Roku with Developer Mode on. The channel is laid out for 1920×1080 (`ui_resolutions=fhd`).
 - To build it: Python 3 and Node.js with `npm`.

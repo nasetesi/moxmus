@@ -15,7 +15,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Talks to the Movinite server with the WebView's login cookie. The cookie is never logged.
+ * Talks to the MOXMUS server with the WebView's login cookie. The cookie is never logged.
  */
 final class ServerApi {
     final String base;

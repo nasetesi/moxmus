@@ -98,7 +98,7 @@ public final class ChunkStore {
             byte[] h = new byte[Lic.HEADER];
             f.readFully(h);
             ByteBuffer bb = ByteBuffer.wrap(h);
-            if (bb.get() != 'M' || bb.get() != 'V' || bb.get() != 'C' || bb.get() != '1') { f.close(); throw new IOException("not a Movinite download"); }
+            if (bb.get() != 'M' || bb.get() != 'V' || bb.get() != 'C' || bb.get() != '1') { f.close(); throw new IOException("not a MOXMUS download"); }
             if (bb.getInt() != Lic.CHUNK) { f.close(); throw new IOException("unsupported chunk size"); }
             plainLen = bb.getLong();
         }

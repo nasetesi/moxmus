@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Movinite offline</title>
+<title>MOXMUS offline</title>
 <style>
 :root{--bg:#0f1115;--panel:#171a21;--panel2:#1f232c;--line:#2a2f3a;--text:#e8e9ec;--muted:#8d93a0;--acc:#9637FA;--acc-text:#B07CFF;--acc-fill:#8424EA;--warn:#e5a00d;--bad:#e5534b;--ok:#3fb950}
 *{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -50,9 +50,9 @@ let caps = {};
 try { caps = JSON.parse(B.offlineCaps()); } catch (e) { caps = {}; }
 const days = caps.wipe_days || 30;
 const HELP = `<details><summary>How downloads work</summary>
-  <p><b>Downloads stay inside the Movinite app.</b> They are saved encrypted in the app's own storage and only play in its player.</p>
+  <p><b>Downloads stay inside the MOXMUS app.</b> They are saved encrypted in the app's own storage and only play in its player.</p>
   <p><b>Each download has a licence</b> from your server that lasts ${caps.offline_days || 30} days and renews whenever the app reaches the server. Titles taken off the server, or a device removed by the server's owner, are deleted the next time the app connects.</p>
-  <p><b>Offline sign-in</b> uses your fingerprint, face or screen lock (and your Movinite PIN if you set one). If the app hasn't reached the server for ${days} days, it signs out and removes the downloads.</p>
+  <p><b>Offline sign-in</b> uses your fingerprint, face or screen lock (and your MOXMUS PIN if you set one). If the app hasn't reached the server for ${days} days, it signs out and removes the downloads.</p>
   <p class="warn"><b>This isn't studio-grade protection.</b> It stops casual copying and lets the server owner take downloads back, but someone with a rooted phone and enough know-how could still get at a file.</p></details>`;
 let pending = {}, seq = 0;
 window.__msResolve = (id, ok, data) => { const p = pending[id]; if (!p) return; delete pending[id]; let d = data; try { d = JSON.parse(d); } catch (e) {} ok ? p.res(d) : p.rej(new Error((d && d.detail) || "Something went wrong")); };
@@ -101,7 +101,7 @@ function draw() {
   $("#out").onclick = () => { if (confirm("Sign out and remove every download from this phone?")) B.signOutAll(); };
 }
 window.__msDownloadsChanged = draw;
-const WHY = { cancelled: "", no_lock: "Set a screen lock or a Movinite PIN while you're online to protect offline downloads.",
+const WHY = { cancelled: "", no_lock: "Set a screen lock or a MOXMUS PIN while you're online to protect offline downloads.",
   setup_needed: "Your screen lock changed since you set up downloads. Connect to the internet once to unlock offline again.",
   rearm: "Your screen lock changed since you set up downloads. Connect to the internet once to unlock offline again.",
   wiped: "Too many wrong PINs: the downloads were removed.", no_device_lock: "" };

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install.sh -- install Movinite, the media server (self-hosted movies / TV / music streaming, Plex/Jellyfin style)
+# install.sh -- install MOXMUS, the media server (self-hosted movies / TV / music streaming, Plex/Jellyfin style)
 # on an Ubuntu Server (22.04 / 24.04) or Debian VM / LXC.
 #
 # HOW TO USE (as root, or with sudo):
@@ -103,7 +103,7 @@ if [ "$INSTALL_SERVICE" = "yes" ]; then
   esac
 fi
 
-echo "Movinite (media-server) v${VERSION} installer -- installing into: $PROJECT_DIR   (web port $APP_PORT)"
+echo "MOXMUS (media-server) v${VERSION} installer -- installing into: $PROJECT_DIR   (web port $APP_PORT)"
 
 # ---------------------------------------------------------------------------
 # 1. System packages
@@ -230,7 +230,7 @@ if echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=created'; then
   ADMIN_CREATED="yes"
   ( umask 077
     {
-      echo "Movinite first admin account -- created $(date '+%Y-%m-%d %H:%M:%S %Z')"
+      echo "MOXMUS first admin account -- created $(date '+%Y-%m-%d %H:%M:%S %Z')"
       echo "username: admin"
       echo "password: $NEW_PW"
       echo ""
@@ -307,7 +307,7 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}')"; IP="${IP:-<server-ip>}"
 LINE="================================================================================"
 echo ""
 echo "$LINE"
-echo "  Movinite v${VERSION} is installed."
+echo "  MOXMUS v${VERSION} is installed."
 echo ""
 echo "  Open:      http://${IP}:${APP_PORT}"
 if [ "$ADMIN_CREATED" = "yes" ]; then

@@ -112,7 +112,7 @@ def main():
           "beat ring uses a slowly rotating theme gradient with a soft glow")
     check("LOGO_MARK = \"/static/logo-mark.png\"" in js
           and "st.classList.toggle(\"logo\", !hasArt)" in js,
-          "tracks without art use the Movinite logo")
+          "tracks without art use the MOXMUS logo")
     check("html.af-open .ab-stage.logo img{" in css and "width:58%" in css
           and "background:transparent" in css[css.index("html.af-open .ab-stage.logo img{"):css.index("html.af-open .ab-stage.logo img{") + 280]
           and "box-shadow:none" in css[css.index("html.af-open .ab-stage.logo img{"):css.index("html.af-open .ab-stage.logo img{") + 280],

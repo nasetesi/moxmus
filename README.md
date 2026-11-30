@@ -1,9 +1,11 @@
-# Movinite
+# MOXMUS
+
+*MOXMUS stands for Movie and Music Sharing. The project was called Movinite until November 2026.*
 
 **A self-hosted media server for your own movies, TV shows and music.** You run it on an Ubuntu server and watch in
 any browser or in the Android app. It's free and open source under the [AGPL-3.0](LICENSE).
 
-Add a folder or a network share (SMB/NFS) as a library. Movinite scans it, fetches posters and descriptions from TMDB
+Add a folder or a network share (SMB/NFS) as a library. MOXMUS scans it, fetches posters and descriptions from TMDB
 (optional, with a free API key) and plays everything in the browser. It plays a file directly when the browser can,
 remuxes it when only the container or audio doesn't fit, and otherwise transcodes it live with ffmpeg (HLS).
 On servers with a supported video card, transcoding can run on the GPU.
@@ -178,11 +180,11 @@ On servers with a supported video card, transcoding can run on the GPU.
 - **TMDB metadata (optional):** posters, backdrops, overviews, cast, collections, similar movies and episode titles.
 - **Playback in the browser:** direct play, remux (including HEVC to fMP4) or HLS transcode with quality choices (360p to 1080p, plus 2K/4K with a GPU). Auto quality prefers direct play or remux over a transcode. Subtitles (`.srt`, embedded) are see-through and stay on after a seek or quality change; pinch to fit or fill the picture on a phone. The music player has a beat-reactive visualizer, playlists with Play and Shuffle (and play-from-track), mute and a reachable volume control, and a 10-band equalizer with presets (including Dynamic). The top bar, mini player and phone tab bar use the same frosted glass as the server status popup.
 - **Hardware transcoding:** Intel VAAPI/QSV (plus AMD VAAPI and NVIDIA NVENC, both untested). Video cards are detected on install. Concurrent 4K streams use extra GPU surfaces and the card's low-power encoder; a stream that cannot stay on the GPU falls back once and stays there, with the reason logged. The same account can play on more than one device at a time.
-- **Share a library with another Movinite server by code:** invite another hoster by email with a one-time code, with no account on your server; their server adds yours, checks your fingerprint, and plays directly from yours with your limits. Stopping is immediate. **Forgot password** on the sign-in screen (an emailed link plus an 8-letter code), and an admin can make a temporary password or a reset link. 2.7.1 adds an Edit button for what you share, playback and cast on shared titles, and a status dot that tells the truth.
+- **Share a library with another MOXMUS server by code:** invite another hoster by email with a one-time code, with no account on your server; their server adds yours, checks your fingerprint, and plays directly from yours with your limits. Stopping is immediate. **Forgot password** on the sign-in screen (an emailed link plus an 8-letter code), and an admin can make a temporary password or a reset link. 2.7.1 adds an Edit button for what you share, playback and cast on shared titles, and a status dot that tells the truth.
 - **Home rows** (Continue watching, Recently added, Recommended), My List, search, genres, decades, tags and collections.
 - **Phone layout** with a bottom tab bar and filter sheets, plus an installable web app (PWA) and a native **Android app**. On a television, a D-pad moves a purple focus ring across libraries, poster rows and player controls (1.9.1). Opening a title focuses Resume or Play (1.9.2), and the TV layout is authored at 1920×1080 so a 4K set is not zoomed in. While a film is playing, the remote reaches every player control, including the settings gear at the bottom right (2.0.1). A TV can sign in by scanning a code with a phone that's already signed in, stays signed in, and the remote reaches the account menu and Sign out (2.0.2). On a TV, 2.1 uses a Plex-style home: a backdrop of the focused title, a slim left rail that slides out into a full menu, and tabs across the top. In 2.1.1 a signed-out TV shows only the sign-in screen, sign-in codes are reused until they expire, and the top bar uses the same dark color as the side menu. In 2.1.2 the web header is hidden on a television, the TV tab bar is transparent, moving the remote onto a tab or menu item opens that view without OK (Sign out still needs OK), and opening a title keeps Resume or Play on screen. In 2.1.3 the TV checks for phone approval about every 3 seconds, backs off instead of showing “Too many checks,” and stops checking when you open the password form. In 2.1.4 the first Left from a row focuses the slim left rail and a second Left opens the slide-out; the top tabs are selectable. In 2.4 the Android TV app plays video in a native ExoPlayer (the 2.0.2 app still works against this server with the in-page player). In 2.4.1 the in-page player stats overlay shortens the GPU name so Encoder no longer runs over Dropped, and the box is more see-through. In 2.4.2 the profile menu and the server status popup share one classy purple glass style, and opening one closes the other. In 2.4.3 a server bug that crashed HEVC fMP4 segment requests (the native Android player's Source error) is fixed, and the app retries H.264 then the in-page player. In 2.4.4 the phone app uses that in-page player again (the same tap-to-show controls as before 2.4); the native ExoPlayer stays on Android TV. In 2.5, titles you play from a shared server appear in Continue watching and My List with their poster and resume position (web, phone and TV). If the other server is offline, the card stays marked Offline and Play shows a message instead of an error. In 2.5.1 the profile menu and the server status popup (and the other page dropdowns) use a glossy charcoal-to-graphite style, and the CPU and RAM tiles in the status panel use the same gray; rings and dots stay purple. In 2.5.2 a phone details page lets the backdrop show through the top bar, then frosts and tints to the artwork as you scroll. In 2.5.4 that bar stays see-through while you scroll, and the TV home keeps a fixed hero with a single poster row in the lower part of the screen (the next row peeks; the page does not scroll). In 2.5.5 the TV home title and posters are larger, the top tabs are hidden for now, and the details page for a selected movie or show fills the screen. In 2.5.9, TV Search is a dark page with an on-screen keyboard and live poster-row results; the slide-out can be walked all the way to Libraries and Settings, is wider so library names fit, and matches the slim rail. In 2.5.10, everywhere a TV episode, show, or season is shown — including the episode details page and the show details episode list — the 2:3 series poster is used when one is available (then the season poster, then the still). On Android TV, 4K titles with many subtitle tracks no longer stay on Transcode 1080p: subtitles load in the background in one pass and playback starts right away. No new Android app is needed. In 2.6.3 the server honors an explicit `mkv=0` from a native player, and accepts the session token as `Authorization: Bearer` or an `ms_session` query (for clients that cannot keep a cookie). In 2.6.4, password sign-in and an approved pairing code also return the session token in the JSON body. In 2.6.5, bogus client display sizes under 480 px are ignored, transcode restart loops are rate-limited, and the phone web player treats HEVC and 4K `direct_maybe` as a transcode. In 2.6.6 the in-page player shows a purple circular progress ring instead of “Buffering…”. In 2.6.7 a mid-watch transcode is not rewound when a client asks for start=0. In 2.6.8 an HEVC remux playlist uses fMP4 (`#EXT-X-MAP` and `.m4s`) and a duration-based segment count. In 2.6.9 a resume playlist starts at the playhead (`#EXT-X-MEDIA-SEQUENCE`), a refused early segment returns 404 instead of HTTP 500, and an HEVC remux can start without an empty-stages error. In 2.4.6 the Android TV app menu is Home, Search, Libraries and Settings, and Settings shows the user, the server, and the app version, with Change server and Sign out. In 2.4.7 those two buttons stay on screen on a 1080p TV. In 2.4.8 Settings and Libraries share the same TV look, and the slide-out menu is off. In 2.4.9 the Libraries grid works with the remote, and Back from a library returns to Libraries.
 - **Multiple users** with Admin, Viewer, and Viewer + Downloads roles, per-library access, email invites sent from your own Gmail (or a copyable link and QR code), a signed-in device list, and Settings > Activity (now playing and a timeline). Existing accounts keep their access after the update. A themed server status panel shows CPU and RAM icons and rings, disks, idle GPU, and background cache jobs that pause when you press play.
-- **Library sharing between servers (2.1):** an admin shares one or more libraries with another Movinite server by sending a one-time link and code. After that, the two servers trust each other with signed requests (no central service). Shared libraries appear in the other server's list, search, home and TV menu, labelled with the owner's name. Public addresses must use HTTPS (for example `https://media.example.com`); a LAN address may use plain HTTP (for example `http://192.0.2.10:8099`).
+- **Library sharing between servers (2.1):** an admin shares one or more libraries with another MOXMUS server by sending a one-time link and code. After that, the two servers trust each other with signed requests (no central service). Shared libraries appear in the other server's list, search, home and TV menu, labelled with the owner's name. Public addresses must use HTTPS (for example `https://media.example.com`); a LAN address may use plain HTTP (for example `http://192.0.2.10:8099`).
 - **Offline downloads (2.0, Android app):** people with Viewer + Downloads (and admins) can download films and episodes to the app, play them with the phone's network off, and manage devices and quotas from Settings > Downloads or My account. Downloads are encrypted on the phone; licences last 30 days and can be taken back.
 
 ## Requirements
@@ -223,7 +225,7 @@ sudo bash /opt/media-server/update.sh --rollback /opt/media-server/backups/media
 
 ## GPU transcoding
 
-- On install and the first start, Movinite looks for video cards and turns on the first method that passes a short test encode.
+- On install and the first start, MOXMUS looks for video cards and turns on the first method that passes a short test encode.
   You can change it any time in **Settings → Transcoding**, which has *Auto*, *VAAPI*, *Intel QSV*, *NVIDIA* and *Off (CPU)*
   options and a *Test* button for each.
 - **Intel (Arc, iGPU):** the installer adds `intel-media-va-driver-non-free`, `vainfo` and the oneVPL runtime
@@ -231,7 +233,7 @@ sudo bash /opt/media-server/update.sh --rollback /opt/media-server/backups/media
   If the QSV test fails, run `sudo apt install libmfx-gen1.2`.
 - **AMD:** VAAPI through `mesa-va-drivers` (detected, but not tested on real hardware).
 - **NVIDIA:** install the proprietary driver first. NVENC support is included but hasn't been tested on real hardware yet.
-- **2K/4K** quality is offered only when the GPU is in use, and only for sources at least that size. Movinite never upscales.
+- **2K/4K** quality is offered only when the GPU is in use, and only for sources at least that size. MOXMUS never upscales.
   HEVC is used when the device can play it, otherwise H.264.
 - **HDR to SDR:** Settings → Transcoding can convert HDR10, HLG, Dolby Vision 8.1, and mistagged HDR10 to SDR when a title has to be transcoded (off by default). Files that only carry leftover HDR tags on an otherwise SDR video are left alone.
 - In a short preliminary test, an Intel Arc A310 handled about 6 × 4K, 10 × 2K or 12 × 1080p transcodes at once.
@@ -243,22 +245,22 @@ The app is in [`android/`](android/). On first launch it asks for your server's 
 `https://movies.example.com` or `http://192.0.2.10:8099` on your home network) and then shows a native sign-in screen.
 To change the server later, tap the gear on the sign-in screen. Picture-in-picture and rotate-to-full-screen are built in.
 Version **2.0** adds offline downloads (a Downloads tab, encrypted storage, and playback with the network off), a
-Movinite banner for the Android TV home screen, and WebView zoom settings so a 4K TV is not magnified.
-Version **2.1.3** checks for TV phone approval about every 3 seconds, backs off instead of showing “Too many checks,” and keeps the password form clear of that error. Version **2.1.2** hides the web header on a television, makes the TV tab bar transparent, opens a tab or menu item when you pause on it (Sign out still needs OK), and keeps Resume or Play in view when you open a title. Version **2.1.1** keeps the 2.1 Plex-style TV home and library sharing, and fixes signed-out TV sign-in (the home chrome no longer covers the code, and codes are reused until they expire). The top bar matches the side menu. Version **2.1** keeps the 2.0.2 code-and-QR TV sign-in and adds the Plex-style TV home and library sharing. Version **2.0.2** shows the code-and-QR sign-in on a TV (no typing with the remote) and lists Movinite servers found on
+MOXMUS banner for the Android TV home screen, and WebView zoom settings so a 4K TV is not magnified.
+Version **2.1.3** checks for TV phone approval about every 3 seconds, backs off instead of showing “Too many checks,” and keeps the password form clear of that error. Version **2.1.2** hides the web header on a television, makes the TV tab bar transparent, opens a tab or menu item when you pause on it (Sign out still needs OK), and keeps Resume or Play in view when you open a title. Version **2.1.1** keeps the 2.1 Plex-style TV home and library sharing, and fixes signed-out TV sign-in (the home chrome no longer covers the code, and codes are reused until they expire). The top bar matches the side menu. Version **2.1** keeps the 2.0.2 code-and-QR TV sign-in and adds the Plex-style TV home and library sharing. Version **2.0.2** shows the code-and-QR sign-in on a TV (no typing with the remote) and lists MOXMUS servers found on
 your network during setup (`_movinite._tcp`); you can still type the address.
 
 Version **2.5.0** (current) adds **Forgot password** (type the 8-letter code from the email, or one an admin gives you) and a native screen to choose your own password after signing in with a temporary one, with *Sign out my other devices*; it needs server 2.7.0 for that. Version **2.4.10** lets an offline download wait for playback to finish (server 2.6.10). Version **2.4.6** through **2.4.9** simplify the Android TV app to Home, Search, Libraries and Settings. Settings shows the signed-in user, the server, and the app version, with Change server and Sign out kept on screen. Libraries is a two-column grid that works with the remote; the slide-out menu is off. The phone UI and the native ExoPlayer are unchanged from 2.4.4.
 
-To install it, download `movinite-android-vX.Y.apk` from [Releases](../../releases) onto your phone or TV, then open it
+To install it, download `moxmus-android-vX.Y.apk` from [Releases](../../releases) onto your phone or TV, then open it
 from the **Files** app. Allow "Install unknown apps" when Android asks. A TV also needs the 2.0 app sideloaded for the
 home-screen banner. To build it yourself, see [android/README.md](android/README.md). This repository does not include
 pre-built APKs.
 
 ## Access from outside your network
 
-Put Movinite behind a reverse proxy with HTTPS, such as Caddy or nginx. The examples are in
+Put MOXMUS behind a reverse proxy with HTTPS, such as Caddy or nginx. The examples are in
 [server/README.md](server/README.md#https--access-from-outside-reverse-proxy).
-In **Settings > System > Trusted proxies**, list the proxy's address (for example `192.0.2.10`) so Movinite sees each visitor's real address for sign-in lockouts, the device list, and Activity.
+In **Settings > System > Trusted proxies**, list the proxy's address (for example `192.0.2.10`) so MOXMUS sees each visitor's real address for sign-in lockouts, the device list, and Activity.
 
 ## Documentation
 
@@ -272,13 +274,13 @@ In **Settings > System > Trusted proxies**, list the proxy's address (for exampl
 
 ## Roku channel
 
-A sideloadable Roku channel for your Movinite server is in [`roku/`](roku/) (version 1.0.4). It signs in by phone code and plays your library
+A sideloadable Roku channel for your MOXMUS server is in [`roku/`](roku/) (version 1.0.4). It signs in by phone code and plays your library
 on a Roku TV with Developer Mode on. It is not in the Roku Channel Store; see
 [roku/README.md](roku/README.md) to build and sideload it and for the known issues.
 
 ## License
 
-Movinite is free software under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)). You may use,
+MOXMUS is free software under the **GNU Affero General Public License v3.0** ([LICENSE](LICENSE)). You may use,
 study, change and share it. If you share a changed version, or run one for other people over a network, you must make
 its source code available under the same license.
 

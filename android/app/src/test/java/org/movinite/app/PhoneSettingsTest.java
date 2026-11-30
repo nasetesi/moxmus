@@ -46,7 +46,7 @@ public class PhoneSettingsTest {
 
     @Test public void labelsReuseTvHelpers() {
         assertEquals("Alex (alex1)", PhoneSettings.userLabel("Alex", "alex1"));
-        assertEquals("Movinite  ·  movies.example.com", PhoneSettings.serverLabel(null, "movies.example.com"));
+        assertEquals("MOXMUS  ·  movies.example.com", PhoneSettings.serverLabel(null, "movies.example.com"));
         assertEquals("movies.example.com", PhoneSettings.hostOf("https://movies.example.com/"));
     }
 }

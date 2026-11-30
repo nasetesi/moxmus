@@ -1,9 +1,9 @@
-# Send invites from your Gmail (Movinite 1.9)
+# Send invites from your Gmail (MOXMUS 1.9)
 
-Movinite can email invites **from your own Gmail address**, so the person you invite sees your name and your
+MOXMUS can email invites **from your own Gmail address**, so the person you invite sees your name and your
 address, and replies come straight back to you. The easy way is a Gmail **app password**: about 2 minutes, once.
 
-If you skip this, invites still work: Movinite gives you a link and a QR code to share yourself.
+If you skip this, invites still work: MOXMUS gives you a link and a QR code to share yourself.
 
 ## Gmail with an app password (recommended)
 
@@ -18,30 +18,30 @@ App passwords only exist when 2-Step Verification is on.
 ### 2. Create an app password
 
 1. Open <https://myaccount.google.com/apppasswords>.
-2. Type a name such as `Movinite` and press **Create**.
+2. Type a name such as `MOXMUS` and press **Create**.
 3. Google shows a **16-letter password** in four groups (like `abcd efgh ijkl mnop`). Copy it. You'll only see it
    once; if you lose it, delete it and make a new one.
 
-Don't paste it into chat or email. It only goes into Movinite.
+Don't paste it into chat or email. It only goes into MOXMUS.
 
 > No "App passwords" page? It's hidden when 2-Step Verification is off, for some Google Workspace accounts where
 > the admin turned it off, and for accounts using Advanced Protection. Use the advanced Connect Gmail option below,
 > or another email provider.
 
-### 3. Enter it in Movinite
+### 3. Enter it in MOXMUS
 
-1. Movinite > **Settings > Email** > **Send invites from your email**.
+1. MOXMUS > **Settings > Email** > **Send invites from your email**.
 2. **Send with:** Gmail (app password).
 3. **Gmail address:** your full address, for example `you@gmail.com`.
 4. **App password:** the 16 letters (spaces are fine).
 5. **From name:** how you appear in the recipient's inbox. Use the name on your Google account so people know it's
-   you. It's prefilled with the name Movinite knows for you.
+   you. It's prefilled with the name MOXMUS knows for you.
 6. Press **Save**, then **Send test email to myself**. A sample invite arrives in your own inbox within a minute
    (check Spam the first time). The status changes to **Working**.
 
-Movinite sends through `smtp.gmail.com` port 587 with STARTTLS. The From address is always your Gmail address and
+MOXMUS sends through `smtp.gmail.com` port 587 with STARTTLS. The From address is always your Gmail address and
 replies go to it. The app password is stored encrypted on the server (`data/secrets/smtp.sealed`, readable only by
-the Movinite service) and is never shown again or written to logs.
+the MOXMUS service) and is never shown again or written to logs.
 
 ### Send an invite
 
@@ -64,7 +64,7 @@ A relay on your own network that doesn't need a sign-in can leave Username empty
 
 ## Limits
 
-- Movinite sends at most **20 invites an hour** and **100 a day** through the account (change in Settings > Email).
+- MOXMUS sends at most **20 invites an hour** and **100 a day** through the account (change in Settings > Email).
   Test emails count too. Past the limit the invite is still created and you get the link to share yourself.
 - Gmail's own limit is about 500 messages a day for @gmail.com.
 
@@ -89,7 +89,7 @@ A relay on your own network that doesn't need a sign-in can leave Username empty
 
 ## Advanced: Connect Gmail with Google sign-in (OAuth)
 
-Instead of an app password, Movinite can use Google sign-in with permission to **send only** (`gmail.send`); it
+Instead of an app password, MOXMUS can use Google sign-in with permission to **send only** (`gmail.send`); it
 can't read your mail and never sees your Google password. It takes about 10 minutes, once, in your own Google
 Cloud project. In Settings > Email open **Advanced: Connect Gmail** and choose **Connect Gmail** as the method.
 The From name is the name on your Google account.
@@ -97,7 +97,7 @@ The From name is the name on your Google account.
 ### 1. Create a Google Cloud project
 
 1. Open <https://console.cloud.google.com/> and sign in with the Google account you want invites to come from.
-2. Top bar > project picker > **New project**. Name it `Movinite` and press **Create**. Make sure it's selected.
+2. Top bar > project picker > **New project**. Name it `MOXMUS` and press **Create**. Make sure it's selected.
 
 ### 2. Turn on the Gmail API
 
@@ -108,7 +108,7 @@ The From name is the name on your Google account.
 
 1. Go to **APIs & Services > OAuth consent screen** (newer consoles call it **Google Auth Platform > Branding**).
    Press **Get started** if asked.
-2. App name: `Movinite`. User support email: your address.
+2. App name: `MOXMUS`. User support email: your address.
 3. Audience:
    - **Internal** if you use Google Workspace and only people in your organisation will connect. No review needed.
    - **External** for a normal @gmail.com account.
@@ -124,16 +124,16 @@ The From name is the name on your Google account.
    - press **Publish app** so its status is **In production**.
 
    > Why publish? While an External app is in **Testing**, Google expires its sign-ins after **7 days** and
-   > Movinite will ask you to reconnect every week. **In production** keeps the connection until you remove it.
-   > Because Movinite asks for a sensitive scope, Google shows an "unverified app" warning for a personal project;
-   > it's your own app, so choose **Advanced > Go to Movinite (unsafe)**. You don't need Google's verification
+   > MOXMUS will ask you to reconnect every week. **In production** keeps the connection until you remove it.
+   > Because MOXMUS asks for a sensitive scope, Google shows an "unverified app" warning for a personal project;
+   > it's your own app, so choose **Advanced > Go to MOXMUS (unsafe)**. You don't need Google's verification
    > for personal use (fewer than 100 users).
 
 ### 4. Create the OAuth client
 
 1. **APIs & Services > Credentials > Create credentials > OAuth client ID** (or **Google Auth Platform > Clients > Create client**).
-2. Application type: **Web application**. Name: `Movinite`.
-3. **Authorized redirect URIs**: add the exact addresses Movinite shows in **Settings > Email**. Usually:
+2. Application type: **Web application**. Name: `MOXMUS`.
+3. **Authorized redirect URIs**: add the exact addresses MOXMUS shows in **Settings > Email**. Usually:
    - `https://movies.example.com/api/gmail/callback` — your public https address followed by `/api/gmail/callback`.
      Add one line for each public address you use (for example both `media.` and `movies.` names).
    - `http://localhost/movinite-gmail-callback` — the **paste** address, for servers that only have a LAN or http
@@ -142,13 +142,13 @@ The From name is the name on your Google account.
 5. Google shows the **Client ID** (ends in `.apps.googleusercontent.com`) and **Client secret** (starts with `GOCSPX-`).
    Keep this window open, or download the JSON. Treat the secret like a password: don't email it or put it in chat.
 
-### 5. Paste them into Movinite
+### 5. Paste them into MOXMUS
 
-1. Movinite > **Settings > Email**.
+1. MOXMUS > **Settings > Email**.
 2. (Optional) **Public address**: your https address, for example `https://movies.example.com`. Invite links and the
    redirect address use it.
 3. **Client ID** and **Client secret**: paste them and press **Save**. The secret is stored encrypted on the server
-   (`data/secrets/gmail.sealed`, readable only by the Movinite service) and is never shown again.
+   (`data/secrets/gmail.sealed`, readable only by the MOXMUS service) and is never shown again.
 
 ### 6. Connect
 
@@ -164,15 +164,15 @@ Press **Send test email** to send a sample invite to yourself (no real invite is
 
 ### Limits
 
-- Movinite sends at most **20 invites an hour** and **100 a day** per connected account (change in Settings > Email).
+- MOXMUS sends at most **20 invites an hour** and **100 a day** per connected account (change in Settings > Email).
   Past the limit the invite is still created and you get the link to share yourself.
 - Gmail's own limits apply too (about 500 messages a day for @gmail.com).
 
 ### Disconnecting
 
-- Settings > Email > **Disconnect** revokes Movinite's access at Google and deletes the stored token.
-- You can also remove it from Google: <https://myaccount.google.com/connections> > Movinite > **Delete all connections**.
-  Movinite then shows "Reconnect Gmail" and falls back to links.
+- Settings > Email > **Disconnect** revokes MOXMUS's access at Google and deletes the stored token.
+- You can also remove it from Google: <https://myaccount.google.com/connections> > MOXMUS > **Delete all connections**.
+  MOXMUS then shows "Reconnect Gmail" and falls back to links.
 - Changing the client ID or secret disconnects every admin's Gmail (their sign-ins belong to the old client).
 
 ### Troubleshooting
@@ -180,7 +180,7 @@ Press **Send test email** to send a sample invite to yourself (no real invite is
 | Message | Fix |
 |---|---|
 | `redirect_uri_mismatch` (Google error page) | The redirect URI in Google Cloud must match the one in Settings > Email exactly: `https`, host, no trailing slash. Changes in Google Cloud can take a few minutes. |
-| "Access blocked: Movinite has not completed the Google verification process" | External app in Testing and your account isn't a test user. Add it under Audience > Test users, or publish the app. |
-| "Google didn't return a long-lived sign-in" | Remove Movinite at <https://myaccount.google.com/connections> and connect again. |
+| "Access blocked: MOXMUS has not completed the Google verification process" | External app in Testing and your account isn't a test user. Add it under Audience > Test users, or publish the app. |
+| "Google didn't return a long-lived sign-in" | Remove MOXMUS at <https://myaccount.google.com/connections> and connect again. |
 | Reconnect every 7 days | The app is still in Testing. Publish it (In production). |
 | "missing the Python 'cryptography' package" | Re-run `update.sh`; it installs it. |

@@ -1,4 +1,4 @@
-# Movinite 2.1.4 screenshots
+# MOXMUS 2.1.4 screenshots
 
 Isolated preview only (fake test login). 1920×1080. Not taken from the production servers. Documentation addresses use `192.0.2.10`.
 

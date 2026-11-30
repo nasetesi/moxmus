@@ -304,7 +304,7 @@ def tvshow_nfo_xml(meta, show):
         ET.SubElement(fa, "thumb").text = tmdb.image_url(meta["backdrop_path"], "original")
     ET.indent(root, space="  ")
     return (b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
-            b"<!-- written by Movinite from TMDB (themoviedb.org) -->\n" + ET.tostring(root, encoding="utf-8") + b"\n")
+            b"<!-- written by MOXMUS from TMDB (themoviedb.org) -->\n" + ET.tostring(root, encoding="utf-8") + b"\n")
 
 
 def _use_show_poster(lib_id, show, path):
@@ -431,7 +431,7 @@ def nfo_xml(meta, item):
         ET.SubElement(fa, "thumb").text = tmdb.image_url(meta["backdrop_path"], "original")
     ET.indent(root, space="  ")
     return (b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
-            b"<!-- written by Movinite from TMDB (themoviedb.org) -->\n" + ET.tostring(root, encoding="utf-8") + b"\n")
+            b"<!-- written by MOXMUS from TMDB (themoviedb.org) -->\n" + ET.tostring(root, encoding="utf-8") + b"\n")
 
 
 def _image_bytes(path_or_name, size):

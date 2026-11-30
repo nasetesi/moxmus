@@ -1,4 +1,4 @@
-"""2.0: offline downloads for the Movinite Android app (schema 11).
+"""2.0: offline downloads for the MOXMUS Android app (schema 11).
 
 Pieces (see PLAN-invites-offline-sharing.md section 4):
 - devices: each phone/tablet registers an EC P-256 public key that lives in its Android Keystore (never exportable).

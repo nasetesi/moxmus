@@ -1,7 +1,10 @@
-# Movinite for Roku: channel changelog
+# MOXMUS for Roku: channel changelog
 
 Sideloaded channel, built from this folder. Server releases live in the repository's
 top-level `CHANGELOG.md`.
+
+## 1.0.5 (manifest 1.0.00005, `AppVersion()` 1.0.5) -- 2026-11-30
+New name and logo: the channel is now **MOXMUS** (Movie and Music Sharing). Channel title, on-screen text, home-screen icons, splash screen and in-app logo are new. The registry section, the `X-Movinite-Session` header and the User-Agent keep their old names, so sign-in and saved settings carry over. Zip name is now `moxmus-roku-<version>.zip`.
 
 ## 1.0.4 (manifest 1.0.00004, `AppVersion()` 1.0.4) -- 2026-11-29
 Current channel source. Builds on the 1.0.0 public tree. Numbered 1.0.4 to match

@@ -4,7 +4,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR" || exit 1
 VER="$(sed -n 's/^__version__ *= *"\(.*\)"/\1/p' app/version.py)"
 PORT="$(systemctl cat media-server.service 2>/dev/null | sed -n 's/.*--port \([0-9]*\).*/\1/p' | head -1)"; PORT="${PORT:-8099}"
-echo "Movinite (media-server) v$VER in $PROJECT_DIR"
+echo "MOXMUS (media-server) v$VER in $PROJECT_DIR"
 S="$(systemctl is-active media-server 2>/dev/null)"; E="$(systemctl is-enabled media-server 2>/dev/null)"
 echo "service:  ${S:-unknown}   (enabled: ${E:-no})"
 echo "health:   $(curl -fsS -m 3 "http://127.0.0.1:$PORT/api/health" 2>/dev/null || echo 'NOT answering')"

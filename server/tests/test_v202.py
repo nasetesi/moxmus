@@ -166,7 +166,7 @@ check(started.get("display") and "-" in started["display"], "code is shown as XX
 check(len(pair.normalize(started["code"])) == 6, "code is 6 characters")
 check(all(ch in pair.ALPHABET for ch in started["code"]), "code uses the safe alphabet")
 check(started.get("url", "").endswith("/pair?code=" + started["code"]), "QR URL is /pair?code=XXXXXX")
-check("TV" in (started.get("device") or "") or "Movinite" in (started.get("device") or ""),
+check("TV" in (started.get("device") or "") or "MOXMUS" in (started.get("device") or ""),
       "device name from the TV user-agent (%s)" % started.get("device"))
 check(started.get("expires_in", 0) >= 9 * 60, "code lasts about 10 minutes (%s s)" % started.get("expires_in"))
 

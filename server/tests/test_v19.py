@@ -557,7 +557,7 @@ def main():
     check(str(m["From"]) == "%s <%s>" % (mock_google.TEST_NAME, mock_google.TEST_EMAIL), "From is \"Test Host <test.host@example.com>\" (%s)" % m["From"])
     check(str(m["Reply-To"]) == str(m["From"]) and str(m["To"]) == "friend.test@example.com", "Reply-To and To")
     check(m["Bcc"] is None and "evil@example.com" not in str(m.items()), "the note can't inject headers")
-    check(str(m["Subject"]) == "Test invited you to their Movinite", "subject uses the first name (%s)" % m["Subject"])
+    check(str(m["Subject"]) == "Test invited you to their MOXMUS", "subject uses the first name (%s)" % m["Subject"])
     check(m.get_content_type() == "multipart/alternative", "multipart/alternative")
     parts = [p.get_content_type() for p in m.iter_parts()]
     check(parts == ["text/plain", "text/html"], "text then HTML (%s)" % parts)
