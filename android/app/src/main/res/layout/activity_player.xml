@@ -213,6 +213,12 @@
                 android:src="@drawable/ic_captions" android:scaleType="centerInside"
                 android:padding="6dp" android:contentDescription="Captions"
                 android:focusable="true" android:clickable="true"/>
+            <ImageButton android:id="@+id/btn_quality_icon"
+                android:layout_width="36dp" android:layout_height="36dp"
+                android:background="@drawable/player_icon_hit"
+                android:src="@drawable/ic_quality" android:scaleType="centerInside"
+                android:padding="6dp" android:contentDescription="Quality"
+                android:focusable="true" android:clickable="true"/>
             <ImageButton android:id="@+id/btn_gear"
                 android:layout_width="36dp" android:layout_height="36dp"
                 android:background="@drawable/player_icon_hit"

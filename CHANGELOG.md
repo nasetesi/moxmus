@@ -1,7 +1,16 @@
 # Changelog
 
-## Server 2.8.4 + player 2.9.5 + Roku 1.0.4 -- 2026-11-29
-Current source in this branch: server **2.8.4** (schema 16), Android player **2.9.5** (`versionCode` 46), and the Roku channel **1.0.4**. Phone player 2.9.4 (`versionCode` 45) is the last user-verified mobile build and is included in the 2.9.5 source as its predecessor. No release tags, APKs or signing keys.
+## Server 2.8.4 + player 2.9.8 + Roku 1.0.4 -- 2026-11-30
+Current source in this branch: server **2.8.4** (schema 16), Android player **2.9.8** (`versionCode` 49), and the Roku channel **1.0.4**. Phone player 2.9.4 (`versionCode` 45) remains the last user-verified mobile build and is included in this source as a predecessor. This update is the player only; there is no new GitHub Release tag yet.
+
+## Player 2.9.8 -- 2026-11-30
+An **HD** quality button sits between CC and the gear, so the Quality list opens in one press on both the television and phone layouts. No server change. Public package `org.movinite.app`.
+
+## Player 2.9.7 -- 2026-11-30
+The Subtitles sheet lists English tracks only (plus Off). If a title has no English track, every track is listed. Some Android TVs publish a 4K panel size as `vendor.display-size`, which 2.9.5 did not read, so the server could cap those sets at 1080p. 2.9.7 reads that property so 4K and 2K can be offered. Phone display caps are unchanged. No server change.
+
+## Player 2.9.6 -- 2026-11-30
+On television, the player's full-screen background could take D-pad focus, so arrows and OK did not reach CC and the other controls, and the chrome could hide mid-navigation. 2.9.6 restores remote focus, keeps the controls up while the remote is used, and draws text captions in the app (On, Off, and switching tracks do not restart the video; a still-preparing track is retried). The Subtitles sheet no longer has Timing / ±1 s / ±0.1 s / Align. Burned-in tracks are unchanged. No server change.
 
 ## Player 2.9.5 -- 2026-11-29
 Television-only follow-up after 2.9.4. Some 4K Android TVs report a 1080p UI composition size even when the panel is 4K, so the player sent a 1080p display cap and the server never offered 4K or 2K. On television only, 2.9.5 uses the larger of the Display mode and the system display size. Phone caps are unchanged. Play from start uses a distinct player token and `from_start=1` so a mid-title session is not reused. Quality and caption menus request focus after the sheet is laid out, so the D-pad OK key works. Tests: 151 × debug+release, 0 failed. Public package `org.movinite.app`.
