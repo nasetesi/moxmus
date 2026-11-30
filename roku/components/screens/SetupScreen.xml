@@ -30,6 +30,6 @@
            font="font:SmallSystemFont" color="0xE07070FF" text="" />
     <Label translation="[160, 900]" width="1600" height="80" horizAlign="center" wrap="true"
            font="font:SmallSystemFont" color="0xB8BCC4FF"
-           text="Choose Change address and type your server address, for example https://movies.example.com, or a LAN address such as http://192.0.2.10:8099." />
+           text="The default is https://movies.example.com. You can also enter a LAN address, such as http://192.0.2.10:8099." />
   </children>
 </component>

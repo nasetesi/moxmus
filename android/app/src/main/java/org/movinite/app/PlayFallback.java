@@ -19,12 +19,27 @@ final class PlayFallback {
         JSONArray hi = playback.optJSONArray("hires");
         boolean hevc = caps != null && caps.optBoolean("hevc");
         if (hi != null && hi.length() > 0) {
-            String h = hi.optString(0);
+            String h = preferredHires(hi, caps != null && caps.optBoolean("soft", false));
             return hevc ? h + ".hevc" : h;
         }
         JSONArray pr = playback.optJSONArray("profiles");
         if (pr != null && pr.length() > 0) return pr.optString(0);
         return "1080p";
+    }
+
+    /**
+     * 2.8.8: the default 2K/4K tier. A phone starts at 2K even when the server also offers 4K (4K is a menu choice: it
+     * uses three times the data and the server limits how many 4K streams run at once); a television takes the best.
+     */
+    static String preferredHires(JSONArray hi, boolean phone) {
+        if (hi == null || hi.length() == 0) return null;
+        if (phone) {
+            for (int i = 0; i < hi.length(); i++) {
+                String h = hi.optString(i);
+                if (!"2160p".equals(h)) return h;
+            }
+        }
+        return hi.optString(0);
     }
 
     /** Return the next mode to try, or {@link #WEB}, or null if {@code alreadyTried}. */
@@ -35,6 +50,10 @@ final class PlayFallback {
             else next = firstTranscode(playback, caps);
         } else if ("remux".equals(mode)) {
             next = firstTranscode(playback, caps);
+        } else if (mode != null && mode.startsWith("2160p") && caps != null && caps.optBoolean("soft", false) && playback != null
+                && hasHires(playback, "1440p")) {
+            // 2.8.8: a phone that could not hold 4K steps down to 2K (same codec), not to the much heavier 4K H.264
+            next = "1440p" + (mode.endsWith(".hevc") ? ".hevc" : "");
         } else if (mode != null && mode.endsWith(".hevc")) {
             next = mode.substring(0, mode.length() - 5);
             if (next.isEmpty()) next = "1080p";
@@ -44,6 +63,12 @@ final class PlayFallback {
         if (next == null || next.equals(mode)) return WEB;
         if (alreadyTried != null && alreadyTried.contains(next)) return WEB;
         return next;
+    }
+
+    private static boolean hasHires(JSONObject playback, String base) {
+        JSONArray hi = playback.optJSONArray("hires");
+        for (int i = 0; hi != null && i < hi.length(); i++) if (base.equals(hi.optString(i))) return true;
+        return false;
     }
 
     static String errorDetail(String codeName, Integer httpStatus, String message, String cause) {

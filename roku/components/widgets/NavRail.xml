@@ -8,28 +8,29 @@
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
   <script type="text/brightscript" uri="NavRail.brs" />
   <children>
-    <!-- Keep the rail inside the FHD safe area (x >= 96). Width 96 fits the 40px icons with even margins. -->
-    <Group translation="[96, 0]">
+    <!-- Slim icon rail, matching Android TV. Tight left inset so the hero and rows get the width. -->
+    <Group translation="[36, 0]">
       <!-- No opaque fill. On Home the backdrop shows through here; an opaque
            rail read as a black column once the scrims became semi-transparent.
            fadeLeft already darkens this area to ~0.80, and the other screens
            paint a full-screen background of this same colour. -->
-      <LayoutGroup id="items" translation="[0, 200]" itemSpacings="[18]" layoutDirection="vert" horizAlignment="center">
+      <!-- Vertically centered like Android TV: 4 x 48px icons + 3 x 14px gaps = 234, so y = (1080-234)/2 = 423. Keep the slim 32px icons and tight left inset. -->
+      <LayoutGroup id="items" translation="[0, 423]" itemSpacings="[14]" layoutDirection="vert" horizAlignment="center">
         <Group id="btn-home" focusable="true">
-          <Poster id="hl-home" width="80" height="64" translation="[8,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
-          <Poster id="ic-home" width="40" height="40" translation="[28,12]" uri="pkg:/images/icons/home.png" loadWidth="40" loadHeight="40" blendColor="0xB8BCC4FF" />
+          <Poster id="hl-home" width="56" height="48" translation="[4,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
+          <Poster id="ic-home" width="32" height="32" translation="[16,8]" uri="pkg:/images/icons/home.png" loadWidth="32" loadHeight="32" blendColor="0xB8BCC4FF" />
         </Group>
         <Group id="btn-search" focusable="true">
-          <Poster id="hl-search" width="80" height="64" translation="[8,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
-          <Poster id="ic-search" width="40" height="40" translation="[28,12]" uri="pkg:/images/icons/search.png" loadWidth="40" loadHeight="40" blendColor="0xB8BCC4FF" />
+          <Poster id="hl-search" width="56" height="48" translation="[4,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
+          <Poster id="ic-search" width="32" height="32" translation="[16,8]" uri="pkg:/images/icons/search.png" loadWidth="32" loadHeight="32" blendColor="0xB8BCC4FF" />
         </Group>
         <Group id="btn-libraries" focusable="true">
-          <Poster id="hl-libraries" width="80" height="64" translation="[8,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
-          <Poster id="ic-libraries" width="40" height="40" translation="[28,12]" uri="pkg:/images/icons/libraries.png" loadWidth="40" loadHeight="40" blendColor="0xB8BCC4FF" />
+          <Poster id="hl-libraries" width="56" height="48" translation="[4,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
+          <Poster id="ic-libraries" width="32" height="32" translation="[16,8]" uri="pkg:/images/icons/libraries.png" loadWidth="32" loadHeight="32" blendColor="0xB8BCC4FF" />
         </Group>
         <Group id="btn-settings" focusable="true">
-          <Poster id="hl-settings" width="80" height="64" translation="[8,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
-          <Poster id="ic-settings" width="40" height="40" translation="[28,12]" uri="pkg:/images/icons/settings.png" loadWidth="40" loadHeight="40" blendColor="0xB8BCC4FF" />
+          <Poster id="hl-settings" width="56" height="48" translation="[4,0]" visible="false" uri="pkg:/images/patches/round-8.9.png" blendColor="0xFFFFFFFF"/>
+          <Poster id="ic-settings" width="32" height="32" translation="[16,8]" uri="pkg:/images/icons/settings.png" loadWidth="32" loadHeight="32" blendColor="0xB8BCC4FF" />
         </Group>
       </LayoutGroup>
     </Group>

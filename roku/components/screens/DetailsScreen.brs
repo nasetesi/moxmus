@@ -238,29 +238,30 @@ end sub
 
 
 sub setDetailsTitle(title as String)
-    if m.title <> invalid then m.title.text = title
-    if m.titleShadow1 <> invalid then m.titleShadow1.text = title
-    if m.titleShadow2 <> invalid then m.titleShadow2.text = title
+    ' Was a fixed HeroTitleFont() set once in init(), so anything longer than about
+    ' two lines at 119px was ellipsized - the Lord of the Rings titles among them.
+    ' Same two-step rule as the hero; 70px is the wrapped size at this narrower
+    ' width (1100px holds 50 characters over two lines at 70).
+    m.titleH = FitTitleLabels([m.title, m.titleShadow1, m.titleShadow2], title, 1100, 2, [119, 70, 60, 52])
 end sub
 
+' Same rule as the home hero: the facts row, synopsis, buttons and the delivery line
+' are fixed, and only the title moves - upward from a constant baseline.
 sub layoutDetails()
-    h = 125
-    if m.title <> invalid
-        r = m.title.boundingRect()
-        if type(r) = "roAssociativeArray" and AsFloat(r.height) > 40
-            h = Int(AsFloat(r.height) + 0.5)
-        end if
-    end if
-    if h < 90 then h = 125
-    if h > 250 then h = 250
-    y = 100 + h + 16
-    if m.meta <> invalid then m.meta.translation = [620, y]
-    y = y + 40 + 14
-    if m.plot <> invalid then m.plot.translation = [620, y]
-    y = y + 140 + 16
-    if m.actions <> invalid then m.actions.translation = [620, y]
-    y = y + 64 + 16
-    if m.pbInfo <> invalid then m.pbInfo.translation = [620, y]
+    METAY = 366          ' facts row - fixed
+    GAP = 24
+    h = AsInt(m.titleH)
+    if h < 40 then h = 125
+    if h > METAY - GAP - 40 then h = METAY - GAP - 40
+    ty = METAY - GAP - h
+    if ty < 40 then ty = 40
+    if m.title <> invalid then m.title.translation = [620, ty]
+    if m.titleShadow1 <> invalid then m.titleShadow1.translation = [620, ty + 2]
+    if m.titleShadow2 <> invalid then m.titleShadow2.translation = [622, ty + 6]
+    if m.meta <> invalid then m.meta.translation = [620, METAY]
+    if m.plot <> invalid then m.plot.translation = [620, 420]
+    if m.actions <> invalid then m.actions.translation = [620, 576]
+    if m.pbInfo <> invalid then m.pbInfo.translation = [620, 656]
 end sub
 
 sub setWatchedLabel()
@@ -396,7 +397,10 @@ end sub
 
 sub openPlot()
     if m.plotOverlay = invalid then return
-    m.overlayTitle.text = ItemTitle(m.item)
+    ' Same treatment as the page title, at the overlay's scale: wrap to a second row
+    ' rather than clip, and move the synopsis down by however tall it ended up.
+    th = FitTitleLabels([m.overlayTitle], ItemTitle(m.item), 1112, 2, [52, 46, 40, 36, 32])
+    if m.overlayPlot <> invalid then m.overlayPlot.translation = [404, 268 + th + 16]
     m.overlayPlot.text = m.fullPlot
     m.plotOverlay.visible = true
 end sub

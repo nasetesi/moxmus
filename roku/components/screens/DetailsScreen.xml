@@ -17,8 +17,8 @@
     <Label id="titleShadow2" translation="[622, 106]" width="1100" height="250" color="0x00000099" wrap="true" lineSpacing="6" maxLines="2" text="" />
     <Label id="titleShadow1" translation="[620, 102]" width="1100" height="250" color="0x000000CC" wrap="true" lineSpacing="6" maxLines="2" text="" />
     <Label id="title" translation="[620, 100]" width="1100" height="250" color="0xFFFFFFFF" wrap="true" lineSpacing="6" maxLines="2" text="" />
-    <Label id="meta" translation="[620, 366]" width="1100" height="40" color="0xE0E0E0FF" text="" />
-    <Label id="plot" translation="[620, 420]" width="900" height="140" color="0xD6D6D6FF" wrap="true" maxLines="4" text="" />
+    <Label id="meta" translation="[620, 366]" width="1100" height="40" color="0xFFFFFFFF" text="" />
+    <Label id="plot" translation="[620, 420]" width="900" height="140" color="0xF2F2F2FF" wrap="true" maxLines="4" text="" />
     <!-- Plain Group, not a LayoutGroup: syncActions() positions the buttons so a
          hidden one leaves no gap, and nothing is ever detached (detaching drops focus). -->
     <Group id="actions" translation="[620, 576]">

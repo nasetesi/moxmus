@@ -14,6 +14,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import threading
@@ -27,7 +28,7 @@ from urllib.parse import urlparse
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 
-from . import auth, config, db, keys, netutil, settings, useractivity
+from . import auth, config, db, keys, netutil, push, settings, subtracks, useractivity
 from .version import __version__
 
 log = logging.getLogger("media-server")
@@ -963,6 +964,7 @@ def _clean_offer(o):
                 pass
     if not out["remux"]:
         out["remux_codec"] = ""
+    out["subtitles"] = subtracks.clean(o.get("subtitles"))
     return out
 
 
@@ -978,6 +980,7 @@ def _note_remote_state(peer_id, state, err=None):
     with db.tx() as c:
         c.execute("UPDATE peers SET remote_state=?, last_error=COALESCE(?, last_error), last_seen=? WHERE id=?",
                   (state, err, int(time.time()), peer_id))
+    push.peer_state(peer_id, state, err)         # 2.7.6
 
 
 DECLINED = "declined"      # remote_libraries.visible_to marker: the admin removed this library; keep it removed
@@ -1013,6 +1016,7 @@ def sync_peer(peer_id: int):
     seen = set()
     with db.tx() as c:
         c.execute("UPDATE peers SET last_seen=?, last_error=NULL, remote_state='ok' WHERE id=?", (now, peer_id))
+        push._recovered(peer_id)
         for lib in libs:
             rid = int(lib["id"])
             seen.add(rid)
@@ -1121,6 +1125,67 @@ def fed_person_photo(peer, person_id: int):
         raise HTTPException(404)
     return FileResponse(str(config.THUMB_DIR / name), media_type="image/jpeg",
                         headers={"Cache-Control": "private, max-age=604800"})
+
+
+SUB_PROVIDER = {}          # filled in by server.py: {"get": fn(item, key) -> (status, bytes)}
+
+
+def fed_subtitle(peer, item_id: int, key: str):
+    """A: a text subtitle track of a shared title as WebVTT, for a signed-in peer (only for libraries shared to it for
+    streaming). Returns (200, cues) or (202, empty file) while the track is being made."""
+    it = db.row("SELECT * FROM items WHERE id=?", (int(item_id),))
+    if not it:
+        raise HTTPException(404, "No such item")
+    grant = _grant(peer["id"], it["library_id"])
+    if not grant or not grant["can_stream"]:
+        raise HTTPException(403, "This library is not shared with you")
+    if not subtracks.KEY_RE.match(key or "") or "get" not in SUB_PROVIDER:
+        raise HTTPException(404)
+    return SUB_PROVIDER["get"](dict(it), key)
+
+
+_sub_miss = {}             # (peer_id, remote item, key) -> time of the last failed fetch
+SUB_TTL = 7 * 86400
+SUB_MAX_BYTES = 4_000_000
+
+
+def remote_subtitle(user, item_id_neg: int, key: str):
+    """B: (status, bytes) of a shared title's text subtitle track. The track comes from the sharing server with the
+    signed call (never a request from the browser to the other server), is kept here for a week, and is served from
+    this server like one of our own. (202, empty file) while the other server is still making it; (404) when it has
+    none or is an older version. Raises 404 for a title the person cannot see."""
+    it = local_item(-int(item_id_neg), user)
+    if not it:
+        raise HTTPException(404, "No such item")
+    rl = get_remote_lib(it["library_id"], user)
+    peer = db.row("SELECT * FROM peers WHERE id=?", (rl["peer_id"],)) if rl else None
+    if not peer or peer["status"] != "active" or not peer.get("url"):
+        raise HTTPException(404, "That server is not reachable right now")
+    rid = int(it["remote_item_id"])
+    folder = config.DATA_DIR / "peer-subs"
+    path = folder / ("%d-%d-%s.vtt" % (peer["id"], rid, key))
+    if path.is_file() and time.time() - path.stat().st_mtime < SUB_TTL:
+        return 200, path.read_bytes()
+    mk = (peer["id"], rid, key)
+    if time.time() - _sub_miss.get(mk, 0) < 60:
+        raise HTTPException(404)
+    try:
+        st, data, _h = call(peer["url"], "GET", "/api/fed/items/%d/subs/%s.vtt" % (rid, key), timeout=15)
+    except FedError as e:
+        _sub_miss[mk] = time.time()
+        raise HTTPException(404 if e.status_code in (403, 404) else 502, "No subtitles from that server")
+    if not isinstance(data, (bytes, bytearray)) or len(data) > SUB_MAX_BYTES or not bytes(data[:6]) == b"WEBVTT":
+        _sub_miss[mk] = time.time()
+        raise HTTPException(502, "That server sent subtitles in a format this one does not know")
+    if st == 202:
+        return 202, b"WEBVTT\n\n"
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(bytes(data))
+    tmp.replace(path)
+    if len(_sub_miss) > 2000:
+        _sub_miss.clear()
+    return 200, bytes(data)
 
 
 _photo_miss = {}           # (peer_id, person_id) -> time of the last failed fetch
@@ -1606,7 +1671,8 @@ def _cap_profile(grant, profile: str, it=None) -> str:
     if base not in LADDER:
         base = "1080p"
     if not orig_ok and QUALITY_RANK.get(base, 3) > QUALITY_RANK.get(cap_base, 3):
-        base, vc = cap_base, ""
+        # 2.7.10: keep HEVC where the capped tier has it (a 4K phone on a 1440p share gets 2K HEVC, not 2K H.264)
+        base, vc = cap_base, (vc if (vc == "hevc" and tc.valid_profile(cap_base + ".hevc")) else "")
     try:
         mbps = float(grant.get("max_mbps") or 0)
     except (TypeError, ValueError):
@@ -1616,9 +1682,12 @@ def _cap_profile(grant, profile: str, it=None) -> str:
         cur_vc = vc if (vc == "hevc" and tc.valid_profile(base + ".hevc")) else ""
         while i < len(LADDER) - 1 and _real_kbps(it, LADDER[i], cur_vc) > mbps * 1000:
             i += 1
-            cur_vc = ""
+            # 2.7.4: keep HEVC on the way down where the lower tier has it (2.7.3 dropped to H.264 2K for a 4K HEVC request,
+            # which at the old nominal rate was why "4K" so often came out as a bigger, plainer 2K)
+            cur_vc = vc if (vc == "hevc" and tc.valid_profile(LADDER[i] + ".hevc")) else ""
         if LADDER[i] != base:
-            base, vc = LADDER[i], ""
+            base = LADDER[i]
+            vc = cur_vc
     return base + ("." + vc if vc == "hevc" and tc.valid_profile(base + ".hevc") else "")
 
 
@@ -1627,7 +1696,7 @@ def play_offer(it, grant) -> dict:
     the normal qualities up to the grant's cap, 2K / 4K when the grant allows them and this server has the hardware,
     and the original (remux) when allowed. 2.7.2 showed a fixed 1080p / 720p / 480p list whatever the grant said."""
     from . import transcode as tc, hwaccel
-    out = {"profiles": [], "hires": [], "remux": False, "remux_codec": "", "hdr": "", "hires_kbps": {}}
+    out = {"profiles": [], "hires": [], "remux": False, "remux_codec": "", "hdr": "", "hires_kbps": {}, "subtitles": []}
     if not it or it.get("media_type") != "video":
         return out
     cap = (grant.get("max_quality") or "1080p").lower()
@@ -1661,6 +1730,10 @@ def play_offer(it, grant) -> dict:
     if _remux_allowed(grant, it, cap_base, orig_ok):
         out["remux"] = True
         out["remux_codec"] = tc.remux_codec(it)
+    try:        # 2.7.5: the Subtitles menu (text tracks are sent on request as WebVTT; image tracks are burned into a transcode)
+        out["subtitles"] = subtracks.tracks(it)
+    except Exception:
+        out["subtitles"] = []
     return out
 
 
@@ -1700,6 +1773,64 @@ def _live_rows(peer_id: int, remote_user=None):
 
 def _active_peer_streams(peer_id: int) -> int:
     return len(_live_rows(peer_id))
+
+
+def now_playing_peers():
+    """2.7.7: live inbound shared plays, in the same shape as useractivity.now_playing()."""
+    now = int(time.time())
+    rows = db.rows(
+        "SELECT s.*, p.name AS peer_name, i.title, i.library_id, i.year, i.kind, i.duration, i.poster, i.thumb, "
+        "i.show, i.season, i.episode, i.episode_title, i.media_type, i.artist "
+        "FROM peer_streams s JOIN peers p ON p.id=s.peer_id "
+        "LEFT JOIN items i ON i.id=s.item_id "
+        "WHERE s.ended_at IS NULL AND s.last_seen>=?",
+        (now - LIVE_S,))
+    out = []
+    for r in rows:
+        ru = r.get("remote_user") or "x"
+        who = r.get("display") or ("Person %s" % ru[-4:])
+        it = {k: r.get(k) for k in ("library_id", "title", "show", "season", "episode", "episode_title",
+                                    "artist", "media_type", "kind", "duration", "poster", "thumb", "year")}
+        it["id"] = r.get("item_id")
+        out.append({
+            "user_id": 0,
+            "username": "%s via %s" % (who, r.get("peer_name") or "a shared server"),
+            "item": it,
+            "player": "",
+            "started": int(r["started_at"] or now),
+            "idle_s": max(0, now - int(r["last_seen"] or now)),
+            "mode": "shared",
+            "profile": r.get("profile"),
+            "transcode": None,
+            "ip": None,
+            "device": r.get("peer_name"),
+            "position": None,
+            "progress": None,
+            "jti": r["jti"],
+            "peer_id": r["peer_id"],
+            "peer_name": r.get("peer_name"),
+            "shared": True,
+        })
+    out.sort(key=lambda x: -x["started"])
+    return out
+
+
+def merge_now_playing():
+    """Local now-playing plus live peer streams (merged here so useractivity does not import fed)."""
+    rows = list(useractivity.now_playing()) + now_playing_peers()
+    rows.sort(key=lambda x: -int(x.get("started") or 0))
+    return rows
+
+
+def end_stream_by_jti(jti: str) -> int:
+    """2.7.7: Activity > Now can stop a shared inbound stream by its ticket id."""
+    jti = (jti or "").strip()
+    if not jti:
+        return 0
+    row = db.row("SELECT peer_id FROM peer_streams WHERE jti=?", (jti,))
+    if not row:
+        return 0
+    return _end_streams(row["peer_id"], jti=jti, why="admin_stop")
 
 
 def _peer_player(peer_id, remote_user, jti) -> str:
@@ -1762,10 +1893,44 @@ def issue_ticket(peer, body: dict) -> dict:
     except Exception:
         log.exception("peers_blocked")
     profile = _cap_profile(grant, body.get("profile") or "1080p", dict(it))
+    cps = body.get("caps")
+    if isinstance(cps, dict):
+        # 2.7.4: the viewer's own screen / decoder limits (an older viewer sends none). Never above what the share allows.
+        try:
+            from . import transcode as tc2
+            npro, _dc, _ch = tc2.clamp_profile(profile, dict(it), int(cps.get("disp") or 0), int(cps.get("dec") or 0),
+                                               bool(int(cps.get("nocap") or 0)), tc2.soft_level(cps.get("soft")),
+                                               bool(int(cps.get("hsm", 1))))
+            if npro and npro != "remux" and npro != profile and tc2.valid_profile(npro):
+                profile = npro
+        except Exception:
+            log.debug("viewer caps", exc_info=True)
+    # 2.7.10: this server's 4K limit: another 2160p stream than this viewer's own makes a new one start at 1440p
+    try:
+        from . import transcode as tc3
+        if profile != "remux" and tc3.valid_profile(profile):
+            profile = tc3.limit_4k(profile, exclude_prefix=tc3.PEER_PLAYER_PREFIX + "%d-%s-" % (peer["id"], remote_user or "x"))
+    except Exception:
+        log.debug("4k limit", exc_info=True)
+    # 2.7.5: an image subtitle (PGS / VobSub) the viewer picked is burned into the picture, which needs a transcode:
+    # only a stream this title really has, and an original (remux) request becomes a transcode within the grant.
+    burn = 0
+    try:
+        want = int(body.get("burn") or 0)
+    except (TypeError, ValueError):
+        want = 0
+    if want > 0 and any(t["key"] == "s%d" % want and t["kind"] == "image" for t in subtracks.tracks(dict(it))):
+        if not grant.get("allow_transcode"):
+            raise HTTPException(409, "Burned-in subtitles need a transcode, which this share does not allow")
+        burn = want
+        if profile == "remux":
+            profile = _cap_profile(grant, "1080p", dict(it))
     now = int(time.time())
     jti = secrets.token_hex(8)
     payload = {"p": peer["id"], "i": item_id, "pr": profile, "ru": remote_user, "d": display, "e": now + TICKET_TTL,
                "j": jti, "ep": int(peer.get("ticket_epoch") or 0)}
+    if burn:
+        payload["bn"] = burn
     tok = _sign_ticket(payload)
     with db.tx() as c:
         c.execute("INSERT INTO peer_streams(jti, peer_id, remote_user, display, item_id, profile, started_at, last_seen) "
@@ -1796,7 +1961,7 @@ def get_ticket(tok: str):
         raise HTTPException(403, {"message": "This stream was replaced by a newer one", "code": "stream_replaced"})
     _touch(peer, t, row is None)
     return {"tok": tok, "peer_id": peer["id"], "item_id": int(t["i"]), "profile": t["pr"], "remote_user": t.get("ru"),
-            "display": t.get("d"), "jti": t.get("j"), "exp": int(t["e"])}
+            "display": t.get("d"), "jti": t.get("j"), "exp": int(t["e"]), "burn": int(t.get("bn") or 0)}
 
 
 def _touch(peer, t, missing=False):
@@ -1821,30 +1986,59 @@ def _touch(peer, t, missing=False):
         log.debug("touch stream", exc_info=True)
 
 
-def _peer_session(t):
+def _peer_session(t, start=0, kick=True):
     from . import transcode
     it = db.row("SELECT * FROM items WHERE id=?", (t["item_id"],))
     if not it:
         raise HTTPException(404, "No such item")
     player = _peer_player(t["peer_id"], t.get("remote_user"), t.get("jti"))
     try:
-        sess = transcode.get_session(it, t["profile"], 0, 0, player)
-        transcode.kickoff(sess, 0)
+        start = max(0, int(start or 0))
+    except (TypeError, ValueError):
+        start = 0
+    try:
+        sess = transcode.get_session(it, t["profile"], 0, 0, player, burn=int(t.get("burn") or 0))
+        # 2.7.8: honor the viewer's resume start= (2.7.7 always kicked off at 0, so ExoPlayer
+        # then sought mid-VOD and ffmpeg was restarted before the first 2K HEVC segment landed).
+        if kick:             # 2.7.9: only the playlist request starts (or moves) the encode; a segment request does not
+            transcode.kickoff(sess, start)
     except ValueError as e:
         raise HTTPException(409 if "remux" in str(e) else 429, str(e))
     return it, sess, transcode
 
 
+def query_from_request(request: Request) -> str:
+    """The query string from a playlist request, without a leading ?."""
+    try:
+        return str(request.url.query or "")
+    except Exception:
+        return ""
+
+
+def with_request_query(src: str, request: Request) -> str:
+    """2.7.8: keep start= (and the rest of the player query) on a shared-HLS redirect."""
+    q = query_from_request(request)
+    if not src or not q:
+        return src
+    return src + ("&" if "?" in src else "?") + q
+
+
 def play_index(tok: str, request: Request):
     t = get_ticket(tok)
-    it, sess, transcode = _peer_session(t)
+    try:
+        start = int((request.query_params.get("start") if request is not None else 0) or 0)
+    except (TypeError, ValueError, AttributeError):
+        start = 0
+    start = max(0, start)
+    it, sess, transcode = _peer_session(t, start=start)
     need_init = transcode.split_profile(t["profile"])[1] == "hevc" or (
         t["profile"] == "remux" and transcode.remux_codec(it) == "hevc")
     init = ("init.mp4?audio=0") if need_init else None
     # 2.7.3: an H.264 remux is cut at the file's real keyframes, so the playlist must list those cut points. It used
     # to list even 2-second pieces, so the viewer asked for segments the remux never made (fragLoadError after ~2 s).
     bounds = transcode.remux_bounds(it) if (t["profile"] == "remux" and not need_init) else None
-    text = transcode.playlist(it, "?audio=0", bounds, init)
+    play_start = max(0, int(getattr(sess, "start_seg", start) or 0))
+    text = transcode.playlist(it, "?audio=0", bounds, init, start=play_start)
     text = _rewrite_playlist(text, "/api/fed/play/%s/" % tok)
     return PlainTextResponse(text, media_type="application/vnd.apple.mpegurl",
                              headers=_play_cors(request, no_store=True))
@@ -1898,30 +2092,72 @@ def _rewrite_playlist(text: str, prefix: str) -> str:
     return "\n".join(out) + "\n"
 
 
+_PART_SEG = re.compile(r"^seg(\d{1,8})\.(m4s|ts)$")
+_PART_INIT = re.compile(r"^init\d{0,8}\.mp4$")
+FAR_SEG_WARN = 15          # segments (~30 s): a request this far from the playhead is logged
+_far_logged = {}
+
+
+def parse_part_name(name: str):
+    """2.7.9: ('seg', n, 'm4s'|'ts') for seg<N>.<ext>, ('init', None, 'mp4') for init.mp4 / init<N>.mp4, else None.
+    2.7.8 and before kept every digit of the whole name, so seg232.m4s ('m4s' has a 4) became segment 2324: every
+    shared HEVC (fMP4) stream asked the sharing server for segments 10 times too far ahead and restarted ffmpeg."""
+    name = (name or "").split("?")[0].split("/")[-1]
+    m = _PART_SEG.match(name)
+    if m:
+        return ("seg", int(m.group(1)), m.group(2))
+    if _PART_INIT.match(name):
+        return ("init", None, "mp4")
+    return None
+
+
+def _warn_far(sess, num: int):
+    """2.7.9: say so in the journal when a viewer asks for a segment far from where this stream is (a seek, or a
+    numbering fault like the 2.7.8 one). At most one line per stream per 10 s."""
+    try:
+        cur = max(int(getattr(sess, "last_req", 0) or 0), int(getattr(sess, "start_seg", 0) or 0))
+        if abs(num - cur) <= FAR_SEG_WARN or not getattr(sess, "last_req", 0):
+            return
+        now = time.time()
+        sid = getattr(sess, "sid", "?")
+        if now - _far_logged.get(sid, 0) < 10:
+            return
+        _far_logged[sid] = now
+        if len(_far_logged) > 500:
+            _far_logged.clear()
+        log.warning("shared play %s: segment %d requested but the stream is at %d (start %s): a seek, or a numbering fault",
+                    sid, num, cur, getattr(sess, "start_seg", "?"))
+    except Exception:
+        pass
+
+
 def play_part(tok: str, name: str, request: Request):
     t = get_ticket(tok)
-    it, sess, transcode = _peer_session(t)
+    it, sess, transcode = _peer_session(t, kick=False)
+    if not sess.running():          # a live encode needs no kick (it also made one 'keeping start' log line per segment)
+        transcode.kickoff(sess, 0)
     headers = _play_cors(request, no_store=True)
-    name = (name or "").split("?")[0]
-    if name.startswith("init"):
+    part = parse_part_name(name)
+    if part is None:
+        raise HTTPException(404, "No such segment")
+    if part[0] == "init":
         pth = sess.get_init(0)
         if not pth:
             raise HTTPException(500, "Transcode failed")
         return Response(pth.read_bytes(), media_type="video/mp4", headers=headers)
-    if name.startswith("seg"):
-        num = int("".join(ch for ch in name if ch.isdigit()) or 0)
-        if num < 0 or num >= getattr(sess, "nseg", 10**9):
-            raise HTTPException(404, "No such segment")
-        pth = sess.get_segment(num)
-        if not pth:
-            raise HTTPException(500, "Transcode failed")
-        try:
-            data = pth.read_bytes()
-        except FileNotFoundError:
-            raise HTTPException(503, "Segment expired, retry")
-        ctype = "video/iso.segment" if name.endswith(".m4s") else "video/mp2t"
-        return Response(data, media_type=ctype, headers=headers)
-    raise HTTPException(404, "No such segment")
+    num, ext = part[1], part[2]
+    if num >= getattr(sess, "nseg", 10 ** 9):
+        raise HTTPException(404, "No such segment")
+    _warn_far(sess, num)
+    pth = sess.get_segment(num)
+    if not pth:
+        raise HTTPException(500, "Transcode failed")
+    try:
+        data = pth.read_bytes()
+    except FileNotFoundError:
+        raise HTTPException(503, "Segment expired, retry")
+    ctype = "video/iso.segment" if ext == "m4s" else "video/mp2t"
+    return Response(data, media_type=ctype, headers=headers)
 
 
 def _play_cors(request: Request, no_store=False) -> dict:
@@ -1949,7 +2185,7 @@ def remote_user_id(user_id) -> str:
     return "u-" + mac[:8]
 
 
-def start_remote_play(user, local_item_id: int, profile: str, request: Request, my_base: str = "") -> dict:
+def start_remote_play(user, local_item_id: int, profile: str, request: Request, my_base: str = "", caps=None, burn=0) -> dict:
     it = local_item(-int(local_item_id) if local_item_id < 0 else local_item_id, user)
     # local_item expects the positive remote_items.id
     if local_item_id < 0:
@@ -1963,6 +2199,18 @@ def start_remote_play(user, local_item_id: int, profile: str, request: Request, 
     payload = {"item": it["remote_item_id"], "profile": profile or "1080p",
                "remote_user": remote_user_id(user["id"]),
                "display": (user.get("username") or "user") if peer.get("expose_names", 1) else ""}
+    try:
+        if int(burn or 0) > 0:      # 2.7.5: burn this image subtitle stream into the picture (the sharing server checks it)
+            payload["burn"] = int(burn)
+    except (TypeError, ValueError):
+        pass
+    if caps:       # 2.7.4: this device's screen / decoder limits, so the sharing server holds the line too
+        try:
+            payload["caps"] = {"disp": int(caps.get("disp") or 0), "dec": int(caps.get("dec") or 0),
+                               "nocap": 1 if int(caps.get("nocap") or 0) else 0, "soft": 1 if int(caps.get("soft") or 0) else 0,
+                               "hsm": 0 if str(caps.get("hsm", 1)) in ("0", "False") else 1}
+        except (TypeError, ValueError):
+            pass
     try:
         _st, data, _h = call(peer["url"], "POST", "/api/fed/tickets", obj=payload, timeout=20)
     except FedError as e:
@@ -1993,6 +2241,19 @@ def start_remote_play(user, local_item_id: int, profile: str, request: Request, 
                                            "peer_id": peer["id"], "exp": int(time.time()) + TICKET_TTL}
     else:
         src = peer["url"].rstrip("/") + a_path
+    # 2.7.7: record this play on the viewing server (HLS and progress used to skip Activity because the
+    # request guard only matched positive item ids, and start_remote_play never called touch).
+    try:
+        ip = netutil.client_ip(request) if request is not None else None
+        ua = ""
+        try:
+            ua = request.headers.get("user-agent") if request is not None else ""
+        except Exception:
+            ua = ""
+        useractivity.touch(user, it, "shared", data.get("profile") or profile, "", ip,
+                           auth._device_name(ua), extra={"peer": peer.get("name")})
+    except Exception:
+        log.debug("viewer share play activity", exc_info=True)
     return {"src": src, "ticket": ticket, "proxy": use_proxy, "profile": data.get("profile") or profile,
             "peer_name": peer.get("name")}
 
@@ -2443,6 +2704,7 @@ def _soft_state(pid: int, state: str, err):
         else:
             c.execute("UPDATE peers SET last_error=?, remote_state=? WHERE id=? AND remote_state IN ('ok','unreachable')",
                       (err, state, pid))
+    push.peer_state(pid, state, err)           # 2.7.6
 
 
 def identity_payload() -> dict:

@@ -2233,7 +2233,7 @@ async function viewItem(id) {
   // 1.7: the page's file is played as-is when the user picked it (not the best version); the best one may step
   // down to a lighter version when this server can't transcode it well (see pickVersion)
   const exact = vers.length > 1 && vers[0].id !== it.id;
-  $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it }); };
+  $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it, fromStart: true }); };
   if ($("#ver-sel")) $("#ver-sel").onchange = (e) => { location.hash = "#/item/" + e.target.value; };
   bindMoreMenu();
   if ($("#fileinfo")) $("#fileinfo").onclick = fileInfoDlg;
@@ -3665,6 +3665,17 @@ async function viewSettings(tab) {
       <span>Share mount helper</span><b>${s.mount_helper ? "installed" : "NOT installed (re-run install.sh)"}</b>
       <span>TMDB metadata</span><b>${s.tmdb && s.tmdb.enabled ? "on" : "off (no key)"}${s.tmdb && s.tmdb.stats ? ` · ${s.tmdb.stats.requests || 0} requests since start` : ""}</b></div>
       <h3>Active transcodes</h3>${s.transcodes.length ? `<table><tr><th>Title</th><th>Quality</th><th>Encoder</th><th>State</th><th>Segment</th><th>Idle</th></tr>${s.transcodes.map(t => `<tr><td>${esc(t.title)}</td><td>${t.profile === "remux" ? "remux (video copied)" : t.profile}</td><td>${encName(t)}</td><td>${t.running ? (t.paused ? "paused (buffered ahead)" : "running") : "finished"}</td><td>${t.last_req}</td><td>${t.idle_s}s</td></tr>`).join("")}</table>` : `<div class="muted">None</div>`}</div>`;
+    try {
+      const pr = await api("/api/playback/reports?limit=30");
+      const ago = ts => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "now" : m < 90 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
+      html += `<div class="panel"><h3 style="margin-top:0">Playback problems</h3><p class="help">Stalls, dropped frames and slow segments reported by players (the web player and the phone app's in-page player), newest first. ${pr.summary.reports} kept.</p>`
+        + (pr.reports.length ? `<div style="overflow-x:auto"><table><tr><th>When</th><th>Who</th><th>Title</th><th>Quality</th><th>Device</th><th>Stalls</th><th>Dropped</th><th>Segments</th><th>Errors</th></tr>${pr.reports.map(r => `<tr><td>${ago(r.ts)}</td><td>${esc(r.user)}</td>
+          <td>${esc(r.title)}${r.shared ? ` <span class="chip pill">shared${r.peer ? " from " + esc(r.peer) : ""}</span>` : ""}</td><td>${esc(r.mode)}</td>
+          <td title="${esc(r.device.ua)}">${esc(r.device.kind)}${r.device.webview ? " (app)" : ""}${r.device.hevc ? " HEVC" : ""}</td><td>${r.stalls} (${r.stall_s}s)</td>
+          <td>${r.frames ? Math.round(r.dropped * 1000 / r.frames) / 10 + "%" : "-"}</td><td>${r.frags}: avg ${r.frag_ms_avg} ms, max ${r.frag_ms_max} ms, ${Math.round(r.frag_kbps_avg / 100) / 10} Mbit/s</td>
+          <td>${r.errors.map(e => esc(e.details) + (e.fatal ? "!" : "") + "x" + e.n).join(", ") || "-"}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nothing reported. Good.</p>`)
+        + `</div>`;
+    } catch (e) {}
     v.innerHTML = html;
     await networkPanel(v).catch(() => {});
     $("#ss-all").onchange = async (e) => { try { await api("/api/settings", { method: "PUT", body: { status_all_users: e.target.checked } }); toast(e.target.checked ? "Server status is shown to everyone" : "Server status is shown to admins only"); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); } };
@@ -4348,8 +4359,21 @@ function decMaxPx() {
 function deviceLimitPx() {
   if (!qualityCapOn()) return 0;
   const a = displayLongPx() || 0, b = decMaxPx() || 0;
-  if (a && b) return Math.min(a, b);
+  if (a && b) {
+    const m = Math.min(a, b);
+    // 2.7.4: a phone panel is a soft limit (same rule as the server's device_cap_base): a high-resolution panel with a
+    // decoder that is smooth at 1440p keeps 2K even when its display setting is 2340x1080.
+    if (isPhoneClass() && a >= 1920 && b >= 2560 && m < 2560) return 2560;
+    // 2.7.10: a 3000+ px phone panel whose decoder is smooth at 4K HEVC may use 4K too (same rule as the server's soft level 2)
+    if (softLevel() >= 2 && m < 3840) return 3840;
+    return m;
+  }
   return a || b;
+}
+function softLevel() {
+  if (!isPhoneClass()) return 0;
+  const a = displayLongPx() || 0, b = decMaxPx() || 0;
+  return (a >= 3000 && b >= 3840 && hevcSmooth("2160p")) ? 2 : 1;
 }
 function deviceCapBase() { return capBaseFromPx(deviceLimitPx()); }
 function capQuery() {
@@ -4357,6 +4381,8 @@ function capQuery() {
   const dec = qualityCapOn() ? decMaxPx() : 0;
   if (dec) parts.push("dec=" + dec);
   if (!qualityCapOn()) parts.push("nocap=1");
+  if (isPhoneClass()) parts.push("soft=" + softLevel());     // 2.7.4: a phone panel is a soft limit (2.7.10: 2 = up to 4K)
+  if (!hevcSmooth("1440p")) parts.push("hsm=0");              // 2.7.4: HEVC not known smooth here: 2K / 4K as H.264
   if (clientCaps().surr) parts.push("surr=6");
   const b = burnStreamIndex();
   if (b) parts.push("burn=" + b);
@@ -4369,6 +4395,7 @@ function itemCapQuery() {
   const dec = qualityCapOn() ? decMaxPx() : 0;
   if (dec) q.push("dec=" + dec);
   if (!qualityCapOn()) q.push("nocap=1");
+  if (isPhoneClass()) q.push("soft=" + softLevel());
   return q.length ? "?" + q.join("&") : "";
 }
 function subByKey(key) {
@@ -4622,9 +4649,11 @@ function playInWebPlayer(id, startAt) {
 
 async function playItem(id, startAt, opts) {
   opts = opts || {};
-  try { probeDecoders(); } catch (e) {}   // 1.7.9: do not block first open on the decoder probe
+  try { await Promise.race([probeDecoders(), new Promise(r => setTimeout(r, 500))]); } catch (e) {}   // 1.7.9: never block first open on the decoder probe (2.7.4: but give it half a second, the quality list needs it)
   const capQ = itemCapQuery();
-  let it = (opts.item && opts.item.id === id && opts.item.playback) ? opts.item : await api("/api/items/" + id + capQ);
+  // 2.7.4: the detail page loads the item without this device's limits, so ask again with them (the quality list follows the device)
+  let it = (opts.item && opts.item.id === id && opts.item.playback && (opts.item._capQ === capQ || !capQ)) ? opts.item : await api("/api/items/" + id + capQ).catch((e) => { if (opts.item && opts.item.id === id && opts.item.playback) return opts.item; throw e; });
+  it._capQ = capQ;
   if (it.unavailable || (it.is_remote && it.online === false)) {
     toast((it.peer_name || it.source_name || "That shared server") + " is not reachable right now", true);
     return;
@@ -4641,7 +4670,7 @@ async function playItem(id, startAt, opts) {
     try {
       const sub = (function(){ try { return localStorage.getItem("pl-subs") || ""; } catch (e) { return ""; } })();
       const raw = window.MSAndroid.playNative(JSON.stringify({
-        item_id: it.id, start: startAt || 0, audio: 0, sub: sub
+        item_id: it.id, start: startAt || 0, from_start: !!opts.fromStart, audio: 0, sub: sub
       }));
       const r = (typeof raw === "string" && raw) ? JSON.parse(raw) : raw;
       if (!r || r.ok !== false) return;
@@ -4833,7 +4862,70 @@ function hevcOK() {
   const c = clientCaps();
   return (hevcOK.v = !!(c.hevc_mse || c.hevc_el));
 }
-function hiresMode(p) { return hevcOK() ? p + ".hevc" : p; }
+// 2.7.4: HEVC for 2K / 4K only where this device is KNOWN to play it smoothly. An Android WebView (the phone app's
+// in-page player) reports HEVC as supported through MediaSource and MediaCapabilities yet stutters on a 2K fMP4 stream,
+// so there 2K / 4K are H.264 in MPEG-TS (set localStorage hevcWebView=on to try HEVC anyway).
+function isAndroidWebView() {
+  try { return /; wv\)/.test(navigator.userAgent || "") || !!window.MSAndroid; } catch (e) { return false; }
+}
+function isPhoneClass() {
+  try { return !isTvMode() && !usingNativePlayer() && !!(window.matchMedia && matchMedia("(pointer:coarse)").matches); } catch (e) { return false; }
+}
+function hevcSmooth(base) {
+  if (!hevcOK()) return false;
+  try { if (localStorage.getItem("hevcWebView") === "on") return true; } catch (e) {}
+  if (isAndroidWebView() && !usingNativePlayer()) return false;
+  const d = probeDecoders._d;
+  if (!d) return true;                                   // the probe has not finished: keep the old behaviour
+  return (+d.maxHevc || 0) >= (base === "2160p" ? 2160 : 1440);
+}
+function hiresMode(p) { return hevcSmooth(String(p).split(".")[0]) ? p + ".hevc" : p; }
+
+// 2.7.4: light stall telemetry. One small report (Settings > System shows them to admins) after a play that stalled,
+// dropped frames or had slow / failed segments, and never more than one every few seconds.
+const PST = {
+  s: null,
+  reset() { this.s = { t0: Date.now(), stalls: 0, stallMs: 0, waitAt: 0, frags: 0, fragMs: 0, fragMsMax: 0, bytes: 0, errs: {}, mode: null, sentStalls: 0, q0: null }; },
+  waitStart() { if (this.s && !this.s.waitAt) { this.s.waitAt = Date.now(); this.s.stalls++; } },
+  waitEnd() { if (this.s && this.s.waitAt) { this.s.stallMs += Date.now() - this.s.waitAt; this.s.waitAt = 0; } },
+  frag(d) {
+    try {
+      const st = (d && d.frag && d.frag.stats) || (d && d.stats); if (!st || !st.loading) return;
+      const ms = Math.max(0, (st.loading.end || 0) - (st.loading.start || 0));
+      this.s.frags++; this.s.fragMs += ms; this.s.fragMsMax = Math.max(this.s.fragMsMax, ms); this.s.bytes += +(st.total || st.loaded || 0);
+    } catch (e) {}
+  },
+  err(d) { if (this.s && d) { const k = (d.details || "?") + (d.fatal ? "!" : ""); this.s.errs[k] = (this.s.errs[k] || 0) + 1; if (/bufferStalled/i.test(d.details || "")) { /* counted by waiting */ } } },
+  flush(reason) {
+    const s = this.s; if (!s) return;
+    try {
+      this.waitEnd();
+      const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+      const dropped = q ? q.droppedVideoFrames : 0, frames = q ? q.totalVideoFrames : 0;
+      const bd = s.dropBase || { d: 0, f: 0 };
+      const problem = s.stalls > s.sentStalls || Object.keys(s.errs).length || (frames - bd.f > 120 && (dropped - bd.d) * 20 > (frames - bd.f)) || s.fragMsMax > 8000;
+      if (!problem || !P || !P.it || (Date.now() - s.t0) < 3000) return;
+      const pb = P.it.playback || {};
+      let buf = 0; try { const b = video.buffered; if (b.length) buf = Math.max(0, b.end(b.length - 1) - video.currentTime); } catch (e) {}
+      s.sentStalls = s.stalls;
+      const errList = Object.keys(s.errs).map(k => ({ details: k.replace(/!$/, ""), fatal: /!$/.test(k), n: s.errs[k] }));
+      const sentMax = s.fragMsMax;
+      s.errs = {}; s.fragMsMax = 0; s.dropBase = { d: dropped, f: frames };
+      api("/api/playback/report", { method: "POST", body: {
+        item: P.it.id, title: (P.it.title || "") + (P.it.year ? " (" + P.it.year + ")" : ""), mode: P.mode || "", shared: !!(P.it.id < 0),
+        peer: P.it.id < 0 ? (P.it.peer_name || P.it.source_name || "") : "", reason: reason,
+        device: { kind: isTvMode() ? "tv" : isPhoneClass() ? "phone" : "desktop", webview: isAndroidWebView(), ua: (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, ""),
+                  disp: displayLongPx() || 0, dec: decMaxPx() || 0, hevc: /hevc/.test(P.mode || "") || (P.mode === "remux" && pb.remux_codec === "hevc") },
+        play_s: (Date.now() - s.t0) / 1000, stalls: s.stalls, stall_s: s.stallMs / 1000, frags: s.frags,
+        frag_ms_avg: s.frags ? s.fragMs / s.frags : 0, frag_ms_max: sentMax,
+        frag_kbps_avg: s.fragMs ? (s.bytes * 8) / s.fragMs : 0, dropped: dropped, frames: frames, buffer_s: buf,
+        errors: errList
+      } }).catch(() => {});
+    } catch (e) {}
+  }
+};
+PST.reset();
+setInterval(() => { try { if (P && P.mode && P.mode !== "direct" && !video.paused) PST.flush("periodic"); } catch (e) {} }, 60000);
 function hdrNote() {
   const hdr = P && P.it && P.it.playback && P.it.playback.hdr;
   if (!hdr) return "";
@@ -4865,6 +4957,7 @@ function startStream(mode, at) {
   const it = P.it;
   teardownVideo(false);
   P.mode = mode;
+  P.subBase = (mode === "direct") ? 0 : (at || 0);
   P._fragsLoaded = 0;
   P._fragsNeeded = START_SEGS_NEED;
   P._startReady = 0;
@@ -4889,7 +4982,9 @@ function startStream(mode, at) {
     const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
     if (window.Hls && Hls.isSupported()) {
       hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
+      hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));
       hls.on(Hls.Events.ERROR, (ev, data) => {
+        PST.err(data);
         if (data.fatal) {
           if (P && P.mode === "remux") { fallback("remux failed: " + data.details); return; }
           if (P && /^(2160p|1440p)/.test(P.mode)) { const d = data.details; if (!P.downing) { P.downing = true; setTimeout(() => { if (P) { P.downing = false; hiresDown(d); } }, 0); } return; }   // 1.5.3: step down (after hls.js finishes this event)
@@ -4941,12 +5036,14 @@ video.addEventListener("error", () => {
   else if (P && P.mode === "remux" && !hls) fallback("remux failed");
   else if (P) setStatus("Playback error");
 });
+["playing", "seeked"].forEach(ev => video.addEventListener(ev, () => PST.waitEnd()));
 ["playing", "canplay", "loadeddata", "progress"].forEach(ev => video.addEventListener(ev, () => {
   tickLoadProgress();
   if (video.videoWidth > 0) hideWait();
 }));
 video.addEventListener("waiting", () => {
   if (!P || video.seeking) return;
+  if (video.currentTime > 0.2) PST.waitStart();
   if (video.currentTime > 0.2) showWait("");   // mid-play: ring only, no "Buffering…"
   else {
     showWait($("#pl-wait-t") && $("#pl-wait-t").textContent ? $("#pl-wait-t").textContent : "Starting…");
@@ -4987,6 +5084,14 @@ function parseVtt(text) {
 }
 function subCacheKey(id, key) { return id + ":" + key; }
 function cueBox() { return document.getElementById("pl-cues"); }
+// 2.8.1: mid-title HLS reports currentTime from 0, while VTT cues use title time.
+// If the element already reports title time (hls.js startPosition), don't add the base twice.
+function subTime() {
+  const t = (video && video.currentTime) || 0;
+  const base = (P && P.subBase) || 0;
+  if (base > 1 && t >= base - 1) return t;
+  return t + base;
+}
 function paintCues() {
   const el = cueBox(); if (!el) return;
   if (!P || !SUB.key) { el.classList.add("hidden"); el.innerHTML = ""; return; }
@@ -4995,7 +5100,7 @@ function paintCues() {
     el.classList.remove("hidden");
     return;
   }
-  const t = video.currentTime || 0;
+  const t = subTime();
   const on = SUB.cues.filter(c => t >= c.start && t < c.end);
   if (!on.length) { el.classList.add("hidden"); el.innerHTML = ""; return; }
   el.innerHTML = on.map(c => `<span class="cue">${esc(c.text)}</span>`).join("");
@@ -5096,6 +5201,7 @@ video.addEventListener("playing", () => { if (P) { P.played = true; setStatus(mo
 
 function teardownVideo(stopServer) {
   clearStartWatch();
+  try { PST.flush("close"); PST.reset(); } catch (e) {}
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute("src"); $$("track", video).forEach(t => t.remove()); video.load();
   hideWait(true);
@@ -5146,6 +5252,16 @@ function setVideoFit(mode) {
   if (pl) pl.classList.toggle("fit-fill", fill);
   try { localStorage.setItem("pl-videofit", fill ? "fill" : "fit"); } catch (e) {}
   try { BAR.sync(); } catch (e) {}
+}
+
+// 2.7.5: say what a pinch did. A picture whose shape already matches the screen (or one with black bars drawn into the
+// file itself, as on many 4K discs) looks unchanged, which read as "pinch does not work" on one title.
+function pinchSay(mode) {
+  try {
+    const r = video.getBoundingClientRect(), vw = video.videoWidth || 0, vh = video.videoHeight || 0;
+    const same = vw && vh && r.width && r.height && Math.abs((vw / vh) / (r.width / r.height) - 1) < 0.03;
+    toast(same ? "This picture already fills the screen" : mode === "fill" ? "Fill: the picture covers the screen" : "Fit: the whole picture");
+  } catch (e) {}
 }
 
 // ---------------------------------------------------------------- 1.4.11: on-screen controls
@@ -5311,8 +5427,8 @@ const OV = (() => {
     if (!pinch0 || e.touches.length !== 2) return;
     e.preventDefault();
     const scale = pinchDist(e) / pinch0;
-    if (scale > 1.12) { setVideoFit("fill"); pinchedAt = Date.now(); }
-    else if (scale < 0.88) { setVideoFit("fit"); pinchedAt = Date.now(); }
+    if (scale > 1.12) { const was = videoFit(); setVideoFit("fill"); pinchedAt = Date.now(); if (was !== "fill") pinchSay("fill"); }
+    else if (scale < 0.88) { const was = videoFit(); setVideoFit("fit"); pinchedAt = Date.now(); if (was !== "fit") pinchSay("fit"); }
   }, { passive: false });
   tap.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch0 = 0; });
   tap.addEventListener("touchcancel", () => { pinch0 = 0; });

@@ -40,6 +40,7 @@ sub init()
     m.bootTimer.repeat = false
     m.bootTimer.observeField("fire", "startApp")
     m.bootTimer.control = "start"
+    ApplySceneBackground(m.top)
 end sub
 
 sub onBootField()

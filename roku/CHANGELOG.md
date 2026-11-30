@@ -3,6 +3,22 @@
 Sideloaded channel, built from this folder. Server releases live in the repository's
 top-level `CHANGELOG.md`.
 
+## 1.0.20 (manifest 1.0.00020, `AppVersion()` 1.0.20) -- 2026-11-29
+Current channel source. Builds on the 1.0.0 public tree. Setup still uses the
+placeholder `https://movies.example.com` (or `http://192.0.2.10:8099` on a LAN).
+
+- **1.0.1–1.0.2:** Play from start is not overwritten by saved progress; mid-title
+  HLS captions use `offset_ms` from the HLS start; player image assets are
+  packaged; hero titles wrap onto at most two lines; slimmer left icon rail.
+- **1.0.3:** Never set `SubtitleConfig` on HLS (that caused a black screen). Text
+  captions are drawn by an in-app WebVTT overlay in title time.
+- **1.0.4:** Caption first letters, a centered nav rail, and a dark Settings
+  screen (a missing 9-patch had been showing as a blue panel).
+- **1.0.5–1.0.20:** Cue-tag parsing, retry while a subtitle track is still being
+  prepared, tighter cue timing from the Video node, an English-first captions
+  list, and hero layout fixes so the title and Play button stay clear of the
+  synopsis.
+
 ## 1.0 (manifest 1.0, `AppVersion()` 1.0.0): first public source release
 This is the source of the 0.1.47 build (manifest `build_version` 00057), numbered 1.0 for
 the first publication of the channel. Behavior is the same as 0.1.47, plus two changes for

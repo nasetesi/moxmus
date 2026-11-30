@@ -137,6 +137,7 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         String agent = s.getUserAgentString() + " MediaServerAndroid/" + BuildConfigInfo.VERSION;
         if (isTelevision()) agent += " AndroidTV";      // 1.9.1 web app: TV / D-pad navigation
+        else agent += " MovinitePlayer";                 // 2.8.0: phone player-only app
         s.setUserAgentString(agent);
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);               // the login cookie survives app restarts
@@ -205,6 +206,36 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    /** 2.8.0: native phone Account screen (app + server versions, sign out, settings-app hand-off). */
+    void openPhoneSettings() {
+        if (web != null) web.evaluateJavascript("location.hash='#/home'", null);
+        Intent i = new Intent(this, PhoneSettingsActivity.class);
+        if (signedInAs != null) i.putExtra(EXTRA_TV_USER, signedInAs);
+        if (server != null) i.putExtra(EXTRA_TV_SERVER, server);
+        startActivity(i);
+    }
+
+    void openSettingsApp(String dest) {
+        if (SettingsHandoff.launch(this, dest)) return;
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.phone_open_settings_app)
+            .setMessage(SettingsApp.notInstalledMessage(dest))
+            .setPositiveButton(android.R.string.ok, null)
+            .show();
+    }
+
+    void showNeedsSetup() {
+        if (leaving || setupPrompted) return;
+        setupPrompted = true;
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.phone_open_settings_app)
+            .setMessage(SettingsApp.notInstalledMessage(SettingsApp.DEST_SETUP))
+            .setNegativeButton("Change server", (d, w) -> openSettings())
+            .setPositiveButton(android.R.string.ok, null)
+            .show();
+        if (SettingsApp.isInstalled(this)) SettingsHandoff.launch(this, SettingsApp.DEST_SETUP);
+    }
+
     /** 2.4.8: native TV Libraries, same scaffold as Settings. */
     void openTvLibraries() {
         if (web != null) web.evaluateJavascript("location.hash='#/home'", null);
@@ -216,7 +247,15 @@ public class MainActivity extends Activity {
     }
 
     private String tvSimpleJs() {
-        try (java.io.InputStream in = getAssets().open("tv_simple.js")) {
+        return assetJs("tv_simple.js");
+    }
+
+    private String phoneSimpleJs() {
+        return assetJs("phone_simple.js");
+    }
+
+    private String assetJs(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
             java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
@@ -401,6 +440,7 @@ public class MainActivity extends Activity {
     private String signedInAs = null;
     private boolean webReady = false;
     private boolean leaving = false;
+    private boolean setupPrompted = false;
 
     /** Watches the web app: "ready" (Home shown), "login" (its sign-in form: signed out or session expired), "other" (e.g. first-run setup).
      *  The web sign-in form is hidden with CSS so it is never seen; the native screen replaces it. */
@@ -446,6 +486,15 @@ public class MainActivity extends Activity {
         /** 2.4.8: native TV Libraries screen. */
         @android.webkit.JavascriptInterface
         public void openTvLibraries() { runOnUiThread(MainActivity.this::openTvLibraries); }
+        /** 2.8.0: native phone Account screen. */
+        @android.webkit.JavascriptInterface
+        public void openPhoneSettings() { runOnUiThread(MainActivity.this::openPhoneSettings); }
+        /** 2.8.0: hand-off to the Movinite Settings app when it is installed. */
+        @android.webkit.JavascriptInterface
+        public void openSettingsApp(String dest) { runOnUiThread(() -> MainActivity.this.openSettingsApp(dest)); }
+        /** 2.8.0: first-run admin setup is not done in the player. */
+        @android.webkit.JavascriptInterface
+        public void needsSetup() { runOnUiThread(MainActivity.this::showNeedsSetup); }
         /** 2.4: real MediaCodec / AudioCapabilities / display HDR modes, for Direct Play decisions. */
         @android.webkit.JavascriptInterface
         public String decoderCaps() { return Caps.detect(MainActivity.this).toString(); }
@@ -455,7 +504,7 @@ public class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public String playNative(String json) {
             try {
-                if (!NativePlay.useNativePlayer(isTelevision()))
+                if (!NativePlay.useNativePlayer(isTelevision(), Prefs.useWebPlayer(MainActivity.this)))
                     return "{\"ok\":false,\"reason\":\"web-on-phone\"}";
                 final String payload = json == null ? "{}" : json;
                 runOnUiThread(() -> PlayerActivity.startFromJs(MainActivity.this, payload));
@@ -720,6 +769,7 @@ public class MainActivity extends Activity {
             error.setVisibility(View.GONE);
             v.evaluateJavascript(WATCH_JS, null);
             if (isTelevision()) v.evaluateJavascript(tvSimpleJs(), null);
+            else v.evaluateJavascript(phoneSimpleJs(), null);
             // the watcher reveals the page; fall back after a few seconds in case this isn't the usual web app
             if (!firstLoadDone) ui.postDelayed(() -> { if (!mainFrameFailed && !leaving && web != null) { firstLoadDone = true; loading.setVisibility(View.GONE); } }, 8000);
         }

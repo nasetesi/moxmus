@@ -72,7 +72,11 @@ check("[0:2]format=yuva420p" in fc and "color=black@0[sub]" in fc, "subtitle pla
 check("[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,hwupload=extra_hw_frames=64[vout]" in fc,
       "CPU overlay, then upload for h264_vaapi")
 check("h264_vaapi" in cmd and "-sn" not in cmd, "encodes on the GPU; subtitle stream is not dropped")
-check(cmd.count("-ss") == 1 and opt(cmd, "-ss") == ["3774.000"], "restart at the seek offset keeps one input seek")
+i = cmd.index("-i")
+in_ss = [cmd[k + 1] for k, a in enumerate(cmd) if a == "-ss" and k < i]
+out_ss = [cmd[k + 1] for k, a in enumerate(cmd) if a == "-ss" and k > i]
+check(in_ss == ["3754.000"] and out_ss == ["20.000"] and opt(cmd, "-output_ts_offset") == ["3774.000"],
+      "restart uses a 20s preroll input seek plus an accurate output seek to t0 (title-time offset stays 3774)")
 
 print("4K SDR ultra-wide (Zootopia 3840x1608) at 1080p")
 zo = film(width=3840, height=1608, color_transfer="bt709")

@@ -9,10 +9,26 @@
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
   <script type="text/brightscript" uri="SettingsScreen.brs" />
   <children>
-    <Rectangle width="1920" height="1080" color="0x0F1115FF" />
+    <!-- Opaque dark fill. Do not use a Poster here: a failed pkg image on this
+         firmware paints a full-screen 0000FF placeholder, which is what 1.0.3
+         showed for Settings. -->
+    <Rectangle id="scrim" width="1920" height="1080" color="0x0F1115FF" />
     <NavRail id="rail" current="settings"  />
-    <Label translation="[248, 80]" width="1600" height="60" text="Settings" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" />
-    <LayoutGroup id="menu" translation="[248, 200]" layoutDirection="vert" itemSpacings="[16]" />
-    <Label id="info" translation="[248, 700]" width="1500" height="300" wrap="true" font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
+    <Label id="title" translation="[140, 80]" width="1600" height="60" text="Settings" color="0xFFFFFFFF" />
+    <!-- A LabelList, not hand-drawn Groups: the firmware draws the focus highlight,
+         so no paint() of ours can disagree with the focus chain (that is what kept the
+         highlight stuck on "Sign out" through 1.0.4 and 1.0.5).
+         floatingFocus, NOT fixedFocusWrap. The pickers in the player use
+         fixedFocusWrap because a long track list should scroll under a stationary
+         highlight - but on a two-item menu that means the highlight never moves and
+         the two rows slide past each other, which is exactly what it looked like.
+         floatingFocus keeps the rows still and moves the highlight. -->
+    <LabelList id="menu" translation="[140, 200]"
+               itemSize="[520, 72]" numRows="2" itemSpacing="[0, 20]"
+               color="0xE6E9EFFF" focusedColor="0x0F1115FF"
+               focusBitmapUri="pkg:/images/patches/round-8.9.png"
+               drawFocusFeedbackOnTop="false"
+               vertFocusAnimationStyle="floatingFocus" />
+    <Label id="info" translation="[140, 700]" width="1500" height="300" wrap="true" color="0xB8BCC4FF" text="" />
   </children>
 </component>

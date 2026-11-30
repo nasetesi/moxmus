@@ -42,7 +42,7 @@ print("the grant and the rate limit")
 real = hwaccel.active
 hwaccel.active = lambda: (True, "/dev/dri/renderD128")
 check(fed._cap_profile(G(max_quality="original"), "2160p.hevc", uhd) == "2160p.hevc", "4K HEVC for a server allowed 4K (original), 20 Mbit/s limit")
-check(fed._cap_profile(G(max_quality="original"), "2160p.hevc") == "1440p", "(2.7.2 compared nominal 25 Mbit/s and gave 1440p)")
+check(fed._cap_profile(G(max_quality="original"), "2160p.hevc") in ("1440p", "1440p.hevc"), "(2.7.2 compared nominal 25 Mbit/s and gave 1440p; 2.7.4 keeps it HEVC: 1440p.hevc)")
 check(fed._cap_profile(G(max_quality="1080p"), "2160p.hevc", uhd) == "1080p", "a 1080p grant still caps a 4K request")
 check(fed._cap_profile(G(max_quality="original", max_mbps=5), "2160p.hevc", uhd) in ("1080p", "720p", "1440p") and
       fed._cap_profile(G(max_quality="original", max_mbps=5), "2160p.hevc", uhd) != "2160p.hevc", "a 5 Mbit/s limit lowers it")

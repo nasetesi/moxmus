@@ -3,7 +3,7 @@
 A native Android app for your Movinite server. It has a native sign-in screen, and once you're signed in it shows
 the server's web app in a WebView, with picture-in-picture, rotate-to-full-screen, and (from 2.0) offline downloads.
 
-* Package `org.movinite.app`, Android 7.0+ (minSdk 24, targetSdk 34). **2.4** is `versionCode` 10.
+* Package `org.movinite.app`, Android 7.0+ (minSdk 24, targetSdk 34). **2.9.5** is `versionCode` 46.
 * **First launch:** a welcome screen asks for your server's address (for example `https://movies.example.com`, or
   `http://192.0.2.10:8099` on your home network). **Test** checks it with the server's `/api/health`, and **Connect** saves it.
   Then the native **Sign in** screen appears.
@@ -29,11 +29,6 @@ the server's web app in a WebView, with picture-in-picture, rotate-to-full-scree
   a D-pad and include seek-bar thumbnails, Skip Intro / Credits, Up Next, and audio / subtitle / quality menus.
   The 2.0.2 app still works against a 2.4 server (in-page player). Optional `APPLICATION_ID` (or `-PapplicationIdOverride`)
   sets a private package name for a release you already install; the public source stays `org.movinite.app`.
-* **2.5.0 — Forgot password:** the Sign in screen has **Forgot password?** (the server emails a link and an 8-letter code, or tells
-  you to ask its admin when it cannot send email) and **I have a code** (type the 8 letters and a new password; this device is
-  signed in and the account's other devices are signed out). If you sign in with an admin's temporary password, the app opens
-  **Choose a new password** (with *Sign out my other devices*, on by default) before anything else. Needs server 2.7.0.
-  Adding a shared server by code is on the server's web Sharing page, which the app shows in its WebView.
 
 ## Build
 
@@ -51,3 +46,5 @@ For a new version, bump `versionCode` / `versionName` in `app/build.gradle` and 
 
 > Android only installs an update over an existing app when both are signed with the **same key**.
 > Keep your release keystore backed up.
+
+* **2.8.0 — player-only on the phone:** like the Roku and Android TV apps, the phone app is for watching, not server administration. The Settings tab and account menu open a native **Account** screen that shows the signed-in user, the server, **App version** and **Server version** separately, Change server, Approve a TV, playback prefs (auto-skip intros and credits), Sign out, and a hook to open the future **Movinite Settings** app (`org.movinite.admin`, or a private package name in signed builds) when it is installed. Web Settings pages, Fix match, Scan, Artwork, Add library, and add-a-shared-server are hidden on the phone. Downloads, My List, and playback stay. The television UI is unchanged. Optional `APPLICATION_ID` still sets a private package name; the public source stays `org.movinite.app`.

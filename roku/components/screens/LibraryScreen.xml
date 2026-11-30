@@ -11,12 +11,12 @@
   <children>
     <Rectangle width="1920" height="1080" color="0x0F1115FF" />
     <NavRail id="rail" current="libraries" />
-    <Label id="title" translation="[248, 40]" width="1600" height="60" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" text="Libraries" />
+    <Label id="title" translation="[140, 40]" width="1600" height="60" font="font:LargeBoldSystemFont" color="0xFFFFFFFF" text="Libraries" />
     <!-- 4 columns of 362 + 3 gaps of 24 = 1520, from x=248 -> right edge 1768,
          inside the 1824 FHD safe margin. The old 6x260 layout measured 1680 and ran
          to 1928 - past the safe edge and 8px off the screen, which clipped the last
          tile. Two rows (130 and 570) end at 982, using the dead space below. -->
-    <MarkupGrid id="grid" translation="[248, 130]"
+    <MarkupGrid id="grid" translation="[140, 130]"
                 itemComponentName="LibraryItem"
                 itemSize="[362, 412]"
                 itemSpacing="[24, 28]"
@@ -28,9 +28,9 @@
          HomeRows (a RowList subclass) is used so left/up can escape to the rail -
          a plain RowList swallows those keys. Row = 54px label reserve + 390 item
          = 444; two rows from y=120 end at 1008, inside the 1026 safe edge. -->
-    <HomeRows id="libRows" translation="[248, 120]"
+    <HomeRows id="libRows" translation="[140, 120]"
              itemComponentName="LibraryItem"
-             itemSize="[1576, 444]"
+             itemSize="[1684, 444]"
              rowItemSize="[[362, 390]]"
              rowItemSpacing="[[24, 0]]"
              rowHeights="[444]"
@@ -42,6 +42,6 @@
              rowFocusAnimationStyle="floatingFocus"
              drawFocusFeedback="false"
              visible="false" />
-    <Label id="empty" translation="[248, 400]" width="1600" height="80" font="font:MediumSystemFont" color="0xB8BCC4FF" text="" />
+    <Label id="empty" translation="[140, 400]" width="1600" height="80" font="font:MediumSystemFont" color="0xB8BCC4FF" text="" />
   </children>
 </component>

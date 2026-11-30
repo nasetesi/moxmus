@@ -6,8 +6,8 @@ import org.junit.Test;
 
 public class TvSettingsTest {
     @Test public void hostOfHttpsDefaultPort() {
-        assertEquals("media.example.com", TvSettings.hostOf("https://media.example.com"));
-        assertEquals("media.example.com", TvSettings.hostOf("https://media.example.com/"));
+        assertEquals("movies.example.com", TvSettings.hostOf("https://movies.example.com"));
+        assertEquals("movies.example.com", TvSettings.hostOf("https://movies.example.com/"));
         assertEquals("movies.example.com", TvSettings.hostOf("https://movies.example.com/foo"));
     }
 
@@ -30,10 +30,10 @@ public class TvSettingsTest {
     }
 
     @Test public void serverLabelJoinsNameAndHost() {
-        assertEquals("Movinite  ·  media.example.com", TvSettings.serverLabel(null, "media.example.com"));
-        assertEquals("Home  ·  media.example.com", TvSettings.serverLabel("Home", "media.example.com"));
+        assertEquals("Movinite  ·  movies.example.com", TvSettings.serverLabel(null, "movies.example.com"));
+        assertEquals("Home  ·  movies.example.com", TvSettings.serverLabel("Home", "movies.example.com"));
         assertEquals("Movinite", TvSettings.serverLabel("", ""));
-        assertEquals("media.example.com", TvSettings.serverLabel("media.example.com", "media.example.com"));
+        assertEquals("movies.example.com", TvSettings.serverLabel("movies.example.com", "movies.example.com"));
     }
 
     @Test public void versionLabelIncludesBuild() {
@@ -49,7 +49,7 @@ public class TvSettingsTest {
         assertTrue(TvSettings.hideTvHash("#/activity"));
         assertTrue(TvSettings.hideTvHash("#/mylist"));
         assertTrue(TvSettings.hideTvHash("#/invites"));
-        assertTrue(TvSettings.hideTvHash("https://media.example.com/#/status"));
+        assertTrue(TvSettings.hideTvHash("https://movies.example.com/#/status"));
         assertFalse(TvSettings.hideTvHash("#/home"));
         assertFalse(TvSettings.hideTvHash("#/search"));
         assertFalse(TvSettings.hideTvHash("#/search/fix"));

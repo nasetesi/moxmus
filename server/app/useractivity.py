@@ -67,6 +67,9 @@ def record(kind, user=None, item=None, ip=None, device=None, detail=None, actor=
             _q.append(ev)
             if len(_q) > 20000:          # never grow without bound if the writer is stuck
                 del _q[:5000]
+        if kind in ("invite_accepted", "share_pair", "share_revoked"):
+            from . import push                     # 2.7.6: the few events an admin wants on the phone
+            push.from_activity(kind, user=user, actor=name, detail=detail)
     except Exception:
         log.exception("activity record")
 
@@ -117,7 +120,7 @@ def prune(now=None):
 
 
 # ---------------------------------------------------------------- now playing
-def touch(user, item, mode, profile=None, player="", ip=None, device=None, position=None):
+def touch(user, item, mode, profile=None, player="", ip=None, device=None, position=None, extra=None):
     """Called on every streaming request (cheap: an in-memory dict update)."""
     if not user or not item:
         return
@@ -127,14 +130,20 @@ def touch(user, item, mode, profile=None, player="", ip=None, device=None, posit
     with _nplock:
         e = _now_playing.get(key)
         if e is None:
-            # the same user + item on another player id within a few seconds (e.g. a playlist reload) is one play
-            e = {"user_id": user["id"], "username": user.get("username"), "item": _item_brief(item),
-                 "player": key[2], "started": now, "last": now, "mode": mode, "profile": profile,
-                 "ip": ip, "device": device, "position": position, "requests": 0}
-            _now_playing[key] = e
-            start_ev = True
+            # the same user + item on another player id within a few seconds (e.g. a playlist reload, or
+            # start_remote_play then a progress heartbeat) is one play
+            for k2, e2 in _now_playing.items():
+                if k2[0] == user["id"] and k2[1] == item["id"] and now - e2["last"] < 30:
+                    e = e2
+                    break
+            if e is None:
+                e = {"user_id": user["id"], "username": user.get("username"), "item": _item_brief(item),
+                     "player": key[2], "started": now, "last": now, "mode": mode, "profile": profile,
+                     "ip": ip, "device": device, "position": position, "requests": 0}
+                _now_playing[key] = e
+                start_ev = True
         e["last"] = now
-        e["requests"] += 1
+        e["requests"] = e.get("requests", 0) + 1
         if mode and mode != "progress":
             e["mode"] = mode
         if profile:
@@ -143,9 +152,13 @@ def touch(user, item, mode, profile=None, player="", ip=None, device=None, posit
             e["position"] = position
         if ip:
             e["ip"] = ip
+        if extra and isinstance(extra, dict):
+            e.setdefault("extra", {}).update(extra)
     if start_ev:
-        record("play_start", user=user, item=item, ip=ip, device=device,
-               detail={k: v for k, v in (("mode", mode if mode != "progress" else None), ("quality", profile)) if v})
+        detail = {k: v for k, v in (("mode", mode if mode != "progress" else None), ("quality", profile)) if v}
+        if extra and isinstance(extra, dict):
+            detail.update({k: v for k, v in extra.items() if v is not None})
+        record("play_start", user=user, item=item, ip=ip, device=device, detail=detail or None)
 
 
 def _item_brief(it):

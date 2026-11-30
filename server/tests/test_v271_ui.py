@@ -76,6 +76,12 @@ def add_lib(name, items):
 
 LIB_M = add_lib("Movies", [("Heat", 949, "heat.mp4"), ("Casino", 524, "casino.mp4")])
 LIB_C = add_lib("Classics", [("Ran", 11645, "ran.mp4")])
+# 2.7.5: Casino has an English sidecar subtitle file and a (fake) PGS track, to check captions on a shared title
+(media / "casino.en.srt").write_text("1\n00:00:00,500 --> 00:00:19,000\nHello shared captions\n\n", encoding="utf-8")
+with db.tx() as c:
+    c.execute("UPDATE items SET external_subs=?, subtitle_streams=? WHERE title='Casino'",
+              (json.dumps([{"label": "English", "file": "casino.en.srt"}]),
+               json.dumps([{"index": 3, "lang": "eng", "codec": "hdmv_pgs_subtitle", "text": False, "title": "English (SDH)"}])))
 with db.tx() as c:
     c.execute("INSERT INTO people(id, name) VALUES(1,'Al Pacino'),(2,'Robert De Niro'),(3,'Michael Mann')")
     c.execute("INSERT INTO movie_cast(tmdb_id, person_id, character, ord) VALUES(949,1,'Vincent Hanna',0),(949,2,'Neil McCauley',1)")
@@ -174,7 +180,7 @@ def login(page, base):
 
 with sync_playwright() as pw:
     br = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
-    ctx = br.new_context(viewport={"width": 1280, "height": 900})
+    ctx = br.new_context(viewport={"width": 1280, "height": 900}, screen={"width": 3840, "height": 2160})   # 2.7.4: the quality list follows the screen, so this one is a 4K desktop
     page = ctx.new_page()
     errors, reqs = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -308,6 +314,64 @@ with sync_playwright() as pw:
     opts = page.eval_on_selector_all("#pl-quality option", "els => els.map(e => e.textContent.trim())")
     check(any("4K" in o or "2160" in o for o in opts) and any("2K" in o or "1440" in o for o in opts), "the quality list has 4K and 2K for a shared 4K title (%s)" % opts)
     page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+
+    # 2.7.4: a shared title obeys this device's limits (2.7.3 offered a phone the sharing server's whole list)
+    capd = api(B_API, "/api/items/%d?disp=2340&dec=3840" % ran["id"], cj=cjb)["playback"]
+    check(capd["hires"] == [] and capd["device_cap"] == "1080p", "a 2340 px display on the old rule is offered no 2K / 4K of a shared title (%s %s)" % (capd["hires"], capd["device_cap"]))
+    softd = api(B_API, "/api/items/%d?disp=2340&dec=3840&soft=1" % ran["id"], cj=cjb)["playback"]
+    check(softd["hires"] == ["1440p"] and softd["device_cap"] == "1440p", "a phone panel is a soft limit: 2K stays, 4K goes (%s %s)" % (softd["hires"], softd["device_cap"]))
+    MOCK = ("(function(){var o=MediaSource.isTypeSupported.bind(MediaSource);MediaSource.isTypeSupported=function(t){return /hvc1|hev1/.test(t)?true:o(t)};"
+            "navigator.mediaCapabilities={decodingInfo:function(){return Promise.resolve({supported:true,smooth:true,powerEfficient:true})}};})()")
+    phone = br.new_context(viewport={"width": 412, "height": 915}, device_scale_factor=2.625, is_mobile=True, has_touch=True,
+                           user_agent="Mozilla/5.0 (Linux; Android 14; SM-S928B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36")
+    phone.add_init_script(MOCK)
+    pp = phone.new_page()
+    login(pp, B)
+
+    def ph_profiles(n0):
+        return [r["profile"] for r in db.rows("SELECT profile FROM peer_streams WHERE rowid>? ORDER BY rowid", (n0,))]
+
+    def ph_open():
+        pp.goto(B + "/#/item/%d" % ran["id"])
+        pp.wait_for_selector("#play", timeout=15000)
+        pp.click("#play")
+        pp.wait_for_selector("#player:not(.hidden)", timeout=10000)
+        return pp.eval_on_selector_all("#pl-quality option", "els => els.map(e => e.value)")
+
+    def ph_pick(v, want):
+        n0 = db.row("SELECT COALESCE(MAX(rowid),0) m FROM peer_streams")["m"]
+        pp.evaluate("(function(){var q=document.querySelector('#pl-quality'); q.value='%s'; q.onchange();})()" % v)
+        got = []
+        for _ in range(40):
+            got = ph_profiles(n0)
+            if want in got:
+                break
+            time.sleep(0.25)
+        return got
+
+    vals = ph_open()
+    check("1440p" in vals and not any(v.startswith("2160p") for v in vals), "the phone's list has 2K and no 4K (%s)" % vals)
+    check(not any(v.endswith(".hevc") for v in vals), "in the phone app's WebView 2K is H.264, not HEVC (%s)" % vals)
+    got = ph_pick("1440p", "1440p")
+    check("1440p" in got and not any(g.startswith("2160p") for g in got), "picking 2K on the phone asks the sharing server for 1440p H.264 (%s)" % got)
+    pp.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+    pp.evaluate("localStorage.setItem('hevcWebView','on')")
+    vals = ph_open()
+    check("1440p.hevc" in vals and not any(v.startswith("2160p") for v in vals), "with hevcWebView=on the phone is offered 2K HEVC (%s)" % vals)
+    got = ph_pick("1440p.hevc", "1440p.hevc")
+    check("1440p.hevc" in got, "... and the sharing server gives 2K HEVC (%s)" % got)
+    # a 4K HEVC request from this phone is held to 2K by the viewing server before the sharing server sees it
+    n0 = db.row("SELECT COALESCE(MAX(rowid),0) m FROM peer_streams")["m"]
+    pp.evaluate("fetch('/api/items/%d/hls/2160p.hevc/index.m3u8?audio=0&disp=2340&dec=3840&soft=1&start=0').then(r=>r.status)" % ran["id"])
+    got = []
+    for _ in range(20):
+        got = ph_profiles(n0)
+        if got:
+            break
+        time.sleep(0.25)
+    check(got and "2160p.hevc" not in got and "2160p" not in got and "1440p.hevc" in got, "a 4K HEVC request from the phone becomes 2K HEVC (%s)" % got)
+    pp.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+    phone.close()
     _hw.active = real_active
     cas_b = next(i for i in api(B_API, "/api/libraries/%d/items" % mv["id"], cj=cjb)["items"] if i["title"] == "Casino")
     pbc = api(B_API, "/api/items/%d" % cas_b["id"], cj=cjb)["playback"]
@@ -350,7 +414,61 @@ with sync_playwright() as pw:
     time.sleep(7)                                                    # the 20 s clip must keep playing as a remux (no fallback)
     still = page.evaluate("[document.getElementById('pl-quality').value, document.getElementById('toast').textContent, document.getElementById('video').currentTime]")
     check(still[0] == "remux" and "Switching" not in still[1] and still[2] > 3, "the shared remux keeps playing past the first segments (%s)" % still)
+    # 2.7.5: captions on a shared title: the menu lists the sharing server's tracks, a text track shows its cues, the file
+    # comes through this server (the browser never asks the other server), and a picked image track is burned in
+    sopts = page.eval_on_selector_all("#pl-subs option", "els => els.map(e => [e.value, e.textContent.trim()])")
+    check(["e0", "English"] in sopts and ["s3", "English (SDH) (PGS)"] in sopts, "the Subtitles menu of a shared title lists the sharing server's tracks (%s)" % sopts)
+    page.evaluate("(function(){var q=document.querySelector('#pl-subs'); q.value='e0'; q.onchange();})()")
+    try:
+        page.wait_for_function("(function(){var c=document.querySelector('#pl-cues'); return c && c.innerText.indexOf('Hello shared captions')>=0;})()", timeout=20000)
+        cue_ok = True
+    except Exception:
+        cue_ok = False
+    check(cue_ok, "the subtitle text appears over the shared video")
+    sub_reqs = [u for u in reqs if "/subs/" in u]
+    check(sub_reqs and all(u.startswith(B + "/api/items/-") for u in sub_reqs), "the browser asked only this server for the captions (%s)" % sub_reqs[:2])
+    check(any(f.name.endswith("-casino-e0.vtt") or f.name.endswith("-e0.vtt") for f in Path(TMP + "/data-b/peer-subs").glob("*.vtt")), "the track is kept on this server (data/peer-subs)")
+    ri_cas = cas_b["id"]
+    body = page.evaluate("fetch('/api/items/%d/hls/1080p/index.m3u8?burn=3&audio=0').then(r => r.text())" % ri_cas)
+    m_tok = re.search(r"/api/(?:fed/play|sharing/proxy)/([A-Za-z0-9_\-\.]+)/", body)
+    tk_burn = fed.get_ticket(m_tok.group(1))["burn"] if m_tok else None
+    check(tk_burn == 3, "picking the image track asks the sharing server to burn it in (ticket burn=%s)" % tk_burn)
+    # 2.7.5: pinch to fill / fit works on a shared title, with the captions and the shared status overlay showing; the pinch
+    # target is the layer on top, and the app says what the pinch did (a picture that already fits looks unchanged)
+    PINCH = """(function(a0, a1){
+      var t = document.getElementById('pl-tap'), r = t.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      var top = document.elementFromPoint(cx, cy), hit = top && top.id;
+      function mk(id, x){ return new Touch({identifier: id, target: t, clientX: x, clientY: cy}); }
+      function ev(type, list, ch){ t.dispatchEvent(new TouchEvent(type, {touches: list, targetTouches: list, changedTouches: ch, bubbles: true, cancelable: true})); }
+      var A = mk(1, cx - a0), B = mk(2, cx + a0); ev('touchstart', [A, B], [B]);
+      A = mk(1, cx - a1); B = mk(2, cx + a1); ev('touchmove', [A, B], [A, B]); ev('touchend', [], [A, B]);
+      return [hit, document.getElementById('player').classList.contains('fit-fill'), document.getElementById('toast').textContent];
+    })"""
+    page.evaluate("localStorage.setItem('pl-videofit','fit')")
+    page.evaluate("document.getElementById('player').classList.remove('fit-fill')")
+    out = page.evaluate(PINCH + "(50, 150)")
+    check(out[0] == "pl-tap" and out[1] is True, "pinch out fills the screen on a shared title (touch target %s, fill %s)" % (out[0], out[1]))
+    check(re.search(r"Fill|already fills", out[2]) is not None, "the app says what the pinch did (%s)" % out[2])
+    time.sleep(0.6)
+    out = page.evaluate(PINCH + "(150, 50)")
+    check(out[1] is False, "pinch in fits the picture again")
+    # 2.7.4: a stall is reported to the admin (the title, the quality, the numbers)
+    page.evaluate("document.getElementById('video').dispatchEvent(new Event('waiting'))")
+    time.sleep(1.4)
+    page.evaluate("document.getElementById('video').dispatchEvent(new Event('playing'))")
     page.evaluate("document.querySelector('#pl-close') && document.querySelector('#pl-close').click()")
+    rep = []
+    for _ in range(20):
+        rep = api(B_API, "/api/playback/reports", cj=cjb)["reports"]
+        if rep:
+            break
+        time.sleep(0.5)
+    check(bool(rep) and rep[0]["title"].startswith("Casino") and rep[0]["stalls"] >= 1 and rep[0]["shared"] is True and rep[0]["mode"] == "remux",
+          "the stall was reported with the title, quality and numbers (%s)" % ({k: rep[0].get(k) for k in ("title", "mode", "stalls", "stall_s", "shared", "reason")} if rep else None))
+    check(bool(rep) and rep[0]["device"]["kind"] == "desktop" and rep[0]["user"] == "admin" and "ticket" not in json.dumps(rep[0]), "the report names the device class and the person, no ticket")
+    page.goto(B + "/#/settings/system")
+    page.wait_for_function("document.body.innerText.indexOf('Playback problems') >= 0", timeout=10000)
+    check("Casino" in page.inner_text("#view"), "Settings > System lists the stall for admins")
 
     # the same remux through this server's relay (a plain-http partner): the fMP4 init segment must resolve there too
     cx = sqlite3.connect(TMP + "/data-b/media-server.db")

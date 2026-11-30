@@ -22,6 +22,25 @@ from . import config, db, hwaccel
 log = logging.getLogger("media-server.transcode")
 
 SEG = 2.0                 # 1.7.9: short segments so the first picture can appear sooner
+# 2.8.3: input -ss snaps to the previous keyframe (often 8-10 s early on a 4K
+# film). A short preroll plus an accurate output -ss lands the first frame on
+# t0. -output_ts_offset still stamps the HLS timeline in title time so Android
+# and the web player stay in sync. Remux does not use this (copy cuts only at
+# probed keyframes).
+SEEK_PREROLL = 20.0
+
+
+def accurate_seek_args(t0):
+    """Return (input_args, output_args) so the first encoded frame is at t0 seconds."""
+    t0 = float(t0 or 0)
+    if t0 <= 0:
+        return [], []
+    in_ss = max(0.0, t0 - SEEK_PREROLL)
+    out_ss = t0 - in_ss
+    in_args = ["-ss", "%.3f" % in_ss] if in_ss > 0 else []
+    out_args = ["-ss", "%.3f" % out_ss] if out_ss > 0 else []
+    return in_args, out_args
+
 IDLE_KILL_S = 90          # no segment requests for this long -> kill + delete session
 AHEAD_PAUSE_S = 150.0     # pause ffmpeg when it is this far (seconds) ahead of the player
 AHEAD_RESUME_S = 72.0
@@ -144,7 +163,32 @@ MIN_PLAUSIBLE_PX = 480
 BOGUS_DISPLAY_CAP = "1080p"
 
 
-def device_cap_base(disp_px=0, dec_px=0):
+# 2.7.4: a phone's panel is a soft limit. A 2340x1080 "FHD+" setting on a 3120x1440 phone (S24 Ultra class) with a
+# decoder that does 2K smoothly may still have 2K (the picture is scaled to the screen); 4K needs a 3000+ px panel.
+SOFT_PANEL_MIN = 1920          # a touch device whose panel is at least this long is "high-resolution"
+SOFT_DECODER_MIN = 2560        # ... and whose decoder is smooth at 1440p
+SOFT_LIMIT = 2560
+# 2.7.10: soft level 2 (the native player sends soft=2 when it knows the phone can do it): a touch device whose panel is
+# at least 3000 px long (S24 Ultra class: 3120x1440) and whose decoder reports 4K may use the 2160p tier too. Level 1
+# (older players, the web player) stays at 2K, as in 2.7.4 - 2.7.9.
+SOFT4K_PANEL_MIN = 3000
+SOFT4K_DECODER_MIN = 3840
+SOFT_LIMIT_4K = 3840
+MAX_4K_DEFAULT = 2             # simultaneous 2160p transcodes (an Arc A310 does ~4.6x real time for one, ~2.8x each for three)
+
+
+def soft_level(v):
+    """0 (hard limit), 1 (soft, up to 2K) or 2 (soft, up to 4K) from a query value, bool or int."""
+    if v is True:
+        return 1
+    try:
+        n = int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 2 if n >= 2 else 1 if n == 1 else 0
+
+
+def device_cap_base(disp_px=0, dec_px=0, soft=False):
     """Highest profile whose box longer side fits the tightest of the display and decoder limits.
 
     disp_px / dec_px are 0 or missing when unknown (no cap from that source).
@@ -166,6 +210,15 @@ def device_cap_base(disp_px=0, dec_px=0):
             limit = v if limit <= 0 else min(limit, v)
     if limit <= 0:
         return BOGUS_DISPLAY_CAP if reported else None
+    if soft:
+        try:
+            d, k = int(disp_px or 0), int(dec_px or 0)
+        except (TypeError, ValueError):
+            d = k = 0
+        if d >= SOFT_PANEL_MIN and k >= SOFT_DECODER_MIN and limit < SOFT_LIMIT:
+            limit = SOFT_LIMIT
+        if soft_level(soft) >= 2 and d >= SOFT4K_PANEL_MIN and k >= SOFT4K_DECODER_MIN and limit < SOFT_LIMIT_4K:
+            limit = SOFT_LIMIT_4K
     cap = "360p"
     for p in QUALITY_LADDER:
         if PROFILE_LONG[p] <= limit + 16:
@@ -318,6 +371,11 @@ def native_hdr_ok(item, client):
     return True
 
 
+def flag_on(v):
+    """A query flag: 1 / true / yes / on."""
+    return str(v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def parse_cap_args(disp=0, dec=0, nocap=0):
     def n(v):
         try:
@@ -327,23 +385,30 @@ def parse_cap_args(disp=0, dec=0, nocap=0):
     return n(disp), n(dec), bool(n(nocap))
 
 
-def clamp_profile(profile, item, disp_px=0, dec_px=0, nocap=False):
+def clamp_profile(profile, item, disp_px=0, dec_px=0, nocap=False, soft=False, hevc_ok=True):
     """Return (effective_profile, cap_base or None, changed).
 
     remux/direct are refused (effective_profile is None) when the source is larger than the cap.
+    2.7.4: `soft` treats a high-resolution phone panel as a soft limit (see SOFT_PANEL_MIN); `hevc_ok=False` means the
+    device is not known to play HEVC smoothly (an Android WebView), so a 2K / 4K HEVC request becomes H.264 (MPEG-TS).
     """
-    cap = None if nocap else device_cap_base(disp_px, dec_px)
+    cap = None if nocap else device_cap_base(disp_px, dec_px, soft)
+    if not hevc_ok and profile and str(profile).endswith(".hevc") and valid_profile(profile):
+        profile = split_profile(profile)[0]
+        hevc_changed = True
+    else:
+        hevc_changed = False
     if not cap:
-        return profile, None, False
+        return profile, None, hevc_changed
     if profile in ("remux", "direct"):
         if source_fits_cap(item, cap):
             return profile, cap, False
         return None, cap, True
     if profile == "audio" or not valid_profile(profile):
-        return profile, cap, False
+        return profile, cap, hevc_changed
     base, vc = split_profile(profile)
     if profile_rank(base) <= profile_rank(cap):
-        return profile, cap, False
+        return profile, cap, hevc_changed
     new = cap + (".hevc" if vc == "hevc" and cap in HIRES else "")
     return new, cap, True
 
@@ -521,7 +586,15 @@ class Session:
         b = self.bounds
         cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "warning"]
         seek = 0.0
-        if start > 0:
+        # 2.8.4: start may still be a SEG count (HEVC remux playlist path used to skip
+        # bounds_index). Never index past the keyframe list.
+        if b:
+            if start < 0:
+                start = 0
+            elif start >= len(b):
+                start = bounds_index(b, start * SEG)
+            start = max(0, min(int(start), len(b) - 1))
+        if start > 0 and b:
             # ffmpeg seeks a little before -ss for formats with B-frames; +0.2 s lands exactly on keyframe b[start]
             seek = b[start] + 0.2
             cmd += ["-ss", "%.3f" % seek]
@@ -575,6 +648,14 @@ class Session:
             # 1.5.3: HEVC 2K/4K has no CPU stage -- the session fails and the player switches to H.264
             self.failed = reason[:300]
             log.warning("transcode %s: %s stage %s failed (%s), no more stages", self.sid, method, old, reason[:200])
+            try:                                                       # 2.7.6: an admin alert on the phone
+                from . import push
+                push.emit("transcode_failed", "A video could not be converted",
+                          "%s: %s" % ((self.item.get("title") or "")[:80], reason[:160]),
+                          {"item": self.item.get("id"), "method": str(method)[:20], "stage": str(old)[:20]},
+                          key=self.item.get("id"))
+            except Exception:
+                pass
             self.stop()
             return
         self.stage_i += 1
@@ -643,6 +724,7 @@ class Session:
             bw, bh = HIRES[self.base] if self.stage != "cpu" else CPU_FALLBACK_BOX
             box = fit_box(sw, sh, bw, bh)
         t0 = start * SEG
+        in_ss, out_ss = accurate_seek_args(t0)
         cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "warning"]
         hw = None
         if not audio_only and self.stage != "cpu":
@@ -669,7 +751,7 @@ class Session:
         if burn and hw and self.hw[0] == "vaapi" and self.stage == "full":
             n_pre = len(hw[0])
             cmd = cmd[:len(cmd) - n_pre] + hwaccel.vaapi_one_device(hw[0], self.hw[1])
-        cmd += ["-ss", "%.3f" % t0, "-i", it["path"]]
+        cmd += in_ss + ["-i", it["path"]] + out_ss
         if audio_only:
             cmd += ["-map", "0:a:%d?" % self.audio_idx, "-vn", "-sn", "-dn"]
         elif burn:
@@ -1100,6 +1182,48 @@ def max_transcodes():
     return config.MAX_TRANSCODES
 
 
+def max_4k_transcodes():
+    """2.7.10: how many 2160p transcodes may run at once on this server (setting max_4k_transcodes, default 2, 1 to 8)."""
+    try:
+        from . import settings
+        raw = settings.get("max_4k_transcodes")
+        if raw not in (None, ""):
+            n = int(raw)
+            if 1 <= n <= 8:
+                return n
+    except (ValueError, TypeError, Exception):
+        pass
+    return MAX_4K_DEFAULT
+
+
+def count_4k(exclude_user=None, exclude_player="", exclude_prefix=""):
+    """Live 2160p transcode sessions, not counting the viewer's own (a quality switch replaces it)."""
+    n = 0
+    with _slock:
+        for x in list(_sessions.values()):
+            if getattr(x, "base", "") != "2160p" or getattr(x, "destroyed", False) or getattr(x, "failed", False):
+                continue
+            pid = getattr(x, "player_id", "") or ""
+            if exclude_prefix and pid.startswith(exclude_prefix):
+                continue
+            if exclude_user is not None and x.user_id == exclude_user and pid == exclude_player:
+                continue
+            n += 1
+    return n
+
+
+def limit_4k(profile, user_id=None, player_id="", exclude_prefix=""):
+    """2.7.10: a 2160p request beyond this server's 4K limit steps down to 1440p (HEVC kept), so a busy card is shared
+    instead of every 4K stream dropping below real time. Anything else is returned untouched."""
+    base, vc = split_profile(profile)
+    if base != "2160p":
+        return profile
+    if count_4k(user_id, normalize_player(player_id), exclude_prefix) < max_4k_transcodes():
+        return profile
+    log.info("4K transcodes at the limit (%d): %s steps down to 1440p", max_4k_transcodes(), profile)
+    return "1440p" + (".hevc" if vc == "hevc" else "")
+
+
 # 2.6.5: empty-start bookkeeping survives destroy/recreate (same session id)
 # so a client that closes and re-requests cannot tight-loop ffmpeg on one file.
 _sid_empty_starts = {}
@@ -1302,6 +1426,25 @@ def note_client(player_id, user, request=None, caps=""):
     uname = (user or {}).get("username") or (user or {}).get("id") or "?"
     log.info("transcode client player=%s user=%s caps=%s ua=%s",
              normalize_player(player_id) or "-", uname, caps or "-", ua[:400])
+
+
+def bounds_index(bounds, seconds):
+    """2.8.0: index of the keyframe cut that holds `seconds`.
+
+    Clients send `start=` in SEG-sized units (floor(position / SEG)). An H.264 remux
+    is cut at probed keyframes (3 s or more apart), so that number is not an index
+    into `bounds`: reading it as one resumed hundreds of seconds too far on.
+    """
+    if not bounds or seconds <= 0:
+        return 0
+    lo, hi = 0, len(bounds)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if bounds[mid] <= seconds:
+            lo = mid + 1
+        else:
+            hi = mid
+    return max(0, lo - 1)
 
 
 def playlist(item, query="", bounds=None, fmp4_init=None, start=0):

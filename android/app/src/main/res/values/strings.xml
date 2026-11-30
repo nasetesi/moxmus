@@ -16,4 +16,25 @@
     <string name="tv_sign_out_cancel">Cancel</string>
     <string name="tv_libraries_title">Libraries</string>
     <string name="tv_libraries_empty">No libraries yet.</string>
+    <string name="phone_settings_title">Account</string>
+    <string name="phone_settings_user">User</string>
+    <string name="phone_settings_server">Server</string>
+    <string name="phone_settings_app_version">App version</string>
+    <string name="phone_settings_server_version">Server version</string>
+    <string name="phone_settings_playback">Playback</string>
+    <string name="phone_settings_skip_intro">Auto-skip intros</string>
+    <string name="phone_settings_skip_credits">Auto-skip credits</string>
+    <string name="phone_settings_use_web_player">Use web player</string>
+    <string name="phone_settings_use_web_player_hint">Use the in-page player instead of the native video player</string>
+    <string name="phone_change_server">Change server</string>
+    <string name="phone_approve_tv">Approve a TV</string>
+    <string name="phone_open_settings_app">Open Movinite Settings</string>
+    <string name="phone_sign_out">Sign out</string>
+    <string name="phone_sign_out_confirm_title">Sign out?</string>
+    <string name="phone_sign_out_confirm">You will need to sign in again to watch on this phone.</string>
+    <string name="phone_sign_out_cancel">Cancel</string>
+    <string name="phone_approve_tv_title">Approve a TV</string>
+    <string name="phone_approve_tv_hint">Enter the 6-character code shown on the television</string>
+    <string name="phone_approve_tv_continue">Continue</string>
 </resources>
+

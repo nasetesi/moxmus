@@ -11,8 +11,8 @@
   <children>
     <Rectangle width="1920" height="1080" color="0x0F1115FF" />
     <NavRail id="rail" current="search" />
-    <Label id="pageTitle" translation="[248, 26]" width="600" height="60" color="0xFFFFFFFF" text="Search" />
-    <KeyGrid id="keys" translation="[248, 104]" />
+    <Label id="pageTitle" translation="[140, 26]" width="600" height="60" color="0xFFFFFFFF" text="Search" />
+    <KeyGrid id="keys" translation="[140, 104]" />
     <!-- Result count sits on the results column, right-aligned to its edge. -->
     <Label id="status" translation="[920, 40]" width="886" height="40" horizAlign="right"
            color="0x8C92A0FF" text="" />

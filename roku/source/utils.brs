@@ -1,5 +1,5 @@
 function AppVersion() as String
-    return "1.0.0"
+    return "1.0.20"
 end function
 
 function DebugFocus() as Boolean
@@ -68,6 +68,18 @@ sub ApplyFont(node as Object, font as Object)
     if node <> invalid and font <> invalid then node.font = font
 end sub
 
+' The Scene default clear on some firmwares is a saturated blue, the same
+' colour as a failed Poster. Every screen already paints a dark Rectangle, but
+' Settings is mostly empty so that default showed through (t437u). Pin the
+' scene itself to the app background and drop any backgroundURI.
+sub ApplySceneBackground(node as Object)
+    if node = invalid then return
+    sc = node.GetScene()
+    if sc = invalid then return
+    sc.backgroundURI = ""
+    sc.backgroundColor = "0x0F1115FF"
+end sub
+
 ' Remux delivery is OFF. Re-enabled in 0.1.44 against server 2.6.8, which fixed the
 ' HEVC playlist (seg%d.ts with no #EXT-X-MAP, so the player got fMP4 fragments with no
 ' init segment). It still fails: the playlist request itself errors in about half a
@@ -76,6 +88,86 @@ end sub
 ' the fallback to transcoding costs no real wait now. Do not flip this back to true
 ' without a title that demonstrably plays through remux end to end.
 function RemuxEnabled() as Boolean
+    return false
+end function
+
+' Wrap a long title onto at most two lines, shrinking the ExtraBold face until it
+' fits. Shared by the home hero and the details page: the hero had this from 1.0.2
+' while details kept a fixed font, so "The Lord of the Rings: The Fellowship of the
+' Ring" was ellipsized there and not on the home screen.
+'
+' `nodes` is the real label plus its shadow copies - they must all take the same
+' font, or the drop shadow drifts out from under the text.
+' maxLines 2 is the hero/details treatment: wrap onto a second row, shrinking the
+' face until it fits. maxLines 1 is for places with no vertical room (the player HUD
+' sits 52px above its meta line) - there the title shrinks instead of wrapping, but
+' it still never gets cut off. `face` and `sizes` let a smaller context use its own
+' ladder rather than starting at 119px.
+function FitTitleLabels(nodes as Object, title as String, w as Integer, maxLines = 2 as Integer, sizes = invalid as Dynamic, face = "NotoSans-ExtraBold.ttf" as String) as Integer
+    if type(sizes) <> "roArray" or sizes.Count() = 0
+        sizes = [119, 104, 92, 80, 70, 60, 52]
+    end if
+    if maxLines < 1 then maxLines = 1
+    sz = sizes[sizes.Count() - 1]
+    i = 0
+    while i < sizes.Count()
+        sz = sizes[i]
+        ' ExtraBold advance is about 0.62em, so this many characters fit per line.
+        cpl = Int(w / (sz * 0.62))
+        if cpl < 8 then cpl = 8
+        ' The first size is the display size and is reserved for titles that fit on
+        ' ONE line. Allowing it to wrap put "The Forbidden Kingdom" on two lines at
+        ' 119px - a third size alongside the 80px wrapped titles, and tall enough to
+        ' push the Play button into the row below it.
+        allowed = maxLines
+        if i = 0 then allowed = 1
+        if Len(title) <= cpl * allowed then exit while
+        i = i + 1
+    end while
+    font = PkgFont(face, sz)
+    ' Box the label to the lines it will actually use. The old `sz * 2.35 + 16` was
+    ' short of two lines at EVERY size on this ladder (two lines of NotoSans ExtraBold
+    ' run about 1.4em each), so the Label had nowhere to put line two and ellipsized
+    ' line one instead - the font shrank and the title still read "The Lord of the
+    ' Rings: The ...". Sizing from the real line count also keeps a one-line title
+    ' tight, so the facts row below does not float away from it.
+    cpl = Int(w / (sz * 0.62))
+    if cpl < 8 then cpl = 8
+    lines = 1
+    if Len(title) > cpl and maxLines > 1 then lines = 2
+    lineH = Int(sz * 1.4 + 0.5)
+    h = lines * lineH + (lines - 1) * 6 + 8
+    j = 0
+    while j < nodes.Count()
+        n = nodes[j]
+        if n <> invalid
+            ApplyFont(n, font)
+            n.wrap = (maxLines > 1)
+            n.maxLines = maxLines
+            n.lineSpacing = 6
+            n.width = w
+            n.height = h
+            n.ellipsizeOnBoundary = true
+            n.text = title
+        end if
+        j = j + 1
+    end while
+    ' Hand the exact box height back: the callers position the facts row under it,
+    ' and measuring with boundingRect() instead meant guessing (and clamping, which
+    ' is what jammed the facts row into a two-line title).
+    return h
+end function
+
+' An English subtitle track. Servers are inconsistent about this - some set lang to
+' "eng", some "en", some only put "English" in the label - so all three are checked.
+' SDH and forced English variants count: they are still English.
+function IsEnglishTrack(t as Object) as Boolean
+    if t = invalid then return false
+    lang = LCase(AsStr(t.lang))
+    lang = lang.Trim()
+    if lang = "eng" or lang = "en" or lang = "english" or lang = "en-us" or lang = "en-gb" then return true
+    label = LCase(AsStr(t.label))
+    if label <> "" and (label.Instr("english") >= 0 or label.Instr("eng") >= 0) then return true
     return false
 end function
 
