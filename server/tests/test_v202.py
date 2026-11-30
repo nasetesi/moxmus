@@ -231,20 +231,19 @@ for i in range(12):
 check(hit == 1 and last == 429, "starting too many codes is rate-limited (429)")
 
 print("stay signed in")
-# set this session close to expiry, then hit /api/me and expect a slide
-tok_row = db.row("SELECT token, expires_at FROM sessions ORDER BY last_seen DESC LIMIT 1")
+# Slide the phone session that /api/me actually uses, not whichever
+# session happened to have the newest last_seen (often the TV).
+raw = next((c.value for c in phone if c.name == "ms_session"), None)
+th = auth.token_hash(raw)
 old_exp = int(time.time()) + 60
-db.get().execute("UPDATE sessions SET expires_at=? WHERE token=?", (old_exp, tok_row["token"]))
+db.get().execute("UPDATE sessions SET expires_at=?, last_seen=? WHERE token=?",
+                 (old_exp, int(time.time()) - 400, th))
 db.get().commit()
-# clear auth cache
 auth.invalidate_cache()
-# force last_seen old enough to trigger the update
-db.get().execute("UPDATE sessions SET last_seen=? WHERE token=?", (int(time.time()) - 400, tok_row["token"]))
-db.get().commit()
 st, me, _, _ = req("/api/me", cookies=phone, ua=PHONE_UA)
 check(st == 200, "/api/me still works on a near-expiry session")
-row = db.row("SELECT expires_at FROM sessions WHERE token=?", (tok_row["token"],))
-check(row and row["expires_at"] > int(time.time()) + 20 * 86400,
+row = db.row("SELECT expires_at FROM sessions WHERE token=?", (th,))
+check(row and row["expires_at"] > old_exp and row["expires_at"] > int(time.time()) + 20 * 86400,
       "expires_at slides forward on use (now %s, was %s)" % (row and row["expires_at"], old_exp))
 
 print("logout still works")
