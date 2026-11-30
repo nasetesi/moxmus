@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.6 -- 2026-11-30
+**Web player: English-only Subtitles menu, and Play from start really starts at the beginning.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+- **Subtitles menu lists English tracks only**, the same rule as the Android player 2.9.7 and the Roku channel. A 4K rip can carry 40 tracks. The language code decides (`en`, `eng`, `en-US`); a track with no code is judged by its label ("English", "English SDH", "Movie.en"); a sidecar file with no name at all is kept. SDH, forced and picture-based (PGS) English tracks count. Off is always there, the track that is on now stays listed so it can be turned off, and a title with no English track lists every track instead of an empty menu. A non-English track saved from an earlier version keeps playing.
+- **Only the listed text tracks are prefetched** when a title opens (it used to be the first two tracks in the file, whatever their language).
+- **Play from start.** The button asked for `start=0`, but a transcode or remux of the same title and quality that was still alive on the server for this browser was reused, and the server keeps a running stream's playhead when it is asked for 0 (the 2.6.7 rule that protects playlist reloads). That happened when the earlier stop never arrived: a closed tab, a dropped connection. The web player now ends its own stream for the title first (waiting at most 1.5 s), so the request that follows is a new stream at 0. Resume is unchanged. Titles played from a shared server are unchanged.
+- Tests: `tests/test_v286.py` (runs the menu rule under `node`).
+
 ## 2.8.5 -- 2026-11-30
 **New name and logo: MOXMUS (Movie and Music Sharing).** The web app, emails, install scripts and docs say MOXMUS, and the logo, favicons and PWA icons are new. No schema change (stays 16) and no behaviour change. Protocol names are unchanged so older apps and paired servers keep working: `X-Movinite-*` headers, `_movinite._tcp`, `/.well-known/movinite.json`, User-Agent checks and the Gmail paste address. A server name still set to the old default "Movinite" is shown as MOXMUS; sessions made for "Movinite Settings" stay valid; `.nfo` files marked "written by Movinite" are still treated as ours.
 

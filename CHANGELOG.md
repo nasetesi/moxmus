@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.8.6 -- 2026-11-30
+Web player only. The Subtitles menu lists English tracks (plus Off, the track that is on, and every track when a title has no English one), matching the Android player and the Roku channel. Play from start now always begins at the beginning: the web player ends a stream of that title that is still alive on the server before asking for a new one. No schema change (stays 16); the Android player (2.9.9) and the Roku channel are unchanged. Detail in `server/CHANGELOG.md`.
+
 ## MOXMUS: new name and logo -- 2026-11-30
 The project is now **MOXMUS** (Movie and Music Sharing). It was called Movinite until this release; that name was already taken. Server **2.8.5**, Android player **2.9.9** (`versionCode` 50) and Roku channel **1.0.5** carry the new name and logo. Nothing else changes in how they work.
 
