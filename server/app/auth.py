@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from . import config, db
 
 COOKIE = "ms_session"
+SETTINGS_DEVICE = "Movinite Settings"      # 2.7.6: sessions made by the hand-off for the Settings app carry this device name
 ROLES = ("admin", "download", "view")
 ROLE_LABEL = {"admin": "Admin", "download": "Viewer + Downloads", "view": "Viewer"}
 
@@ -139,6 +140,19 @@ def new_session(user_id, ip=None, ua=None) -> str:
     return tok
 
 
+def new_device_session(user_id, device_name, ip=None, ua=None) -> str:
+    """2.7.6: a long-lived, revocable session for the Movinite Settings app (listed with the user's devices; it slides
+    forward on use for config.DEVICE_TOKEN_DAYS). Same kind of token as any other session, so every API accepts it as
+    `Authorization: Bearer <token>`."""
+    tok = secrets.token_urlsafe(32)
+    now = int(time.time())
+    name = "%s \u00b7 %s" % (SETTINGS_DEVICE, (device_name or "Android phone").strip()[:60])
+    with db.tx() as c:
+        c.execute("INSERT INTO sessions(token,user_id,created_at,expires_at,ip,ua,last_seen,device) VALUES(?,?,?,?,?,?,?,?)",
+                  (token_hash(tok), user_id, now, now + config.DEVICE_TOKEN_DAYS * 86400, ip, (ua or "")[:400], now, name))
+    return tok
+
+
 def end_session(tok):
     with db.tx() as c:
         c.execute("DELETE FROM sessions WHERE token=?", (token_hash(tok),))
@@ -160,7 +174,7 @@ def invalidate_cache():
 def _load(th):
     u = db.row(
         "SELECT u.id, u.username, u.is_admin, u.must_change_pw, u.role, u.all_libraries, u.email, u.disabled_at, "
-        "s.last_seen, s.ip s_ip FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?",
+        "s.last_seen, s.ip s_ip, s.device s_dev FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?",
         (th, int(time.time())))
     if not u or u.get("disabled_at"):
         return None
@@ -193,12 +207,13 @@ def user_from_token(tok, ip=None, ua=None):
         try:
             with db.tx() as c:
                 # 2.0.2: stay signed in — slide the expiry forward on use (SESSION_DAYS from last activity)
+                days = config.DEVICE_TOKEN_DAYS if (u.get("s_dev") or "").startswith(SETTINGS_DEVICE) else config.SESSION_DAYS
                 c.execute(
                     "UPDATE sessions SET last_seen=?, expires_at=?, ip=COALESCE(?, ip) WHERE token=?",
-                    (int(now), int(now) + config.SESSION_DAYS * 86400, ip, th),
+                    (int(now), int(now) + days * 86400, ip, th),
                 )
             u["last_seen"] = int(now)
-            u["expires_at"] = int(now) + config.SESSION_DAYS * 86400
+            u["expires_at"] = int(now) + days * 86400
             if ip:
                 u["s_ip"] = ip
         except Exception:
@@ -298,6 +313,7 @@ def list_sessions(user_id, current_sid=None):
                      "expires_at>? ORDER BY COALESCE(last_seen, created_at) DESC", (user_id, int(time.time()))):
         sid = r["token"][:16]
         out.append({"id": sid, "device": r.get("device") or _device_name(r.get("ua")), "ip": r.get("ip"),
+                    "kind": "settings_app" if (r.get("device") or "").startswith(SETTINGS_DEVICE) else "session",
                     "created_at": r["created_at"], "last_seen": r.get("last_seen") or r["created_at"],
                     "expires_at": r["expires_at"], "current": sid == current_sid})
     return out

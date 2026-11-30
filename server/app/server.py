@@ -11,11 +11,13 @@ import time
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
-from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset
+from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
+from . import dashboard, handoff, push, subsync
 from .version import __version__
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -61,6 +63,8 @@ def _startup():
     except Exception:
         log.exception("repair peers")
     threading.Thread(target=lambda: fed.sync_loop(lambda: _stop), daemon=True, name="fed-sync").start()      # 2.1
+    threading.Thread(target=push.loop, args=(lambda: _stop,), daemon=True, name="push").start()               # 2.7.6
+    push.emit("server_started", "%s started" % fed.server_name(), "Movinite %s" % __version__, key="boot")
     fed.health_refresh()                            # 2.7.1: first check of the servers that share with this one
     log.info("Movinite (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
 
@@ -898,7 +902,7 @@ def admin_activity(user: int = 0, group: str = "", q: str = "", since: int = 0, 
 
 @app.get("/api/admin/activity/now")
 def admin_now_playing(u=Depends(auth.require_admin)):
-    return {"now": useractivity.now_playing(), "at": time.time()}
+    return {"now": fed.merge_now_playing(), "at": time.time()}
 
 
 @app.get("/api/admin/activity/summary")
@@ -937,11 +941,15 @@ def admin_stop_stream(body: dict = Body(...), u=Depends(auth.require_admin)):
     """Stop a viewer's transcode from Activity > Now playing."""
     uid, iid = int(body.get("user_id") or 0), int(body.get("item_id") or 0)
     n = 0
+    jti = (body.get("jti") or "").strip()
+    if jti:
+        n += fed.end_stream_by_jti(jti)
     for s in list(transcode._sessions.values()):
-        if s.item["id"] == iid and getattr(s, "user_id", None) == uid:
+        if iid and s.item["id"] == iid and (not uid or getattr(s, "user_id", None) == uid):
             transcode.stop_session(s.sid, "admin_stop")
             n += 1
-    useractivity.end_player(uid, iid)
+    if uid and iid:
+        useractivity.end_player(uid, iid)
     return {"ok": True, "stopped": n}
 
 
@@ -2360,23 +2368,7 @@ def playback_info(it, cap=None, client=None):
             else:
                 hires_off = {"profiles": big, "note": "2K and 4K need hardware transcoding (Settings > Transcoding)"}
         hdr = transcode.hdr_info(it)
-    subtitle_tracks = []
-    for i, s in enumerate(ext_subs):
-        subtitle_tracks.append({"key": "e%d" % i, "label": s["label"] or "External", "lang": None,
-                                "kind": "text", "burn": False})
-    _img = {"hdmv_pgs_subtitle": "PGS", "pgssub": "PGS", "dvd_subtitle": "VobSub", "dvdsub": "VobSub",
-            "dvb_subtitle": "DVB", "dvbsub": "DVB", "xsub": "XSUB"}
-    for s in subs:
-        label = s.get("title") or s.get("lang") or "Track %d" % s["index"]
-        if s.get("text"):
-            subtitle_tracks.append({"key": "s%d" % s["index"], "label": label, "lang": s.get("lang"),
-                                    "kind": "text", "burn": False})
-        else:
-            kind = _img.get((s.get("codec") or "").lower(), "image")
-            if kind not in label:
-                label = "%s (%s)" % (label, kind)
-            subtitle_tracks.append({"key": "s%d" % s["index"], "label": label, "lang": s.get("lang"),
-                                    "kind": "image", "burn": True, "codec": s.get("codec")})
+    subtitle_tracks = subsync.annotate(subtracks.tracks(it), it["id"])
     eligible = it["media_type"] == "video" and transcode.remux_eligible(it)
     # 2.2: only advertise remux when a keyframe plan is already cached, so play does not
     # try remux, 409, then transcode.
@@ -2407,6 +2399,10 @@ def playback_info(it, cap=None, client=None):
             "hdr_tonemap": hwaccel.hdr_tonemap_enabled(),
             "hdr_passthrough": bool(native and hdr and transcode.native_hdr_ok(it, client)),
             "hires_kbps": {p: {"h264": transcode.video_kbps(it, p), "hevc": transcode.video_kbps(it, p, True)} for p in hires},   # 1.5.4: real maxrate
+            # 2.7.10: 2160p is offered only when this server has a hardware encoder and the source is 4K; this says how many
+            # may run at once and whether they are all taken right now (a new one then plays at 2K).
+            "fourk": ({"max_streams": transcode.max_4k_transcodes(), "active": transcode.count_4k(),
+                       "busy": transcode.count_4k() >= transcode.max_4k_transcodes()} if "2160p" in hires else None),
             "audio_streams": auds, "subtitles": subtitle_tracks,
             "image_subs": [s for s in subs if not s.get("text")],
             "device_cap": cap, "source_fits_cap": src_fits,
@@ -2415,7 +2411,7 @@ def playback_info(it, cap=None, client=None):
 
 
 
-def _remote_item_detail(item_id, u):
+def _remote_item_detail(item_id, u, cap=None):
     it = fed.local_item(-item_id, u)
     if not it:
         raise HTTPException(404, "No such item")
@@ -2457,10 +2453,42 @@ def _remote_item_detail(item_id, u):
     # 2.7.1: cast, directors, writers and similar titles come from the sharing server (names only; no person pages)
     out["credits_remote"] = True
     ri = db.row("SELECT * FROM remote_items WHERE id=?", (-item_id,))
-    if ri and online and (ri.get("kind") or "movie") == "movie":
+    ex = {}
+    if ri and online:
         try:
             ex = fed.remote_extras(ri)
-            out["cast"] = [{"id": None, "name": x["name"], "character": x.get("character"), "has_photo": False}
+        except Exception:
+            log.debug("remote extras", exc_info=True)
+            ex = {}
+    # 2.7.3: the sharing server says what this person may play (its grant, its hardware); 2.7.2 showed a fixed list
+    pl = ex.get("play") if ex else None
+    if pl and (pl["profiles"] or pl["hires"] or pl["remux"]):
+        pbk = out["playback"]
+        pbk.update({"profiles": pl["profiles"], "hires": pl["hires"], "hires_kbps": pl["hires_kbps"], "hdr": pl["hdr"],
+                    "remux": pl["remux"], "remux_codec": pl["remux_codec"]})
+    # 2.7.5: the Subtitles menu of a shared title (2.7.4 and before left it empty, so no captions could be chosen)
+    if pl and pl.get("subtitles"):
+        out["playback"]["subtitles"] = pl["subtitles"]
+        out["playback"]["image_subs"] = [t for t in pl["subtitles"] if t["kind"] == "image"]
+    # 2.7.4: the quality list this device is offered: never above what its screen and decoder can use (2.7.3 showed a
+    # phone the sharing server's whole list). Same rule as for this server's own titles.
+    pbk = out["playback"]
+    if cap:
+        rk = transcode.profile_rank
+        pbk["profiles"] = [p for p in pbk["profiles"] if rk(p) <= rk(cap)] or ["360p" if rk(cap) < 3 else "480p"]
+        pbk["hires"] = [p for p in pbk["hires"] if rk(p) <= rk(cap)]
+        pbk["hires_kbps"] = {k: v for k, v in (pbk.get("hires_kbps") or {}).items() if k in pbk["hires"]}
+        fits = transcode.source_fits_cap(out, cap)
+        pbk["source_fits_cap"] = fits
+        if not fits:
+            pbk["remux"] = False
+            pbk["remux_codec"] = ""
+    pbk["device_cap"] = cap
+    if ri and online and (ri.get("kind") or "movie") == "movie":
+        try:
+            pr = db.row("SELECT peer_id FROM remote_libraries WHERE id=?", (ri["remote_library_id"],))
+            out["cast"] = [{"id": None, "name": x["name"], "character": x.get("character"), "has_photo": bool(x.get("pid") and pr),
+                            "photo_url": ("/api/sharing/people/%d/%d/photo" % (pr["peer_id"], x["pid"])) if (x.get("pid") and pr) else None}
                            for x in ex.get("cast") or []]
             out["directors"] = [{"id": None, "name": x["name"]} for x in ex.get("directors") or []]
             out["writers"] = [{"id": None, "name": x["name"]} for x in ex.get("writers") or []]
@@ -2480,12 +2508,13 @@ def _remote_item_detail(item_id, u):
 
 
 @app.get("/api/items/{item_id}")
-def item_detail(item_id: int, request: Request, disp: int = 0, dec: int = 0, nocap: int = 0, u=Depends(auth.require_user)):
-    if item_id < 0:
-        return _remote_item_detail(item_id, u)
-    it = _get_item(item_id)
+def item_detail(item_id: int, request: Request, disp: int = 0, dec: int = 0, nocap: int = 0, soft: int = 0,
+                u=Depends(auth.require_user)):
     disp, dec, nocap_b = transcode.parse_cap_args(disp, dec, nocap)
-    cap = None if nocap_b else transcode.device_cap_base(disp, dec)
+    cap = None if nocap_b else transcode.device_cap_base(disp, dec, transcode.soft_level(soft))
+    if item_id < 0:
+        return _remote_item_detail(item_id, u, cap)
+    it = _get_item(item_id)
     client = transcode.client_caps_from_params(request.query_params)
     out = {k: it[k] for k in it if k not in ("audio_streams", "subtitle_streams", "external_subs")}
     out["filename"] = os.path.basename(it["path"]) if u["is_admin"] else None   # 1.4.9: file details are admin-only
@@ -2934,22 +2963,39 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
                  hevc_el: str = "", mkv: str = "", ac3: str = "", eac3: str = "", hlsjs: str = "",
                  disp: int = 0, dec: int = 0, nocap: int = 0, surr: int = 0, burn: int = 0,
                  native: int = 0, acopy: int = 0, dts: str = "", truehd: str = "", hevc10: str = "",
-                 u=Depends(auth.require_user)):
+                 soft: int = 0, hsm: int = 1, u=Depends(auth.require_user)):
     if item_id < 0:
-        info = fed.start_remote_play(u, item_id, profile, request)
+        rit = fed.local_item(-item_id, u)
+        if rit:
+            # 2.7.4: a shared title obeys this device's limits like one of ours (2.7.3 passed 4K to a phone untouched)
+            dpx, kpx, no_cap = transcode.parse_cap_args(disp, dec, nocap)
+            new, _dc, changed = transcode.clamp_profile(profile, rit, dpx, kpx, no_cap, transcode.soft_level(soft), bool(hsm))
+            if new is None:
+                raise HTTPException(409, "This file is larger than this device's quality cap; use a transcode quality")
+            if changed:
+                path = request.url.path.replace("/hls/%s/" % profile, "/hls/%s/" % new, 1)
+                q = str(request.url.query or "")
+                return RedirectResponse(path + (("?" + q) if q else ""), status_code=302)
+        info = fed.start_remote_play(u, item_id, profile, request, caps={"disp": disp, "dec": dec, "nocap": nocap,
+                                                                         "soft": soft, "hsm": hsm}, burn=burn)
         if info.get("proxy"):
-            return RedirectResponse(info["src"], status_code=302)
+            return RedirectResponse(fed.with_request_query(info["src"], request), status_code=302)
         # Direct: a tiny playlist that points the player at the other server
-        body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\n%s\n" % info["src"]
+        body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\n%s\n" % fed.with_request_query(info["src"], request)
         return PlainTextResponse(body, media_type="application/vnd.apple.mpegurl",
                                  headers={"Cache-Control": "private, no-store"})
     it = _get_item(item_id)
     if not os.path.exists(it["path"]):
         raise HTTPException(404, "File is not reachable (share offline?)")
     dpx, kpx, no_cap = transcode.parse_cap_args(disp, dec, nocap)
-    new, device_cap, changed = transcode.clamp_profile(profile, it, dpx, kpx, no_cap)
+    new, device_cap, changed = transcode.clamp_profile(profile, it, dpx, kpx, no_cap, transcode.soft_level(soft), bool(hsm))
     if new is None:
         raise HTTPException(409, "This file is larger than this device's quality cap; use a transcode quality")
+    # 2.7.10: beyond this server's 4K limit a 2160p request steps down to 1440p (same viewer's own stream not counted)
+    if transcode.valid_profile(new):
+        lim = transcode.limit_4k(new, u["id"], player)
+        if lim != new:
+            new, changed = lim, True
     if changed:
         path = request.url.path.replace("/hls/%s/" % profile, "/hls/%s/" % new, 1)
         q = str(request.url.query or "")
@@ -2963,12 +3009,14 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
         if cli and cli.get("acopy"):
             acopy = 1
     bounds = None
+    remux_cuts = None
     if profile == "remux":
-        bounds = transcode.remux_bounds(it)
-        if not bounds:
+        remux_cuts = transcode.remux_bounds(it)
+        if not remux_cuts:
             raise HTTPException(409, "This file cannot be remuxed; use a transcode quality")
         if int(burn or 0) > 0:
             raise HTTPException(409, "Image subtitles need a transcode; remux cannot burn them in")
+        bounds = remux_cuts
     need_init = transcode.split_profile(profile)[1] == "hevc" or (profile == "remux" and transcode.remux_codec(it) == "hevc")
     if need_init:
         # An HEVC remux is muxed by ffmpeg's hls muxer into init%d.mp4 + seg%d.m4s at
@@ -2982,6 +3030,14 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
     init = ("init.mp4" + _player_query(audio, player, max(0, start), surr, burn, acopy, session=sess)) if need_init else None
     # 1.7.9: start ffmpeg as soon as the playlist is requested, so the first segment overlaps the player's next RTT
     play_start = max(0, start)
+    # 2.8.4: HEVC remux clears `bounds` for the playlist layout, but kickoff still
+    # indexes session.bounds. Map start= (SEG-sized) through the keyframe list or
+    # _remux_cmd does `b[2396]` and raises IndexError mid-title (LOTR 2026-11-29).
+    if remux_cuts and play_start > 0:
+        play_start = transcode.bounds_index(remux_cuts, play_start * transcode.SEG)
+    elif bounds and play_start > 0:
+        # 2.8.0: `start` counts SEG-sized segments; a keyframe-cut H.264 remux is indexed by its cut points
+        play_start = transcode.bounds_index(bounds, play_start * transcode.SEG)
     if profile != "audio":
         try:
             s = transcode.get_session(it, profile, max(0, audio), u["id"], player, surr=surr, burn=burn, acopy=acopy)
@@ -3081,18 +3137,9 @@ def stop_stream(item_id: int, player: str = "", u=Depends(auth.require_user)):
 SUB_REQUEST_WAIT_S = 2.0      # fix/transcode-stuck: a request never holds a worker longer than this
 
 
-@app.get("/api/items/{item_id}/subs/{key}.vtt")
-def subtitles(item_id: int, key: str, u=Depends(auth.require_user)):
-    """Serve a cached VTT when we have one. Otherwise answer at once.
-
-    fix/transcode-stuck: this used to run a full-file ffmpeg inside the request whenever the
-    opening segment was out. The Android TV player requests every text track up front and
-    does not start the video until all of them answer, so a 4K remux with 44 tracks kept the
-    TV on "Transcode 1080p" for minutes (and tied up the worker threads). Now embedded
-    tracks are cached by one background pass per title, and an uncached track gets a valid,
-    empty WebVTT with 202 straight away: the web player retries on 202, the native player
-    starts the video and picks the subtitles up next time."""
-    it = _get_item(item_id)
+def _vtt_for(it, key):
+    """(status, bytes) of a title's WebVTT track: 200 with the cues, 202 with an empty file while it is being made.
+    Raises 404 for a key the file does not have."""
     if not re.match(r"^[es]\d+$", key):
         raise HTTPException(404)
     if key.startswith("e"):
@@ -3101,8 +3148,7 @@ def subtitles(item_id: int, key: str, u=Depends(auth.require_user)):
             raise HTTPException(404)
     hit = preload.sub_get(it, key)
     if hit:
-        return Response(hit.read_bytes(), media_type="text/vtt",
-                        headers={"Cache-Control": "private, max-age=86400"})
+        return 200, hit.read_bytes()
     if key.startswith("e"):
         # a sidecar file next to the video is small: convert it now (bounded)
         preload.extract_sub(it, key, timeout=preload.SUB_SIDECAR_TIMEOUT_S)
@@ -3111,11 +3157,87 @@ def subtitles(item_id: int, key: str, u=Depends(auth.require_user)):
         preload.ensure_subs_async(it)
         hit = preload.wait_sub(it, key, SUB_REQUEST_WAIT_S)
     if hit:
-        return Response(hit.read_bytes(), media_type="text/vtt",
-                        headers={"Cache-Control": "private, max-age=86400"})
+        return 200, hit.read_bytes()
+    return 202, preload.EMPTY_VTT
+
+
+def _vtt_response(status, data, offset_ms=0, item_id=None, key=None):
+    if status == 200:
+        text = data.decode("utf-8", "replace") if isinstance(data, (bytes, bytearray)) else data
+        if item_id is not None and key:
+            text = subsync.apply_cached(item_id, key, text)
+        else:
+            text = subtracks.scrub_vtt(text)
+        if offset_ms:
+            text = subtracks.shift_vtt(text, int(offset_ms))
+        data = text.encode("utf-8")
+        headers = {"Cache-Control": "private, max-age=86400"}
+        if offset_ms:
+            headers["Cache-Control"] = "private, no-store"
+            headers["X-Subtitle-Offset-Ms"] = str(int(offset_ms))
+        return Response(data, media_type="text/vtt", headers=headers)
     return Response(preload.EMPTY_VTT, status_code=202, media_type="text/vtt",
                     headers={"Retry-After": "3", "X-Subtitles": "pending",
                              "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
+
+
+def _fed_vtt(it, key):
+    """For the signed call from a viewing server (fed.fed_subtitle): only a text track this title really has."""
+    if key not in {t["key"] for t in subtracks.tracks(it) if t["kind"] == "text"}:
+        raise HTTPException(404)
+    return _vtt_for(it, key)
+
+
+fed.SUB_PROVIDER["get"] = _fed_vtt
+
+
+@app.get("/api/items/{item_id}/subs/{key}.vtt")
+def subtitles(item_id: int, key: str, offset_ms: int = 0, u=Depends(auth.require_user)):
+    """Serve a cached VTT when we have one. Otherwise answer at once.
+
+    fix/transcode-stuck: this used to run a full-file ffmpeg inside the request whenever the
+    opening segment was out. The Android TV player requests every text track up front and
+    does not start the video until all of them answer, so a 4K remux with 44 tracks kept the
+    TV on "Transcode 1080p" for minutes (and tied up the worker threads). Now embedded
+    tracks are cached by one background pass per title, and an uncached track gets a valid,
+    empty WebVTT with 202 straight away: the web player retries on 202, the native player
+    starts the video and picks the subtitles up next time.
+
+    2.7.5: a shared title's track is fetched from the sharing server with the signed call (like a cast photo) and
+    kept here, so the browser only ever talks to this server (no cross-origin or cookie question)."""
+    if item_id < 0:
+        if not re.match(r"^[es]\d+$", key):
+            raise HTTPException(404)
+        status, data = fed.remote_subtitle(u, item_id, key)
+        return _vtt_response(status, data, offset_ms=offset_ms)
+    it = _get_item(item_id)
+    status, data = _vtt_for(it, key)
+    # 2.8.2: auto-align a sidecar to the soundtrack on first request so every
+    # client (phone, TV, Roku, web) gets the cached, corrected VTT.
+    if status == 200 and re.match(r"^e\d+$", key) and data:
+        text = data.decode("utf-8", "replace") if isinstance(data, (bytes, bytearray)) else data
+        if not subsync.cached(item_id, key, text):
+            try:
+                subsync.sync_item(it, key, text)
+            except Exception:
+                log.exception("auto-align failed for item %s %s", item_id, key)
+    return _vtt_response(status, data, offset_ms=offset_ms, item_id=item_id, key=key)
+
+
+
+@app.post("/api/items/{item_id}/subs/{key}/sync")
+def sync_subtitles(item_id: int, key: str, u=Depends(auth.require_user)):
+    """2.8.2: align a sidecar to the soundtrack and cache the result. Sidecars only."""
+    if item_id < 0:
+        raise HTTPException(400, "A shared title's captions are aligned on the owning server")
+    if not re.match(r"^e\d+$", key):
+        raise HTTPException(400, "Only sidecar subtitle files can be auto-aligned")
+    it = _get_item(item_id)
+    status, data = _vtt_for(it, key)
+    if status != 200 or not data:
+        raise HTTPException(404, "No sidecar subtitles to align")
+    text = data.decode("utf-8", "replace") if isinstance(data, (bytes, bytearray)) else data
+    return subsync.sync_item(it, key, text)
 
 
 # ---------------------------------------------------------------------------
@@ -3396,6 +3518,19 @@ def hw_scan(u=Depends(auth.require_admin)):
 # ---------------------------------------------------------------------------
 # system (admin)
 # ---------------------------------------------------------------------------
+@app.post("/api/playback/report")
+def playback_report(body: dict = Body(...), u=Depends(auth.require_user)):
+    """2.7.4: a small report from the player after stalls or dropped frames (see playstats.py). Rate limited."""
+    from . import playstats
+    return {"ok": True, "kept": playstats.record(u, body)}
+
+
+@app.get("/api/playback/reports")
+def playback_reports(limit: int = 50, u=Depends(auth.require_admin)):
+    from . import playstats
+    return {"reports": playstats.recent(limit), "summary": playstats.summary()}
+
+
 @app.get("/api/system")
 def system_info(u=Depends(auth.require_admin)):
     try:
@@ -3409,6 +3544,120 @@ def system_info(u=Depends(auth.require_admin)):
             "libraries": db.row("SELECT COUNT(*) n FROM libraries")["n"],
             "transcodes": transcode.list_sessions(), "mount_helper": shares.helper_available(),
             "tmdb": {"enabled": settings.tmdb_enabled(), "stats": tmdb.stats}}
+
+
+# ---------------------------------------------------------------------------
+# 2.7.6: Movinite Settings (admin phone app): hand-off sign-in, one-call dashboard, self-hosted alerts
+# ---------------------------------------------------------------------------
+def _no_store(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/handoff/start")
+def handoff_start(response: Response, body: dict = Body(...), u=Depends(auth.require_user)):
+    """Signed in on the player app (admin): a one-time code, valid 2 minutes, bound to the Settings app's device_id."""
+    try:
+        out = handoff.start(u, body.get("device_id"))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OverflowError as e:
+        raise HTTPException(429, str(e))
+    _no_store(response)
+    return out
+
+
+@app.post("/api/handoff/redeem")
+def handoff_redeem(request: Request, response: Response, body: dict = Body(...)):
+    """The Settings app trades the code for a long-lived, revocable device token (no password typed on the phone)."""
+    ip = netutil.client_ip(request)
+    ua = request.headers.get("user-agent")
+    if not auth.login_allowed(ip):
+        raise HTTPException(429, "Too many failed attempts; wait 5 minutes")
+    try:
+        u, tok = handoff.redeem(body.get("code"), body.get("device_id"), body.get("device_name"), ip=ip, ua=ua)
+    except LookupError as e:
+        auth.login_failed(ip)
+        useractivity.record("login_failed", ip=ip, device=auth._device_name(ua), detail={"via": "handoff"})
+        raise HTTPException(400, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    name = ("Movinite Settings \u00b7 %s" % (body.get("device_name") or "Android phone").strip()[:60])
+    useractivity.record("login", user=u, ip=ip, device=name, detail={"via": "handoff"})
+    role = auth.norm_role(u.get("role"), u.get("is_admin"))
+    _no_store(response)
+    return {"token": tok, "token_days": config.DEVICE_TOKEN_DAYS,
+            "user": {"id": u["id"], "username": u["username"], "is_admin": True, "role": role, "email": u.get("email")},
+            "server_name": fed.server_name(), "server_version": __version__}
+
+
+@app.get("/api/settings/dashboard")
+def settings_dashboard(response: Response, u=Depends(auth.require_admin)):
+    _no_store(response)
+    return dashboard.build(u)
+
+
+@app.post("/api/push/register")
+def push_register(body: dict = Body(...), u=Depends(auth.require_admin)):
+    kinds = body.get("kinds")
+    if kinds is not None and not isinstance(kinds, list):
+        raise HTTPException(400, "kinds must be a list")
+    try:
+        return push.register(u, u.get("sid"), body.get("device_id"), kinds, body.get("transport") or "poll",
+                             body.get("endpoint"), body.get("name"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/push/register")
+def push_unregister(device_id: str = "", body: dict = Body(None), u=Depends(auth.require_admin)):
+    did = device_id or (body or {}).get("device_id")
+    if not push.unregister(u, did):
+        raise HTTPException(404, "That device is not registered")
+    return {"ok": True}
+
+
+@app.get("/api/push/devices")
+def push_devices(u=Depends(auth.require_admin)):
+    return {"devices": [{k: v for k, v in d.items() if k not in ("sid", "endpoint")} for d in push.list_devices(u)],
+            "kinds": push.KINDS}
+
+
+@app.get("/api/push/events")
+def push_events(response: Response, since: int = -1, limit: int = 100, device_id: str = "", kinds: str = "",
+                u=Depends(auth.require_admin)):
+    """Poll. since=<cursor> returns what is newer (oldest first). Without `since` it returns no events and the newest
+    cursor, so a freshly signed-in phone starts from now."""
+    _no_store(response)
+    if since < 0:
+        return {"events": [], "cursor": push.latest_cursor(), "more": False}
+    want = [k for k in kinds.split(",") if k in push.KINDS] or (push.device_kinds(u, device_id) if device_id else None)
+    rows, cur, more = push.since(since, limit, want)
+    return {"events": rows, "cursor": cur, "more": more}
+
+
+@app.get("/api/push/stream")
+def push_stream(request: Request, since: int = -1, device_id: str = "", u=Depends(auth.require_admin)):
+    """Server-Sent Events: the same events as /api/push/events, pushed as they happen (`event: alert`, `id:` = cursor).
+    Reconnect with Last-Event-ID (or ?since=) to continue. Ends itself after 10 minutes; the phone just reconnects."""
+    last = request.headers.get("last-event-id")
+    cur = since if since >= 0 else (int(last) if (last or "").isdigit() else push.latest_cursor())
+    try:
+        gen = push.sse_stream(cur, push.device_kinds(u, device_id) if device_id else None)
+        first = next(gen)                       # takes the slot (or says there is none)
+    except RuntimeError as e:
+        raise HTTPException(429, str(e))
+
+    def _run():
+        try:
+            yield first
+            yield from gen
+        finally:
+            gen.close()
+    return StreamingResponse(_run(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
 
 
 # ---------------------------------------------------------------------------
@@ -3472,6 +3721,29 @@ async def fed_item(item_id: int, request: Request):
     return fed.fed_item(peer, item_id)
 
 
+@app.get("/api/fed/items/{item_id}/subs/{key}.vtt")
+async def fed_item_subtitle(item_id: int, key: str, request: Request):
+    """2.7.5: a text subtitle track of a shared title, as WebVTT, for the viewing server (signed call)."""
+    peer, _hid, _pub = fed.verify_signed(request, b"", require_peer=True)
+    status, data = await run_in_threadpool(fed.fed_subtitle, peer, item_id, key)
+    return _vtt_response(status, data)
+
+
+@app.get("/api/fed/people/{person_id}/photo")
+async def fed_person_photo(person_id: int, request: Request):
+    peer, _hid, _pub = fed.verify_signed(request, b"", require_peer=True)
+    return fed.fed_person_photo(peer, person_id)
+
+
+@app.get("/api/sharing/people/{peer_id}/{person_id}/photo")
+def sharing_person_photo(peer_id: int, person_id: int, u=Depends(auth.require_user)):
+    """2.7.2: a cast photo of a shared title, fetched from the sharing server and cached here."""
+    pth = fed.remote_person_photo(peer_id, person_id)
+    if not pth:
+        raise HTTPException(404)
+    return FileResponse(str(pth), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
+
 @app.get("/api/fed/thumb/{name}")
 async def fed_thumb(name: str, request: Request):
     peer, _hid, _pub = fed.verify_signed(request, b"", require_peer=True)
@@ -3492,6 +3764,11 @@ async def fed_tickets(request: Request):
 @app.options("/api/fed/play/{ticket}/{name:path}")
 def fed_play_options(ticket: str, name: str, request: Request):
     return fed.cors_preflight(request)
+
+
+@app.get("/api/fed/play/{ticket}/status.json")
+def fed_play_status(ticket: str, request: Request):
+    return fed.play_status(ticket, request)
 
 
 @app.get("/api/fed/play/{ticket}/index.m3u8")
@@ -3609,6 +3886,13 @@ def sharing_sync(lib_id: int, u=Depends(auth.require_admin)):
 @app.post("/api/sharing/play")
 def sharing_play(request: Request, body: dict = Body(...), u=Depends(auth.require_user)):
     return fed.start_remote_play(u, int(body.get("item_id") or 0), body.get("profile") or "1080p", request, _base_url(request))
+
+
+@app.get("/api/sharing/stream-status/{item_id}")
+def sharing_stream_status(item_id: int, u=Depends(auth.require_user)):
+    if not _status_visible(u):
+        raise HTTPException(403, "Server status is only shown to admins")
+    return fed.remote_stream_status(u, item_id)
 
 
 @app.get("/api/sharing/proxy/{ticket}/index.m3u8")

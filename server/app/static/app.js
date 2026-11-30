@@ -696,33 +696,62 @@ function frameStat() {
 }
 // 1.5.4: refresh the frame counter once a second while the controls (and so the pill) are showing
 setInterval(() => { if (P && document.getElementById("player") && document.getElementById("player").classList.contains("ov-on")) renderPlayerStat(); }, 1000);
+// 2.7.3: the overlay's view of a shared stream. `SYS.rd` is the answer from /api/sharing/stream-status (the sharing
+// server's own report). Returns { d, enc, cap, tip }: d has the same shape as the local status so the cells render alike.
+function sharedOverlay(PP) {
+  const rd = SYS.rd && SYS.rdFor === PP.it.id ? SYS.rd : null;
+  const r = rd && rd.remote;
+  const peer = (rd && rd.peer_name) || (r && r.server) || PP.it.peer_name || PP.it.source_name || "another server";
+  const mode = PP.mode;                                  // what this player asked for: direct / remux / a quality
+  let how = mode === "remux" ? "Remux" : mode === "direct" ? "Direct play" : mode ? qualName(mode) : "";
+  if (r && r.mode === "remux") how = "Remux";
+  const gpuOn = !!(r && r.encoder && r.encoder !== "cpu" && r.encoder !== "copy");
+  const label = r && r.hw ? (r.hw.label || "GPU") : "GPU";
+  const gname = r && r.hw ? shortGpuName(r.hw.name) : "";
+  let enc = "";
+  if (r) {
+    if (r.mode === "remux") enc = `<span class="k">Encoder</span><div class="row"><b>Copy</b></div><div class="ss-gpu-name muted">no re-encode</div>`;
+    else if (gpuOn) enc = `<span class="k">Encoder</span><div class="row"><span class="hw-badge" title="${esc(r.hw && r.hw.name || label)}">GPU</span> <b>${esc(label)}</b></div>${gname ? `<div class="ss-gpu-name muted">${esc(gname)}</div>` : ""}`;
+    else if (r.encoder === "cpu") enc = `<span class="k">Encoder</span><div class="row"><b>Software (CPU)</b></div>`;
+    else enc = `<span class="k">Encoder</span><div class="row"><b>${r.hw && r.hw.method ? "GPU ready" : "Software"}</b></div>`;
+  } else enc = `<span class="k">Encoder</span><div class="row"><b>—</b></div>`;
+  const cap = `Shared from ${peer}${how ? " · " + how : ""}`;
+  const tip = r ? `Shared from ${peer}${r.version ? " (v" + r.version + ")" : ""}. That server: CPU ${r.cpu == null ? "?" : Math.round(r.cpu) + "%"}, RAM ${fmtGB(r.mem.used)} of ${fmtGB(r.mem.total)} GB`
+    : `Shared from ${peer}. This is a shared title; the playing server's load is not available (it may need updating).`;
+  const d = r ? { cpu: r.cpu, ncpu: r.ncpu || 1, cores: [], mem: r.mem || { used: 0, total: 0 }, hw: r.hw || {} } : null;
+  return { d, enc, cap, tip };
+}
 function renderPlayerStat() {
   const el = document.getElementById("pl-ss"); if (!el) return;
   if (!P) { el.classList.add("hidden"); return; }
-  const d = SYS.d, fr = frameStat();
+  const fr = frameStat();
+  // 2.7.3: a title shared from another server. The numbers are THAT server's (its load, its video card or software
+  // encoder, remux or transcode and the quality) as it reports them for this stream, not this server's.
+  const shared = P && P.it && P.it.id < 0 ? sharedOverlay(P) : null;
+  const d = shared ? shared.d : SYS.d;
   const showSys = !!(d && ME && ME.show_status && P);
-  if (!showSys && !fr) { el.classList.add("hidden"); return; }
+  if (!showSys && !fr && !shared) { el.classList.add("hidden"); return; }
   if (!showSys) {
     el.className = "pl-ss pl-ss-fr";
-    el.innerHTML = fr.html;
-    el.title = "";
+    el.innerHTML = (shared ? `<span class="k pl-ss-shared" title="${esc(shared.tip)}">${esc(shared.cap)}</span>${fr ? " &nbsp;" : ""}` : "") + (fr ? fr.html : "");
+    el.title = shared ? shared.tip : "";
     el.classList.remove("hidden");
     return;
   }
   const memPct = d.mem.total ? 100 * d.mem.used / d.mem.total : 0;
   const cl = sysLevel(d.cpu, 60, 85), ml = sysLevel(memPct, 75, 90);
   const gpu = !!(d.hw && d.hw.streams);
-  const enc = gpu
+  const enc = shared ? shared.enc : gpu
     ? `<span class="k">Encoder</span><div class="row"><span class="hw-badge" title="${d.hw.streams} stream${d.hw.streams > 1 ? "s" : ""} on the video card (${esc(d.hw.label || "")})">GPU</span></div>`
     : (() => { const t = transcodeLabel(d, { parts: true }); return `<span class="k">Encoder</span><div class="row"><b>${t.main}</b></div>${t.name}`; })();
-  el.className = "pl-ss";
-  const qCap = P && P.cappedTo ? `Auto-capped to ${qualName(P.cappedTo)}` : (P && P.mode ? (P.mode === "direct" ? "Direct play" : P.mode === "remux" ? "Remux" : qualName(P.mode)) : "");
+  el.className = "pl-ss" + (shared ? " pl-ss-sh" : "");
+  const qCap = shared ? shared.cap : P && P.cappedTo ? `Auto-capped to ${qualName(P.cappedTo)}` : (P && P.mode ? (P.mode === "direct" ? "Direct play" : P.mode === "remux" ? "Remux" : qualName(P.mode)) : "");
   el.innerHTML = `<div class="pl-ss-cell"><span class="k">CPU</span><div class="row"><b class="${cl}">${cpuPct(d)}</b></div>${sysBar(d.cpu || 0, cl)}</div>
     <div class="pl-ss-cell"><span class="k">RAM</span><div class="row"><b class="${ml}">${fmtGB(d.mem.used)}/${fmtGB(d.mem.total, 0)} GB</b></div>${sysBar(memPct, ml)}</div>
     <div class="pl-ss-cell">${gpu ? enc : enc}</div>
     <div class="pl-ss-cell">${fr ? fr.cell : `<span class="k">Dropped</span><div class="row"><b>—</b></div>`}</div>
     ${qCap ? `<div class="pl-ss-cap">${qCap}</div>` : ""}`;
-  el.title = `Server CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB${gpu ? ` -- ${d.hw.streams} on the GPU (${d.hw.label || ""})` : ""}`;
+  el.title = shared ? shared.tip : `Server CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB${gpu ? ` -- ${d.hw.streams} on the GPU (${d.hw.label || ""})` : ""}`;
   el.classList.remove("hidden");
 }
 // read-only hook for tests (and a curious admin console): push numbers into the player panel
@@ -797,7 +826,14 @@ async function pollSysstat() {
   clearTimeout(SYS.timer); SYS.timer = null;
   if (!ME || !ME.show_status) { stopSysstat(); return; }
   if (document.hidden) return;   // resumes on visibilitychange
-  try { SYS.d = await api("/api/system/status", { noAuthRedirect: true }); renderSysstat(); }
+  try {
+    SYS.d = await api("/api/system/status", { noAuthRedirect: true });
+    if (P && P.it && P.it.id < 0) {       // 2.7.3: a shared title -> also ask the sharing server what it is doing
+      const id = P.it.id;
+      try { SYS.rd = await api("/api/sharing/stream-status/" + id, { noAuthRedirect: true }); SYS.rdFor = id; } catch (e2) { SYS.rd = null; }
+    } else SYS.rd = null;
+    renderSysstat();
+  }
   catch (e) { if (/admins/.test(e.message)) { ME.show_status = false; stopSysstat(); return; } }
   if (!document.hidden) SYS.timer = setTimeout(pollSysstat, 4000);
 }
@@ -2125,7 +2161,7 @@ async function viewItem(id) {
   const directors = it.directors || [], writers = it.writers || [], cast = it.cast || [], tags = it.tags || [];
   const credLine = isMovie && (directors.length || writers.length) ? `<div class="credits-line">${directors.length ? `<span><span class="muted">Directed by</span> ${directors.map(plink).join(", ")}</span>` : ""}${writers.length ? `<span><span class="muted">Written by</span> ${writers.map(plink).join(", ")}</span>` : ""}</div>` : "";
   const castHtml = !isMovie ? "" : cast.length ? `<div class="cast-strip">${cast.map(p => `<${p.id == null ? "span" : "a"} class="person"${p.id == null ? "" : ` href="#/person/${p.id}/${it.library_id}"`} title="${esc(p.name)}${p.character ? " as " + esc(p.character) : ""}">
-      <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="/api/people/${p.id}/photo" onerror="this.remove()">` : ""}</div>
+      <div class="pph"><span class="ini">${esc(p.name.split(/\s+/).slice(0, 2).map(w => w[0] || "").join(""))}</span>${p.has_photo ? `<img loading="lazy" alt="" src="${p.photo_url ? esc(p.photo_url) : "/api/people/" + p.id + "/photo"}" onerror="this.remove()">` : ""}</div>
       <div class="pn">${esc(p.name)}</div>${p.character ? `<div class="pc">${esc(p.character)}</div>` : ""}</${p.id == null ? "span" : "a"}>`).join("")}</div>`
     : `<div class="empty small">${it.is_remote ? "No cast information from " + esc(it.peer_name || "the other server") + " yet." : it.credits_pending ? "Cast is being fetched from TMDB in the background -- check back in a few minutes." : it.tmdb ? "No cast information on TMDB." : "Cast comes from TMDB once this movie is matched."}</div>`;
   const simHtml = !isMovie ? "" : (it.similar || []).length ? `<div class="strip sim">${it.similar.map(x => cardItem(x, { reason: true })).join("")}</div>`
@@ -2148,7 +2184,8 @@ async function viewItem(id) {
     it.tmdb_url ? ml(esc(it.tmdb_url), "TMDB &#8599;", ' target="_blank" rel="noopener"') : "",
     it.is_remote ? "" : mi("fileinfo", "File info")].filter(Boolean);
   // 1.4.9: the "..." menu (and File info / Download) is for admins only
-  const moreMenu = !ME.is_admin ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
+  // 2.7.2: a shared title has no admin items and often no TMDB link; an empty "..." menu looked broken, so no button then
+  const moreMenu = (!ME.is_admin || !(adminItems.length || userItems.length)) ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
     <div class="more-menu" id="more-menu" role="menu" hidden>${adminItems.length ? `<div class="mh">Admin</div>${adminItems.join("")}<div class="msep"></div>` : ""}${userItems.join("")}</div></div>`;
   const fileInfoDlg = () => modal(`<h2>File info</h2>
     <div style="margin:4px 0 6px">${playChip}${it.match_status === "unmatched" ? ` <span class="chip" title="Fix match -> Automatic to use TMDB again">TMDB off for this title</span>` : ""}</div>
@@ -2196,7 +2233,7 @@ async function viewItem(id) {
   // 1.7: the page's file is played as-is when the user picked it (not the best version); the best one may step
   // down to a lighter version when this server can't transcode it well (see pickVersion)
   const exact = vers.length > 1 && vers[0].id !== it.id;
-  $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it }); };
+  $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it, fromStart: true }); };
   if ($("#ver-sel")) $("#ver-sel").onchange = (e) => { location.hash = "#/item/" + e.target.value; };
   bindMoreMenu();
   if ($("#fileinfo")) $("#fileinfo").onclick = fileInfoDlg;
@@ -3291,7 +3328,7 @@ function bindSharing() {
         }});
         const link = r.link || "";
         $("#share-result").innerHTML = `<p>Send this link or the code <b class="share-code">${esc(r.code)}</b></p>
-          <p><input readonly value="${esc(link)}" style="width:100%" id="share-link"><button class="btn" id="share-copy">Copy link</button></p>
+          <div class="share-link-row" style="display:flex;gap:10px;align-items:center;margin:8px 0 12px"><input readonly value="${esc(link)}" style="flex:1;min-width:0" id="share-link"><button class="btn" id="share-copy" style="flex:none">Copy link</button></div>
           <p class="muted">This server's fingerprint is ${esc(r.fingerprint || "")}. The code expires in 48 hours and can be used once.</p>`;
         $("#share-copy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied"); } catch (_) { $("#share-link").select(); } };
       } catch (err) { toast(err.message || "Could not create a link", true); }
@@ -3323,7 +3360,7 @@ function bindSharing() {
         $("#share-confirm").onclick = async () => {
           try {
             await api("/api/sharing/accept", { method: "POST", body: {
-              link: $("#share-in-link").value, url: r.url || $("#share-in-url").value, code: $("#share-in-code").value,
+              link: $("#share-in-link").value, url: r.url || $("#share-in-url").value, code: r.code || $("#share-in-code").value,
               confirm: true, my_url: location.origin
             }});
             toast("Libraries added");
@@ -3628,6 +3665,17 @@ async function viewSettings(tab) {
       <span>Share mount helper</span><b>${s.mount_helper ? "installed" : "NOT installed (re-run install.sh)"}</b>
       <span>TMDB metadata</span><b>${s.tmdb && s.tmdb.enabled ? "on" : "off (no key)"}${s.tmdb && s.tmdb.stats ? ` · ${s.tmdb.stats.requests || 0} requests since start` : ""}</b></div>
       <h3>Active transcodes</h3>${s.transcodes.length ? `<table><tr><th>Title</th><th>Quality</th><th>Encoder</th><th>State</th><th>Segment</th><th>Idle</th></tr>${s.transcodes.map(t => `<tr><td>${esc(t.title)}</td><td>${t.profile === "remux" ? "remux (video copied)" : t.profile}</td><td>${encName(t)}</td><td>${t.running ? (t.paused ? "paused (buffered ahead)" : "running") : "finished"}</td><td>${t.last_req}</td><td>${t.idle_s}s</td></tr>`).join("")}</table>` : `<div class="muted">None</div>`}</div>`;
+    try {
+      const pr = await api("/api/playback/reports?limit=30");
+      const ago = ts => { const m = Math.round((Date.now() / 1000 - ts) / 60); return m < 1 ? "now" : m < 90 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
+      html += `<div class="panel"><h3 style="margin-top:0">Playback problems</h3><p class="help">Stalls, dropped frames and slow segments reported by players (the web player and the phone app's in-page player), newest first. ${pr.summary.reports} kept.</p>`
+        + (pr.reports.length ? `<div style="overflow-x:auto"><table><tr><th>When</th><th>Who</th><th>Title</th><th>Quality</th><th>Device</th><th>Stalls</th><th>Dropped</th><th>Segments</th><th>Errors</th></tr>${pr.reports.map(r => `<tr><td>${ago(r.ts)}</td><td>${esc(r.user)}</td>
+          <td>${esc(r.title)}${r.shared ? ` <span class="chip pill">shared${r.peer ? " from " + esc(r.peer) : ""}</span>` : ""}</td><td>${esc(r.mode)}</td>
+          <td title="${esc(r.device.ua)}">${esc(r.device.kind)}${r.device.webview ? " (app)" : ""}${r.device.hevc ? " HEVC" : ""}</td><td>${r.stalls} (${r.stall_s}s)</td>
+          <td>${r.frames ? Math.round(r.dropped * 1000 / r.frames) / 10 + "%" : "-"}</td><td>${r.frags}: avg ${r.frag_ms_avg} ms, max ${r.frag_ms_max} ms, ${Math.round(r.frag_kbps_avg / 100) / 10} Mbit/s</td>
+          <td>${r.errors.map(e => esc(e.details) + (e.fatal ? "!" : "") + "x" + e.n).join(", ") || "-"}</td></tr>`).join("")}</table></div>` : `<p class="muted">Nothing reported. Good.</p>`)
+        + `</div>`;
+    } catch (e) {}
     v.innerHTML = html;
     await networkPanel(v).catch(() => {});
     $("#ss-all").onchange = async (e) => { try { await api("/api/settings", { method: "PUT", body: { status_all_users: e.target.checked } }); toast(e.target.checked ? "Server status is shown to everyone" : "Server status is shown to admins only"); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); } };
@@ -4311,8 +4359,21 @@ function decMaxPx() {
 function deviceLimitPx() {
   if (!qualityCapOn()) return 0;
   const a = displayLongPx() || 0, b = decMaxPx() || 0;
-  if (a && b) return Math.min(a, b);
+  if (a && b) {
+    const m = Math.min(a, b);
+    // 2.7.4: a phone panel is a soft limit (same rule as the server's device_cap_base): a high-resolution panel with a
+    // decoder that is smooth at 1440p keeps 2K even when its display setting is 2340x1080.
+    if (isPhoneClass() && a >= 1920 && b >= 2560 && m < 2560) return 2560;
+    // 2.7.10: a 3000+ px phone panel whose decoder is smooth at 4K HEVC may use 4K too (same rule as the server's soft level 2)
+    if (softLevel() >= 2 && m < 3840) return 3840;
+    return m;
+  }
   return a || b;
+}
+function softLevel() {
+  if (!isPhoneClass()) return 0;
+  const a = displayLongPx() || 0, b = decMaxPx() || 0;
+  return (a >= 3000 && b >= 3840 && hevcSmooth("2160p")) ? 2 : 1;
 }
 function deviceCapBase() { return capBaseFromPx(deviceLimitPx()); }
 function capQuery() {
@@ -4320,6 +4381,8 @@ function capQuery() {
   const dec = qualityCapOn() ? decMaxPx() : 0;
   if (dec) parts.push("dec=" + dec);
   if (!qualityCapOn()) parts.push("nocap=1");
+  if (isPhoneClass()) parts.push("soft=" + softLevel());     // 2.7.4: a phone panel is a soft limit (2.7.10: 2 = up to 4K)
+  if (!hevcSmooth("1440p")) parts.push("hsm=0");              // 2.7.4: HEVC not known smooth here: 2K / 4K as H.264
   if (clientCaps().surr) parts.push("surr=6");
   const b = burnStreamIndex();
   if (b) parts.push("burn=" + b);
@@ -4332,6 +4395,7 @@ function itemCapQuery() {
   const dec = qualityCapOn() ? decMaxPx() : 0;
   if (dec) q.push("dec=" + dec);
   if (!qualityCapOn()) q.push("nocap=1");
+  if (isPhoneClass()) q.push("soft=" + softLevel());
   return q.length ? "?" + q.join("&") : "";
 }
 function subByKey(key) {
@@ -4585,9 +4649,11 @@ function playInWebPlayer(id, startAt) {
 
 async function playItem(id, startAt, opts) {
   opts = opts || {};
-  try { probeDecoders(); } catch (e) {}   // 1.7.9: do not block first open on the decoder probe
+  try { await Promise.race([probeDecoders(), new Promise(r => setTimeout(r, 500))]); } catch (e) {}   // 1.7.9: never block first open on the decoder probe (2.7.4: but give it half a second, the quality list needs it)
   const capQ = itemCapQuery();
-  let it = (opts.item && opts.item.id === id && opts.item.playback) ? opts.item : await api("/api/items/" + id + capQ);
+  // 2.7.4: the detail page loads the item without this device's limits, so ask again with them (the quality list follows the device)
+  let it = (opts.item && opts.item.id === id && opts.item.playback && (opts.item._capQ === capQ || !capQ)) ? opts.item : await api("/api/items/" + id + capQ).catch((e) => { if (opts.item && opts.item.id === id && opts.item.playback) return opts.item; throw e; });
+  it._capQ = capQ;
   if (it.unavailable || (it.is_remote && it.online === false)) {
     toast((it.peer_name || it.source_name || "That shared server") + " is not reachable right now", true);
     return;
@@ -4604,7 +4670,7 @@ async function playItem(id, startAt, opts) {
     try {
       const sub = (function(){ try { return localStorage.getItem("pl-subs") || ""; } catch (e) { return ""; } })();
       const raw = window.MSAndroid.playNative(JSON.stringify({
-        item_id: it.id, start: startAt || 0, audio: 0, sub: sub
+        item_id: it.id, start: startAt || 0, from_start: !!opts.fromStart, audio: 0, sub: sub
       }));
       const r = (typeof raw === "string" && raw) ? JSON.parse(raw) : raw;
       if (!r || r.ok !== false) return;
@@ -4613,6 +4679,7 @@ async function playItem(id, startAt, opts) {
   stopAudio();
   if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }   // 1.4.12: another film picked while one plays in picture-in-picture
   P = { it, start: startAt || 0, mode: null, audio: 0, lastSave: 0, triedDirect: false };
+  if (it.id < 0 && ME && ME.show_status) setTimeout(() => { if (P && P.it === it) pollSysstat(); }, 2500);   // 2.7.3: the sharing server's numbers for the overlay
   const pb = it.playback;
   // 2.7.1: a shared title (or an older server) may leave lists out; the player must never throw on that
   if (!Array.isArray(pb.profiles) || !pb.profiles.length) pb.profiles = it.is_remote ? ["1080p", "720p", "480p"] : ["480p"];
@@ -4682,6 +4749,15 @@ async function playItem(id, startAt, opts) {
   UP.reset();
   SK.reset();
   loadMarkers(it);
+}
+
+// 2.7.2: send the login cookie only to this server. A shared title played straight from the other server is a
+// cross-origin request, and that server answers "Access-Control-Allow-Origin: *", which browsers refuse for a
+// credentialed request (the player stuck on "Network error, retrying"). The play ticket in the URL is the credential there.
+function hlsXhrSetup(xhr, url) {
+  let same = true;
+  try { same = new URL(url, location.href).origin === location.origin; } catch (e) { same = true; }
+  xhr.withCredentials = same;
 }
 
 function setStatus(t) {
@@ -4786,7 +4862,70 @@ function hevcOK() {
   const c = clientCaps();
   return (hevcOK.v = !!(c.hevc_mse || c.hevc_el));
 }
-function hiresMode(p) { return hevcOK() ? p + ".hevc" : p; }
+// 2.7.4: HEVC for 2K / 4K only where this device is KNOWN to play it smoothly. An Android WebView (the phone app's
+// in-page player) reports HEVC as supported through MediaSource and MediaCapabilities yet stutters on a 2K fMP4 stream,
+// so there 2K / 4K are H.264 in MPEG-TS (set localStorage hevcWebView=on to try HEVC anyway).
+function isAndroidWebView() {
+  try { return /; wv\)/.test(navigator.userAgent || "") || !!window.MSAndroid; } catch (e) { return false; }
+}
+function isPhoneClass() {
+  try { return !isTvMode() && !usingNativePlayer() && !!(window.matchMedia && matchMedia("(pointer:coarse)").matches); } catch (e) { return false; }
+}
+function hevcSmooth(base) {
+  if (!hevcOK()) return false;
+  try { if (localStorage.getItem("hevcWebView") === "on") return true; } catch (e) {}
+  if (isAndroidWebView() && !usingNativePlayer()) return false;
+  const d = probeDecoders._d;
+  if (!d) return true;                                   // the probe has not finished: keep the old behaviour
+  return (+d.maxHevc || 0) >= (base === "2160p" ? 2160 : 1440);
+}
+function hiresMode(p) { return hevcSmooth(String(p).split(".")[0]) ? p + ".hevc" : p; }
+
+// 2.7.4: light stall telemetry. One small report (Settings > System shows them to admins) after a play that stalled,
+// dropped frames or had slow / failed segments, and never more than one every few seconds.
+const PST = {
+  s: null,
+  reset() { this.s = { t0: Date.now(), stalls: 0, stallMs: 0, waitAt: 0, frags: 0, fragMs: 0, fragMsMax: 0, bytes: 0, errs: {}, mode: null, sentStalls: 0, q0: null }; },
+  waitStart() { if (this.s && !this.s.waitAt) { this.s.waitAt = Date.now(); this.s.stalls++; } },
+  waitEnd() { if (this.s && this.s.waitAt) { this.s.stallMs += Date.now() - this.s.waitAt; this.s.waitAt = 0; } },
+  frag(d) {
+    try {
+      const st = (d && d.frag && d.frag.stats) || (d && d.stats); if (!st || !st.loading) return;
+      const ms = Math.max(0, (st.loading.end || 0) - (st.loading.start || 0));
+      this.s.frags++; this.s.fragMs += ms; this.s.fragMsMax = Math.max(this.s.fragMsMax, ms); this.s.bytes += +(st.total || st.loaded || 0);
+    } catch (e) {}
+  },
+  err(d) { if (this.s && d) { const k = (d.details || "?") + (d.fatal ? "!" : ""); this.s.errs[k] = (this.s.errs[k] || 0) + 1; if (/bufferStalled/i.test(d.details || "")) { /* counted by waiting */ } } },
+  flush(reason) {
+    const s = this.s; if (!s) return;
+    try {
+      this.waitEnd();
+      const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+      const dropped = q ? q.droppedVideoFrames : 0, frames = q ? q.totalVideoFrames : 0;
+      const bd = s.dropBase || { d: 0, f: 0 };
+      const problem = s.stalls > s.sentStalls || Object.keys(s.errs).length || (frames - bd.f > 120 && (dropped - bd.d) * 20 > (frames - bd.f)) || s.fragMsMax > 8000;
+      if (!problem || !P || !P.it || (Date.now() - s.t0) < 3000) return;
+      const pb = P.it.playback || {};
+      let buf = 0; try { const b = video.buffered; if (b.length) buf = Math.max(0, b.end(b.length - 1) - video.currentTime); } catch (e) {}
+      s.sentStalls = s.stalls;
+      const errList = Object.keys(s.errs).map(k => ({ details: k.replace(/!$/, ""), fatal: /!$/.test(k), n: s.errs[k] }));
+      const sentMax = s.fragMsMax;
+      s.errs = {}; s.fragMsMax = 0; s.dropBase = { d: dropped, f: frames };
+      api("/api/playback/report", { method: "POST", body: {
+        item: P.it.id, title: (P.it.title || "") + (P.it.year ? " (" + P.it.year + ")" : ""), mode: P.mode || "", shared: !!(P.it.id < 0),
+        peer: P.it.id < 0 ? (P.it.peer_name || P.it.source_name || "") : "", reason: reason,
+        device: { kind: isTvMode() ? "tv" : isPhoneClass() ? "phone" : "desktop", webview: isAndroidWebView(), ua: (navigator.userAgent || "").replace(/^Mozilla\/5.0 /, ""),
+                  disp: displayLongPx() || 0, dec: decMaxPx() || 0, hevc: /hevc/.test(P.mode || "") || (P.mode === "remux" && pb.remux_codec === "hevc") },
+        play_s: (Date.now() - s.t0) / 1000, stalls: s.stalls, stall_s: s.stallMs / 1000, frags: s.frags,
+        frag_ms_avg: s.frags ? s.fragMs / s.frags : 0, frag_ms_max: sentMax,
+        frag_kbps_avg: s.fragMs ? (s.bytes * 8) / s.fragMs : 0, dropped: dropped, frames: frames, buffer_s: buf,
+        errors: errList
+      } }).catch(() => {});
+    } catch (e) {}
+  }
+};
+PST.reset();
+setInterval(() => { try { if (P && P.mode && P.mode !== "direct" && !video.paused) PST.flush("periodic"); } catch (e) {} }, 60000);
 function hdrNote() {
   const hdr = P && P.it && P.it.playback && P.it.playback.hdr;
   if (!hdr) return "";
@@ -4818,6 +4957,7 @@ function startStream(mode, at) {
   const it = P.it;
   teardownVideo(false);
   P.mode = mode;
+  P.subBase = (mode === "direct") ? 0 : (at || 0);
   P._fragsLoaded = 0;
   P._fragsNeeded = START_SEGS_NEED;
   P._startReady = 0;
@@ -4841,8 +4981,10 @@ function startStream(mode, at) {
     const seg = (it.playback && it.playback.seg) || 2;
     const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
     if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: (xhr) => { xhr.withCredentials = true; } });
+      hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
+      hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));
       hls.on(Hls.Events.ERROR, (ev, data) => {
+        PST.err(data);
         if (data.fatal) {
           if (P && P.mode === "remux") { fallback("remux failed: " + data.details); return; }
           if (P && /^(2160p|1440p)/.test(P.mode)) { const d = data.details; if (!P.downing) { P.downing = true; setTimeout(() => { if (P) { P.downing = false; hiresDown(d); } }, 0); } return; }   // 1.5.3: step down (after hls.js finishes this event)
@@ -4894,12 +5036,14 @@ video.addEventListener("error", () => {
   else if (P && P.mode === "remux" && !hls) fallback("remux failed");
   else if (P) setStatus("Playback error");
 });
+["playing", "seeked"].forEach(ev => video.addEventListener(ev, () => PST.waitEnd()));
 ["playing", "canplay", "loadeddata", "progress"].forEach(ev => video.addEventListener(ev, () => {
   tickLoadProgress();
   if (video.videoWidth > 0) hideWait();
 }));
 video.addEventListener("waiting", () => {
   if (!P || video.seeking) return;
+  if (video.currentTime > 0.2) PST.waitStart();
   if (video.currentTime > 0.2) showWait("");   // mid-play: ring only, no "Buffering…"
   else {
     showWait($("#pl-wait-t") && $("#pl-wait-t").textContent ? $("#pl-wait-t").textContent : "Starting…");
@@ -4940,6 +5084,14 @@ function parseVtt(text) {
 }
 function subCacheKey(id, key) { return id + ":" + key; }
 function cueBox() { return document.getElementById("pl-cues"); }
+// 2.8.1: mid-title HLS reports currentTime from 0, while VTT cues use title time.
+// If the element already reports title time (hls.js startPosition), don't add the base twice.
+function subTime() {
+  const t = (video && video.currentTime) || 0;
+  const base = (P && P.subBase) || 0;
+  if (base > 1 && t >= base - 1) return t;
+  return t + base;
+}
 function paintCues() {
   const el = cueBox(); if (!el) return;
   if (!P || !SUB.key) { el.classList.add("hidden"); el.innerHTML = ""; return; }
@@ -4948,7 +5100,7 @@ function paintCues() {
     el.classList.remove("hidden");
     return;
   }
-  const t = video.currentTime || 0;
+  const t = subTime();
   const on = SUB.cues.filter(c => t >= c.start && t < c.end);
   if (!on.length) { el.classList.add("hidden"); el.innerHTML = ""; return; }
   el.innerHTML = on.map(c => `<span class="cue">${esc(c.text)}</span>`).join("");
@@ -5049,6 +5201,7 @@ video.addEventListener("playing", () => { if (P) { P.played = true; setStatus(mo
 
 function teardownVideo(stopServer) {
   clearStartWatch();
+  try { PST.flush("close"); PST.reset(); } catch (e) {}
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute("src"); $$("track", video).forEach(t => t.remove()); video.load();
   hideWait(true);
@@ -5099,6 +5252,16 @@ function setVideoFit(mode) {
   if (pl) pl.classList.toggle("fit-fill", fill);
   try { localStorage.setItem("pl-videofit", fill ? "fill" : "fit"); } catch (e) {}
   try { BAR.sync(); } catch (e) {}
+}
+
+// 2.7.5: say what a pinch did. A picture whose shape already matches the screen (or one with black bars drawn into the
+// file itself, as on many 4K discs) looks unchanged, which read as "pinch does not work" on one title.
+function pinchSay(mode) {
+  try {
+    const r = video.getBoundingClientRect(), vw = video.videoWidth || 0, vh = video.videoHeight || 0;
+    const same = vw && vh && r.width && r.height && Math.abs((vw / vh) / (r.width / r.height) - 1) < 0.03;
+    toast(same ? "This picture already fills the screen" : mode === "fill" ? "Fill: the picture covers the screen" : "Fit: the whole picture");
+  } catch (e) {}
 }
 
 // ---------------------------------------------------------------- 1.4.11: on-screen controls
@@ -5264,8 +5427,8 @@ const OV = (() => {
     if (!pinch0 || e.touches.length !== 2) return;
     e.preventDefault();
     const scale = pinchDist(e) / pinch0;
-    if (scale > 1.12) { setVideoFit("fill"); pinchedAt = Date.now(); }
-    else if (scale < 0.88) { setVideoFit("fit"); pinchedAt = Date.now(); }
+    if (scale > 1.12) { const was = videoFit(); setVideoFit("fill"); pinchedAt = Date.now(); if (was !== "fill") pinchSay("fill"); }
+    else if (scale < 0.88) { const was = videoFit(); setVideoFit("fit"); pinchedAt = Date.now(); if (was !== "fit") pinchSay("fit"); }
   }, { passive: false });
   tap.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch0 = 0; });
   tap.addEventListener("touchcancel", () => { pinch0 = 0; });
@@ -5528,7 +5691,7 @@ async function loadTrack() {
   if (direct) audio.src = `/api/items/${t.id}/file`;
   else {
     const url = `/api/items/${t.id}/hls/audio/index.m3u8`;
-    if (window.Hls && Hls.isSupported()) { Q.hls = new Hls({ xhrSetup: (x) => { x.withCredentials = true; } }); Q.hls.loadSource(url); Q.hls.attachMedia(audio); }
+    if (window.Hls && Hls.isSupported()) { Q.hls = new Hls({ xhrSetup: hlsXhrSetup }); Q.hls.loadSource(url); Q.hls.attachMedia(audio); }
     else audio.src = url;
   }
   eqResume();

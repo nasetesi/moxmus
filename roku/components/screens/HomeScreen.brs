@@ -26,6 +26,7 @@ sub init()
     if m.backdropB <> invalid then m.backdropB.observeField("loadStatus", "onBackdropStatus")
     m.btnPlay = m.top.FindNode("btnPlay")
     m.playLabel = m.top.FindNode("playLabel")
+    m.playBgRect = m.top.FindNode("playBgRect")
     m.playBg = m.top.FindNode("playBg")
     m.empty = m.top.FindNode("empty")
     m.focusTimer = m.top.FindNode("focusTimer")
@@ -282,9 +283,7 @@ sub updateHero(row as Integer, col as Integer)
     if it = invalid then return
     if m.hero <> invalid then m.hero.visible = true
     title = ItemTitle(it)
-    m.heroTitle.text = title
-    if m.heroTitleShadow1 <> invalid then m.heroTitleShadow1.text = title
-    if m.heroTitleShadow2 <> invalid then m.heroTitleShadow2.text = title
+    fitHeroTitle(title)
     m.heroMeta.text = ItemFacts(it)
     m.heroPlot.text = ItemOverview(it)
     layoutHero()
@@ -298,35 +297,46 @@ sub updateHero(row as Integer, col as Integer)
 end sub
 
 
+' Hero titles wrap onto at most two lines; the sizing ladder lives in
+' FitTitleLabels() so the details page cannot drift away from it.
+sub fitHeroTitle(title as String)
+    ' Two steps, not seven: a title that fits one line keeps the full 119px, and
+    ' ANY title that wraps uses 80px. The old ladder gave each title its own size -
+    ' the three Hobbit films came out 104 / 104 / 92 and Return of the King 80, so a
+    ' shelf of related films looked like four different fonts. 80px holds 50
+    ' characters over two lines here, which covers everything short of an outlier.
+    m.heroTitleH = FitTitleLabels([m.heroTitle, m.heroTitleShadow1, m.heroTitleShadow2], title, 1240, 2, [119, 80, 70, 60, 52])
+end sub
+
+' Everything below the title is FIXED. Only the title moves, growing upward from a
+' constant baseline, so Resume/Play, the facts row and the synopsis never shift as you
+' move along a row - a one-line title and a two-line title put the button in the same
+' place. (It used to flow downward from the title, so the button jumped on every item.)
 sub layoutHero()
-    ' Keep facts, plot and Play under the real title height (1 or 2 lines of 119px).
-    h = 125
-    if m.heroTitle <> invalid
-        r = m.heroTitle.boundingRect()
-        if type(r) = "roAssociativeArray" and AsFloat(r.height) > 40
-            h = Int(AsFloat(r.height) + 0.5)
-        end if
-    end if
-    if h < 90 then h = 125
-    if h > 250 then h = 250
-    y = h + 16
-    if m.heroMeta <> invalid then m.heroMeta.translation = [0, y]
-    y = y + 40 + 14
-    if m.heroPlot <> invalid then m.heroPlot.translation = [0, y]
-    ' Plot is 3 lines / 110px (was 2 / 70) so Play must drop to match.
-    y = y + 110 + 16
-    if m.btnPlay <> invalid then m.btnPlay.translation = [0, y]
+    METAY = 266          ' facts row - fixed
+    GAP = 24             ' space between the title baseline and the facts row
+    h = AsInt(m.heroTitleH)
+    if h < 40 then h = 125
+    if h > METAY - GAP then h = METAY - GAP
+    ty = METAY - GAP - h
+    if ty < 0 then ty = 0
+    if m.heroTitle <> invalid then m.heroTitle.translation = [0, ty]
+    if m.heroTitleShadow1 <> invalid then m.heroTitleShadow1.translation = [0, ty + 2]
+    if m.heroTitleShadow2 <> invalid then m.heroTitleShadow2.translation = [2, ty + 6]
+    if m.heroMeta <> invalid then m.heroMeta.translation = [0, METAY]
+    if m.heroPlot <> invalid then m.heroPlot.translation = [0, 320]
+    ' 464, not 406: the synopsis is 3 lines from y=320 and ends at 430, so the button
+    ' was sitting on its last line. 464 clears it by 34px and still ends 24px above
+    ' the rows (hero-local 544).
+    if m.btnPlay <> invalid then m.btnPlay.translation = [0, 464]
 end sub
 
 sub paintPlayFocus()
     focused = (m.btnPlay <> invalid and m.btnPlay.HasFocus())
-    if m.playBg <> invalid
-        if focused
-            m.playBg.blendColor = "0xFFFFFFFF"
-        else
-            m.playBg.blendColor = "0x5B4A9AFF"
-        end if
-    end if
+    bg = "0xFFFFFFFF"
+    if not focused then bg = "0x5B4A9AFF"
+    if m.playBg <> invalid then m.playBg.blendColor = bg
+    if m.playBgRect <> invalid then m.playBgRect.color = bg
     if m.playLabel <> invalid
         if focused
             m.playLabel.color = "0x0F1115FF"

@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Rational;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -20,10 +21,13 @@ import android.view.GestureDetector;
 import android.view.ScaleGestureDetector;
 import android.view.ViewGroup;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -33,18 +37,22 @@ import android.widget.Toast;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -68,6 +76,7 @@ import java.util.concurrent.Executors;
 public class PlayerActivity extends Activity {
     static final String EXTRA_ITEM = "item_id";
     static final String EXTRA_START = "start";
+    static final String EXTRA_FROM_START = "from_start";
     static final String EXTRA_AUDIO = "audio";
     static final String EXTRA_SUB = "sub";
     static final String EXTRA_ERROR = "error";
@@ -88,8 +97,13 @@ public class PlayerActivity extends Activity {
 
     private long itemId;
     private double startAt;
+    private boolean fromStart;
+    private final CaptionTiming timing = new CaptionTiming();
+    private final StreamClock clock = new StreamClock();   // 2.8.10: title time vs the HLS window
     private int audioIdx;
     private String subKey = "";
+    /** 2.9.4: the current stream was started with &burn=. */
+    private boolean streamBurned;
     private String mode = "";
     private final Set<String> triedModes = new HashSet<>();
     private boolean triedDirect;
@@ -101,19 +115,36 @@ public class PlayerActivity extends Activity {
     private boolean ended;
 
     private PlayerView surface;
-    private View chrome, wait, skipRow, upNext, menu;
-    private TextView title, modeLab, waitText, debugLine, tCur, tEnd, upTitle, upCount, menuTitle;
+    private SubtitleView subtitleView;
+    private int navInsetBottom;
+    private int captionMinBottom;
+    private View chrome, wait, skipRow, upNext, menu, captionsMenu, btnPlay;
+    private TextView title, modeLab, titleMeta, qualityBadge, waitText, debugLine, tCur, tEnd, upTitle, upCount, menuTitle, captionsMenuTitle;
     private SeekBar seek;
     private ImageView trickView;
-    private Button btnPlay, btnBack10, btnFwd10, btnAudio, btnSubs, btnQuality;
+    // Phone 2.8.5 uses ImageButtons for ±10s; television still uses Buttons. Bind as View.
+    private View btnBack10, btnFwd10;
+    private Button btnAudio, btnSubs, btnQuality;
     private Button btnIntro, btnCredits, btnPlayNow, btnCancel;
-    private LinearLayout menuList;
+    private LinearLayout menuList, captionsMenuList;
+    private View transport, skipCueBack, skipCueFwd;
+    private TextView skipCueBackText, skipCueFwdText;
+    private float speed = 1f;
+    private final SkipCue skipCue = new SkipCue();
+    private int insetL, insetT, insetR, insetB;
+    private int chromePadL, chromePadT, chromePadR, chromePadB;
+    /** 0 none, 1 settings sheet, 2 captions picker (so Back returns to the right place). */
+    private int menuKind;
 
     private final Runnable hideChrome = () -> { if (chromeOn && !seeking && !menuOpen()) setChrome(false); };
     private GestureDetector gestures;
     private ScaleGestureDetector pincher;
     private boolean pinchHandled;
     private boolean fillCrop;
+    private int stalls;
+    private long stallStartedAt;
+    private double stallS;
+    private long playStartedAt;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -144,9 +175,14 @@ public class PlayerActivity extends Activity {
             long id = o.getLong("item_id");
             if (id == 0) return "{\"ok\":false,\"detail\":\"no item\"}";
             if (Prefs.serverUrl(c) == null) return "{\"ok\":false,\"detail\":\"no server\"}";
+            double start = o.optDouble("start", 0);
+            // 2.9.2: Play from start sends start=0. Resume already puts the saved time in start.
+            // Default from_start when start is 0 so this works even if the web UI is still on 2.8.1.
+            boolean fromStart = o.optBoolean("from_start", start <= 0);
             Intent i = new Intent(c, PlayerActivity.class)
                 .putExtra(EXTRA_ITEM, id)
-                .putExtra(EXTRA_START, o.optDouble("start", 0))
+                .putExtra(EXTRA_START, start)
+                .putExtra(EXTRA_FROM_START, fromStart)
                 .putExtra(EXTRA_AUDIO, o.optInt("audio", 0))
                 .putExtra(EXTRA_SUB, o.optString("sub", ""));
             if (c instanceof MainActivity) {
@@ -170,6 +206,7 @@ public class PlayerActivity extends Activity {
         caps = Caps.detect(this);
         itemId = getIntent().getLongExtra(EXTRA_ITEM, 0);
         startAt = getIntent().getDoubleExtra(EXTRA_START, 0);
+        fromStart = getIntent().getBooleanExtra(EXTRA_FROM_START, false);
         audioIdx = getIntent().getIntExtra(EXTRA_AUDIO, 0);
         subKey = getIntent().getStringExtra(EXTRA_SUB);
         if (subKey == null) subKey = "";
@@ -178,11 +215,13 @@ public class PlayerActivity extends Activity {
             finish();
             return;
         }
+        timing.setDelayMs(Prefs.subDelayMs(this, itemId));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 26) {
             try { getWindow().setColorMode(ActivityInfo.COLOR_MODE_HDR); } catch (Exception ignored) { }
         }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        applyCutoutAndEdgeToEdge();
         setContentView(R.layout.activity_player);
         bind();
         immersive();
@@ -192,7 +231,54 @@ public class PlayerActivity extends Activity {
 
     private void bind() {
         surface = findViewById(R.id.surface);
+        subtitleView = findViewById(R.id.subtitles);
+        CaptionLooks.apply(subtitleView);
+        captionMinBottom = (int) (16 * getResources().getDisplayMetrics().density);
+        if (surface != null && surface.getSubtitleView() != null)
+            surface.getSubtitleView().setVisibility(View.GONE);
+        View root = findViewById(R.id.root);
+        if (root != null) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                int l = insets.getSystemWindowInsetLeft();
+                int top = insets.getSystemWindowInsetTop();
+                int r = insets.getSystemWindowInsetRight();
+                int bottom = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                    android.view.DisplayCutout cut = insets.getDisplayCutout();
+                    l = Math.max(l, cut.getSafeInsetLeft());
+                    top = Math.max(top, cut.getSafeInsetTop());
+                    r = Math.max(r, cut.getSafeInsetRight());
+                    bottom = Math.max(bottom, cut.getSafeInsetBottom());
+                }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    l = Math.max(l, bars.left);
+                    top = Math.max(top, bars.top);
+                    r = Math.max(r, bars.right);
+                    bottom = Math.max(bottom, bars.bottom);
+                }
+                insetL = l; insetT = top; insetR = r; insetB = bottom;
+                navInsetBottom = bottom;
+                applyChromeInsets();
+                applyCaptionPadding();
+                constrainOpenSheets();
+                return insets;
+            });
+            root.requestApplyInsets();
+        }
         chrome = findViewById(R.id.chrome);
+        if (chrome != null) {
+            chromePadL = chrome.getPaddingLeft();
+            chromePadT = chrome.getPaddingTop();
+            chromePadR = chrome.getPaddingRight();
+            chromePadB = chrome.getPaddingBottom();
+        }
+        transport = findViewById(R.id.transport);
+        skipCueBack = findViewById(R.id.skip_cue_back);
+        skipCueFwd = findViewById(R.id.skip_cue_fwd);
+        skipCueBackText = findViewById(R.id.skip_cue_back_text);
+        skipCueFwdText = findViewById(R.id.skip_cue_fwd_text);
         wait = findViewById(R.id.wait);
         waitText = findViewById(R.id.wait_text);
         debugLine = findViewById(R.id.debug);
@@ -201,6 +287,8 @@ public class PlayerActivity extends Activity {
         menu = findViewById(R.id.menu);
         title = findViewById(R.id.title);
         modeLab = findViewById(R.id.mode);
+        titleMeta = findViewById(R.id.title_meta);
+        qualityBadge = findViewById(R.id.quality_badge);
         tCur = findViewById(R.id.t_cur);
         tEnd = findViewById(R.id.t_end);
         seek = findViewById(R.id.seek);
@@ -219,43 +307,73 @@ public class PlayerActivity extends Activity {
         upCount = findViewById(R.id.upnext_count);
         menuTitle = findViewById(R.id.menu_title);
         menuList = findViewById(R.id.menu_list);
+        captionsMenu = findViewById(R.id.captions_menu);
+        captionsMenuTitle = findViewById(R.id.captions_menu_title);
+        captionsMenuList = findViewById(R.id.captions_menu_list);
 
-        btnPlay.setOnClickListener(v -> togglePlay());
-        btnBack10.setOnClickListener(v -> seekBy(-10_000));
-        btnFwd10.setOnClickListener(v -> seekBy(10_000));
-        btnAudio.setOnClickListener(v -> openAudioMenu());
-        btnSubs.setOnClickListener(v -> openSubMenu());
-        btnQuality.setOnClickListener(v -> openQualityMenu());
-        btnIntro.setOnClickListener(v -> skipIntro());
-        btnCredits.setOnClickListener(v -> skipCredits());
-        btnPlayNow.setOnClickListener(v -> playNext());
-        btnCancel.setOnClickListener(v -> cancelUpNext());
+        if (btnPlay != null) btnPlay.setOnClickListener(v -> togglePlay());
+        if (btnBack10 != null) btnBack10.setOnClickListener(v -> seekBy(SkipControls.LEFT_MS));
+        if (btnFwd10 != null) btnFwd10.setOnClickListener(v -> seekBy(SkipControls.RIGHT_MS));
+        if (btnAudio != null) btnAudio.setOnClickListener(v -> openAudioMenu());
+        if (btnSubs != null) btnSubs.setOnClickListener(v -> openSubMenu());
+        if (btnQuality != null) btnQuality.setOnClickListener(v -> openQualityMenu());
+        if (btnIntro != null) btnIntro.setOnClickListener(v -> skipIntro());
+        if (btnCredits != null) btnCredits.setOnClickListener(v -> skipCredits());
+        if (btnPlayNow != null) btnPlayNow.setOnClickListener(v -> playNext());
+        if (btnCancel != null) btnCancel.setOnClickListener(v -> cancelUpNext());
+        View back = findViewById(R.id.btn_back);
+        if (back != null) back.setOnClickListener(v -> finish());
+        View pip = findViewById(R.id.btn_pip);
+        if (pip != null) pip.setOnClickListener(v -> enterPip(true));
+        View captions = findViewById(R.id.btn_captions);
+        if (captions != null) captions.setOnClickListener(v -> {
+            if (menuKind == MENU_CAPTIONS && menuOpen()) hideMenu();
+            else openCaptionPicker();
+        });
+        View gear = findViewById(R.id.btn_gear);
+        if (gear != null) gear.setOnClickListener(v -> {
+            if (menuKind == MENU_SETTINGS && menuOpen()) hideMenu();
+            else openSettingsMenu();
+        });
+        speed = Prefs.playbackSpeed(this);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (!fromUser || player == null) return;
-                long dur = Math.max(player.getDuration(), 0);
+                long dur = titleDurMs();
                 long pos = dur <= 0 ? 0 : dur * p / 1000;
                 tCur.setText(fmt(pos));
                 showTrick(pos / 1000.0);
             }
-            @Override public void onStartTrackingTouch(SeekBar s) { seeking = true; showChrome(); }
+            @Override public void onStartTrackingTouch(SeekBar s) {
+                seeking = true;
+                setSeekDragging(true);
+                showChrome();
+            }
             @Override public void onStopTrackingTouch(SeekBar s) {
                 seeking = false;
+                setSeekDragging(false);
                 if (player != null) {
-                    long dur = Math.max(player.getDuration(), 0);
-                    player.seekTo(dur <= 0 ? 0 : dur * s.getProgress() / 1000);
+                    long dur = titleDurMs();
+                    seekToTitle(dur <= 0 ? 0 : dur * s.getProgress() / 1000);
                 }
                 trickView.setVisibility(View.GONE);
                 bumpChrome();
             }
         });
-        seek.setOnFocusChangeListener((v, has) -> { if (has) showChrome(); });
+        seek.setOnFocusChangeListener((v, has) -> {
+            if (has) showChrome();
+            setSeekDragging(has || seeking);
+        });
         setChrome(true);
         bindTouch();
         View close = findViewById(R.id.btn_close);
         if (close != null) close.setOnClickListener(v -> finish());
         View fit = findViewById(R.id.btn_fit);
-        if (fit != null) fit.setOnClickListener(v -> toggleFitFill());
+        if (fit != null) fit.setOnClickListener(v -> {
+            String msg = fillCrop ? "Fit" : "Fill";
+            applyFitFill(!fillCrop, msg);
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        });
     }
 
     /** 2.4.4: tap empty video to show/hide controls; double-tap sides seek ±10s; pinch toggles fit/fill. */
@@ -272,10 +390,12 @@ public class PlayerActivity extends Activity {
             }
             @Override public boolean onDoubleTap(MotionEvent e) {
                 if (hitInteractive(e)) return false;
-                int w = surface != null ? surface.getWidth() : 0;
+                int w = surface != null ? surface.getWidth() : findViewById(R.id.root) != null
+                    ? findViewById(R.id.root).getWidth() : 0;
                 int a = NativePlay.doubleTapAction(e.getX(), w);
-                if (a == NativePlay.TAP_BACK) seekBy(-10_000);
-                else if (a == NativePlay.TAP_FWD) seekBy(10_000);
+                if (a == NativePlay.TAP_BACK) seekBy(SkipControls.LEFT_MS, true);
+                else if (a == NativePlay.TAP_FWD) seekBy(SkipControls.RIGHT_MS, true);
+                else if (menuOpen()) hideMenu();
                 else {
                     if (chromeOn) setChrome(false); else showChrome();
                 }
@@ -284,8 +404,10 @@ public class PlayerActivity extends Activity {
         });
         pincher = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public void onScaleEnd(ScaleGestureDetector d) {
-                if (d.getScaleFactor() > 1.08f && !fillCrop) toggleFitFill();
-                else if (d.getScaleFactor() < 0.92f && fillCrop) toggleFitFill();
+                NativePlay.Pinch r = NativePlay.pinch(d.getScaleFactor(), fillCrop, videoAlreadyFills());
+                if (r.message != null)
+                    Toast.makeText(PlayerActivity.this, r.message, Toast.LENGTH_SHORT).show();
+                if (r.apply) applyFitFill(r.fillCrop, r.message);
                 pinchHandled = true;
             }
         });
@@ -300,8 +422,11 @@ public class PlayerActivity extends Activity {
         View v = hit(root, e.getRawX(), e.getRawY());
         while (v != null) {
             int id = v.getId();
-            if (v instanceof Button || v instanceof SeekBar) return true;
-            if (id == R.id.menu || id == R.id.upnext || id == R.id.skip_row) return true;
+            if (v instanceof Button || v instanceof ImageButton || v instanceof SeekBar) return true;
+            if (id == R.id.menu || id == R.id.captions_menu || id == R.id.upnext || id == R.id.skip_row) return true;
+            if (id == R.id.btn_play || id == R.id.btn_captions || id == R.id.btn_gear
+                || id == R.id.btn_pip || id == R.id.btn_back || id == R.id.btn_close
+                || id == R.id.btn_back10 || id == R.id.btn_fwd10 || id == R.id.transport) return true;
             if (!(v.getParent() instanceof View)) break;
             v = (View) v.getParent();
         }
@@ -326,13 +451,55 @@ public class PlayerActivity extends Activity {
     }
 
     private void toggleFitFill() {
-        fillCrop = !fillCrop;
+        applyFitFill(!fillCrop, fillCrop ? "Fit" : "Fill");
+    }
+
+    private void applyFitFill(boolean fill, String message) {
+        if (fill && subBurns() && !PlaybackStart.allowFillWhenBurnedIn()) {
+            fillCrop = false;
+            if (surface != null)
+                surface.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            View fit = findViewById(R.id.btn_fit);
+            if (fit instanceof Button) ((Button) fit).setText("Fill");
+            Toast.makeText(this, PlaybackStart.fillWithBurnInMessage(), Toast.LENGTH_LONG).show();
+            showChrome();
+            applyCaptionPadding();
+            return;
+        }
+        fillCrop = fill;
         if (surface != null)
             surface.setResizeMode(fillCrop ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         View fit = findViewById(R.id.btn_fit);
         if (fit instanceof Button) ((Button) fit).setText(fillCrop ? "Fit" : "Fill");
         showChrome();
+        applyCaptionPadding();
+    }
+
+    private void applyCaptionPadding() {
+        if (subtitleView == null) return;
+        int chromeH = 0;
+        if (chromeOn) {
+            View row = findViewById(R.id.seek);
+            if (row != null) {
+                View parent = row.getParent() instanceof View ? (View) row.getParent() : row;
+                chromeH = parent.getHeight();
+            }
+            if (chromeH <= 0) chromeH = (int) (120 * getResources().getDisplayMetrics().density);
+        }
+        int bottom = PlaybackStart.captionBottomPx(navInsetBottom, chromeH, chromeOn, captionMinBottom);
+        subtitleView.setPadding(subtitleView.getPaddingLeft(), subtitleView.getPaddingTop(),
+            subtitleView.getPaddingRight(), bottom);
+    }
+
+    private boolean videoAlreadyFills() {
+        if (player == null || surface == null) return false;
+        try {
+            androidx.media3.common.VideoSize v = player.getVideoSize();
+            return NativePlay.alreadyFills(v.width, v.height, surface.getWidth(), surface.getHeight());
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void buildPlayer() {
@@ -347,10 +514,16 @@ public class PlayerActivity extends Activity {
             .setDefaultRequestProperties(headers);
         DefaultRenderersFactory rf = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
         tracks = new DefaultTrackSelector(this);
+        // 2.9.1: don't auto-select a sidecar with no language (the Joker YTS file was shown by default).
+        tracks.setParameters(tracks.buildUponParameters().setSelectUndeterminedTextLanguage(false));
+        DefaultLoadControl load = new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(5_000, 30_000, 2_000, 5_000)
+            .build();
         player = new ExoPlayer.Builder(this)
             .setRenderersFactory(rf)
             .setTrackSelector(tracks)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+            .setLoadControl(load)
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(new VttClockDataSource.Factory(http, clock, timing)))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build();
@@ -362,9 +535,19 @@ public class PlayerActivity extends Activity {
         surface.setPlayer(player);
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int st) {
+                if (st == Player.STATE_BUFFERING && player.getCurrentPosition() > 500) {
+                    stalls++;
+                    if (stallStartedAt == 0) stallStartedAt = System.currentTimeMillis();
+                }
                 if (st == Player.STATE_READY) {
-                    wait.setVisibility(View.GONE);
-                    if (startAt > 1 && Math.abs(player.getCurrentPosition() / 1000.0 - startAt) > 2)
+                    setWait(false, null);
+                    if (playStartedAt == 0) playStartedAt = System.currentTimeMillis();
+                    if (stallStartedAt > 0) {
+                        stallS += Math.max(0, (System.currentTimeMillis() - stallStartedAt) / 1000.0);
+                        stallStartedAt = 0;
+                    }
+                    clock.calibrate(itemDurMs(), player.getDuration() > 0 ? player.getDuration() : 0);
+                    if (PlaybackStart.shouldSeekOnReady(!"direct".equals(mode), startAt, player.getCurrentPosition() / 1000.0))
                         player.seekTo((long) (startAt * 1000));
                     startAt = 0;
                 }
@@ -374,6 +557,13 @@ public class PlayerActivity extends Activity {
             @Override public void onIsPlayingChanged(boolean n) { syncChrome(); bumpChrome(); }
             @Override public void onPlayerError(PlaybackException e) {
                 main.post(() -> onPlayError(e));
+            }
+            @Override public void onCues(CueGroup cueGroup) {
+                // 2.9.3: once Off is selected, drop leftover cues. Media3 may not send an empty
+                // CueGroup when the text renderer is disabled, which left the last line on screen.
+                if (subtitleView == null) return;
+                if (subKey == null || subKey.isEmpty()) subtitleView.setCues(java.util.Collections.emptyList());
+                else subtitleView.setCues(cueGroup != null ? cueGroup.cues : null);
             }
         });
     }
@@ -386,10 +576,7 @@ public class PlayerActivity extends Activity {
             try { me = api.getJson("/api/me"); } catch (Exception e) { me = new JSONObject(); }
             autoSkipIntro = me.optBoolean("auto_skip_intro", false);
             autoSkipCredits = me.optBoolean("auto_skip_credits", false);
-            if (startAt <= 0) {
-                double pos = item.optDouble("position", 0);
-                if (pos > 30) startAt = pos;
-            }
+            startAt = PlaybackStart.resolveStart(fromStart, startAt, item.optDouble("position", 0));
             try {
                 trick = api.getJson("/api/items/" + itemId + "/trickplay");
                 if (trick != null && "ready".equals(trick.optString("status")) || "partial".equals(trick.optString("status")))
@@ -410,14 +597,12 @@ public class PlayerActivity extends Activity {
 
     private void applyTitle() {
         if (item == null) return;
-        String t;
-        if ("episode".equals(item.optString("kind"))) {
-            t = item.optString("show") + " · S" + item.optInt("season") + "E" + item.optInt("episode") + " · " + item.optString("title");
-        } else {
-            t = item.optString("title");
-            if (item.optInt("year") > 0) t += " (" + item.optInt("year") + ")";
+        if (title != null) title.setText(PlayerChrome.displayTitle(item));
+        if (titleMeta != null) {
+            String meta = PlayerChrome.metaLine(item.optInt("year"), item.optDouble("duration", 0));
+            titleMeta.setText(meta);
+            titleMeta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
         }
-        title.setText(t);
     }
 
     private JSONObject pb() { return item == null ? new JSONObject() : item.optJSONObject("playback"); }
@@ -446,7 +631,7 @@ public class PlayerActivity extends Activity {
     private String firstTranscode(JSONObject p) {
         JSONArray hi = p.optJSONArray("hires");
         if (hi != null && hi.length() > 0) {
-            String h = hi.optString(0);
+            String h = PlayFallback.preferredHires(hi, caps.optBoolean("soft", false));
             return caps.optBoolean("hevc") ? h + ".hevc" : h;
         }
         JSONArray pr = p.optJSONArray("profiles");
@@ -456,33 +641,45 @@ public class PlayerActivity extends Activity {
 
     private void startStream(String m, double at) {
         if (player == null || item == null) return;
+        if (!QualityMenu.validMode(m)) m = pickMode(false);   // 2.8.9: never build a stream URL from a null or odd mode
         mode = m;
         if (m != null) triedModes.add(m);
         ended = false;
         shownUpNext = false;
         long seekMs = (long) Math.max(0, at * 1000);
-        wait.setVisibility(View.VISIBLE);
-        waitText.setText(label(m));
-        modeLab.setText(label(m));
+        setWait(true, label(m));
+        if (modeLab != null) modeLab.setText(label(m));
+        applyQualityBadge(m);
+        if (player != null) player.setPlaybackParameters(new PlaybackParameters(speed));
         List<MediaItem.SubtitleConfiguration> subs = textSubs();
         MediaItem.Builder b = new MediaItem.Builder();
         if ("direct".equals(m)) {
+            clock.startDirect();
             triedDirect = true;
+            streamBurned = false;
             b.setUri(api.base + "/api/items/" + itemId + "/file");
         } else {
             int seg = pb() != null ? pb().optInt("seg", 2) : 2;
-            int startSeg = seg > 0 ? (int) Math.floor(at / seg) : 0;
+            int startSeg = PlaybackStart.startSegment(at, seg);
+            clock.startHls(at, seg);
             String burn = "";
-            if (subBurns()) {
-                try { burn = "&burn=" + Integer.parseInt(subKey.replaceAll("[^0-9]", "")); } catch (Exception ignored) { }
-            }
+            int burnIdx = subBurns() ? CaptionSwitch.burnIndex(subKey) : 0;
+            if (burnIdx > 0) burn = "&burn=" + burnIdx;
+            streamBurned = burnIdx > 0;
             String url = api.base + "/api/items/" + itemId + "/hls/" + m + "/index.m3u8?audio=" + audioIdx
-                + "&" + Caps.asQuery(caps) + "&player=" + Uri.encode("native-" + BuildConfigInfo.VERSION)
-                + "&start=" + startSeg + burn;
+                + "&" + Caps.asQuery(caps) + "&player=" + Uri.encode(PlaybackStart.playerToken(BuildConfigInfo.VERSION, fromStart))
+                + PlaybackStart.hlsStartQuery(startSeg, fromStart) + burn;
             b.setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8);
         }
         if (!subs.isEmpty()) b.setSubtitleConfigurations(subs);
+        // 2.9.3: release the current decoder before opening a new item. Replacing a mid-title
+        // 4K direct-play stream in place (the old captions-Off path) crashed the phone player.
+        if (player.getMediaItemCount() > 0) {
+            player.stop();
+            player.clearMediaItems();
+        }
         player.setMediaItem(b.build());
+        applyTextTrack();
         player.prepare();
         if (seekMs > 1000 && "direct".equals(m)) player.seekTo(seekMs);
         player.play();
@@ -491,6 +688,9 @@ public class PlayerActivity extends Activity {
 
     private List<MediaItem.SubtitleConfiguration> textSubs() {
         List<MediaItem.SubtitleConfiguration> out = new ArrayList<>();
+        // 2.9.3: when captions are Off, do not attach any sidecar. A MediaItem that still
+        // listed every VTT let ExoPlayer auto-select one, so Off was ticked and the cues stayed.
+        if (subKey == null || subKey.isEmpty()) return out;
         JSONObject p = pb();
         if (p == null) return out;
         JSONArray subs = p.optJSONArray("subtitles");
@@ -500,7 +700,7 @@ public class PlayerActivity extends Activity {
             if (s.optBoolean("burn") || "image".equals(s.optString("kind"))) continue;
             String key = s.optString("key");
             MediaItem.SubtitleConfiguration.Builder sb = new MediaItem.SubtitleConfiguration.Builder(
-                Uri.parse(api.base + "/api/items/" + itemId + "/subs/" + key + ".vtt"))
+                Uri.parse(api.base + "/api/items/" + itemId + "/subs/" + key + ".vtt?t=" + timing.shiftMs(clock.baseMs())))
                 .setMimeType(MimeTypes.TEXT_VTT)
                 .setLanguage(s.isNull("lang") ? null : s.optString("lang"))
                 .setLabel(s.optString("label", key));
@@ -538,46 +738,76 @@ public class PlayerActivity extends Activity {
         String next = PlayFallback.nextMode(mode, pb(), caps, triedModes);
         if (next != null && !PlayFallback.WEB.equals(next)) {
             Toast.makeText(this, "Switching to " + label(next) + " \u00b7 " + detail, Toast.LENGTH_SHORT).show();
-            startAt = player != null ? Math.max(startAt, player.getCurrentPosition() / 1000.0) : startAt;
+            startAt = titleNowS();
             startStream(next, startAt);
             return;
         }
         // 2.4.3: after HEVC and H.264 fail, hand the title back to the in-page player.
+        handBackToWeb(detail, true);
+    }
+
+    /** Finish this activity and let MainActivity resume the title in the in-page player. */
+    private void handBackToWeb(String detail, boolean reportError) {
+        if (reportError) sendPlayReport(detail, true);
+        String msg = (detail == null || detail.isEmpty())
+            ? "Opening the in-page player"
+            : "Opening the in-page player \u00b7 " + detail;
         Intent data = new Intent()
             .putExtra(EXTRA_ITEM, itemId)
-            .putExtra(EXTRA_START, player != null ? Math.max(startAt, player.getCurrentPosition() / 1000.0) : startAt)
+            .putExtra(EXTRA_START, titleNowS())
             .putExtra(EXTRA_AUDIO, audioIdx)
             .putExtra(EXTRA_SUB, subKey == null ? "" : subKey)
-            .putExtra(EXTRA_ERROR, detail)
+            .putExtra(EXTRA_ERROR, reportError && detail != null ? detail : "")
             .putExtra(EXTRA_FALLBACK, PlayFallback.WEB);
         setResult(RESULT_OK, data);
-        Toast.makeText(this, "Opening the in-page player \u00b7 " + detail, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         finish();
     }
 
+    /** 2.9.1: only enable text captions when the user (or the intent) chose a track.
+     *  2.9.3: also prefer that track's language so a text-to-text switch can stay in place,
+     *  and clear the custom SubtitleView so the last cue does not stay on screen. */
+    private void applyTextTrack() {
+        boolean off = subKey == null || subKey.isEmpty();
+        if (tracks != null) {
+            DefaultTrackSelector.Parameters.Builder b = tracks.buildUponParameters()
+                .setRendererDisabled(C.TRACK_TYPE_TEXT, off)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off)
+                .setSelectUndeterminedTextLanguage(false);
+            String lang = CaptionSwitch.langOf(pb(), subKey);
+            if (!off && lang != null && !lang.isEmpty()) b.setPreferredTextLanguage(lang);
+            tracks.setParameters(b);
+        }
+        if (off && subtitleView != null) subtitleView.setCues(java.util.Collections.emptyList());
+    }
+
     private String label(String m) {
-        if ("direct".equals(m)) return "Direct play";
-        if ("remux".equals(m)) return "Remux (original video)";
-        if (m != null && m.contains("2160")) return "Transcode 4K" + (m.contains("hevc") ? " HEVC" : "");
-        if (m != null && m.contains("1440")) return "Transcode 2K" + (m.contains("hevc") ? " HEVC" : "");
-        return "Transcode " + (m == null ? "" : m.replace(".hevc", " HEVC"));
+        return QualityMenu.label(m);
     }
 
     // ---- chrome / remote ----
-    private boolean menuOpen() { return menu.getVisibility() == View.VISIBLE; }
+    private boolean menuOpen() {
+        return (menu != null && menu.getVisibility() == View.VISIBLE)
+            || (captionsMenu != null && captionsMenu.getVisibility() == View.VISIBLE);
+    }
 
     private void setChrome(boolean on) {
         chromeOn = on;
-        chrome.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        if (chrome != null) chrome.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+        applyPlayButtonVisibility();
+        applySkipPadding();
+        applyCaptionPadding();
         if (on) {
-            if (!btnPlay.isFocused() && !seek.isFocused() && !menuOpen()
-                && btnIntro.getVisibility() != View.VISIBLE && btnCredits.getVisibility() != View.VISIBLE
-                && upNext.getVisibility() != View.VISIBLE)
+            boolean introOn = btnIntro != null && btnIntro.getVisibility() == View.VISIBLE;
+            boolean creditsOn = btnCredits != null && btnCredits.getVisibility() == View.VISIBLE;
+            boolean nextOn = upNext != null && upNext.getVisibility() == View.VISIBLE;
+            if (btnPlay != null && !btnPlay.isFocused() && (seek == null || !seek.isFocused()) && !menuOpen()
+                && !introOn && !creditsOn && !nextOn)
                 btnPlay.requestFocus();
             bumpChrome();
         } else {
             main.removeCallbacks(hideChrome);
-            trickView.setVisibility(View.GONE);
+            if (trickView != null) trickView.setVisibility(View.GONE);
         }
     }
 
@@ -588,6 +818,28 @@ public class PlayerActivity extends Activity {
             main.postDelayed(hideChrome, 4000);
     }
 
+    // ---- 2.8.10: title time (the whole movie's timeline) vs the player's window ----
+
+    private long itemDurMs() { return item == null ? 0 : (long) (item.optDouble("duration", 0) * 1000); }
+
+    private long titleDurMs() {
+        long w = player == null ? 0 : player.getDuration();
+        return clock.durMs(itemDurMs(), w > 0 ? w : 0);
+    }
+
+    /** Where the viewer is in the title, in seconds; a start that has not been applied yet still counts. */
+    private double titleNowS() {
+        double now = player == null ? 0 : clock.absMs(player.getCurrentPosition()) / 1000.0;
+        return Math.max(startAt, now);
+    }
+
+    /** Seek to a title time; before this stream's first segment that means a new stream starting there. */
+    private void seekToTitle(long ms) {
+        if (player == null) return;
+        if (clock.needsRestart(ms)) { startAt = ms / 1000.0; startStream(mode, startAt); return; }
+        player.seekTo(clock.toPlayerMs(ms));
+    }
+
     private void togglePlay() {
         if (player == null) return;
         if (player.isPlaying()) player.pause(); else player.play();
@@ -595,28 +847,36 @@ public class PlayerActivity extends Activity {
         syncChrome();
     }
 
-    private void seekBy(long ms) {
+    private void seekBy(long ms) { seekBy(ms, false); }
+
+    private void seekBy(long ms, boolean fromDoubleTap) {
         if (player == null) return;
-        long pos = Math.max(0, player.getCurrentPosition() + ms);
-        long dur = player.getDuration();
+        long pos = Math.max(0, clock.absMs(player.getCurrentPosition()) + ms);
+        long dur = titleDurMs();
         if (dur > 0) pos = Math.min(pos, dur);
-        player.seekTo(pos);
+        seekToTitle(pos);
+        int dir = ms < 0 ? -1 : 1;
+        showSkipCue(dir, skipCue.accumulate(dir, SystemClock.uptimeMillis()));
+        if (fromDoubleTap) {
+            if (trickView != null) trickView.setVisibility(View.GONE);
+            return;
+        }
         showTrick(pos / 1000.0);
         showChrome();
-        main.postDelayed(() -> trickView.setVisibility(View.GONE), 800);
+        if (trickView != null) main.postDelayed(() -> trickView.setVisibility(View.GONE), 800);
     }
 
     private void syncChrome() {
         if (player == null) return;
-        long pos = Math.max(0, player.getCurrentPosition());
-        long dur = player.getDuration();
+        long pos = clock.absMs(player.getCurrentPosition());
+        long dur = titleDurMs();
         if (!seeking && dur > 0) {
-            seek.setProgress((int) (pos * 1000 / dur));
-            tEnd.setText(fmt(dur));
+            seek.setProgress((int) Math.min(1000, pos * 1000 / dur));
         }
-        tCur.setText(fmt(pos));
-        btnPlay.setText(player.isPlaying() ? "Pause" : "Play");
-        updateSkip(pos / 1000.0, dur > 0 ? dur / 1000.0 : item != null ? item.optDouble("duration", 0) : 0);
+        if (tEnd != null) tEnd.setText(PlayerChrome.remaining(pos, dur));
+        if (tCur != null) tCur.setText(PlayerChrome.fmt(pos));
+        applyPlayIcon(player.isPlaying());
+        updateSkip(pos / 1000.0, dur > 0 ? dur / 1000.0 : 0);
     }
 
     private void updateSkip(double pos, double dur) {
@@ -639,7 +899,7 @@ public class PlayerActivity extends Activity {
         skippedIntro = true;
         btnIntro.setVisibility(View.GONE);
         double i1 = markers == null ? 0 : markers.optDouble("intro_end", 0);
-        if (player != null && i1 > 0) player.seekTo((long) (i1 * 1000));
+        if (player != null && i1 > 0) seekToTitle((long) (i1 * 1000));
     }
 
     private void skipCredits() {
@@ -687,16 +947,114 @@ public class PlayerActivity extends Activity {
         itemId = n.optLong("id");
         startAt = 0; audioIdx = 0; subKey = ""; skippedIntro = false; shownUpNext = false; cancelledUpNext = false;
         upNext.setVisibility(View.GONE);
-        wait.setVisibility(View.VISIBLE);
-        waitText.setText("Starting next episode…");
+        setWait(true, "Starting next episode…");
         IO.execute(this::loadAndPlay);
     }
 
     // ---- menus ----
+    private static final int MENU_SETTINGS = 1;
+    private static final int MENU_CAPTIONS = 2;
+    private static final int ROW_BACK = -2;
+    private static final int ROW_DELAY = -3;
+    private static final int ROW_TIMING = -4;
+    private static final int ROW_SYNC = -5;
+
+    private void openCaptionPicker() {
+        menuKind = MENU_CAPTIONS;
+        openSubMenu();
+    }
+
+    private void openSettingsMenu() {
+        menuKind = MENU_SETTINGS;
+        List<Row> rows = new ArrayList<>();
+        rows.add(new Row("Audio", 0, false));
+        rows.add(new Row("Subtitles", 1, false));
+        rows.add(new Row("Speed  ·  " + PlayerChrome.speedLabel(speed), 2, false));
+        rows.add(new Row(fillCrop ? "Fit" : "Fill", 3, false));
+        String badge = PlayerChrome.qualityBadge(mode);
+        rows.add(new Row(badge.isEmpty() ? "Quality" : "Quality  ·  " + badge, 4, false));
+        if (TvRemote.showWebPlayerRow(isTelevision()))
+            rows.add(new Row("Use web player  ·  " + (Prefs.useWebPlayer(this) ? "On" : "Off"), 5, false));
+        showMenu("Settings", rows, r -> {
+            if (r.value == 0) openAudioMenu();
+            else if (r.value == 1) openSubMenu();
+            else if (r.value == 2) openSpeedMenu();
+            else if (r.value == 3) { hideMenu(); toggleFitFill(); }
+            else if (r.value == 4) openQualityMenu();
+            else if (r.value == 5) toggleWebPlayer();
+        });
+    }
+
+    private void openSpeedMenu() {
+        menuKind = MENU_SETTINGS;
+        List<Row> rows = withBack();
+        for (float s : PlayerChrome.SPEEDS) {
+            final float fs = s;
+            rows.add(new Row(PlayerChrome.speedLabel(s), 0, Math.abs(s - speed) < 0.001f, Float.toString(fs)));
+        }
+        showMenu("Speed", rows, r -> {
+            if (r.value == ROW_BACK) { openSettingsMenu(); return; }
+            applySpeed(Float.parseFloat(r.key));
+            hideMenu();
+        });
+    }
+
+    private void applySpeed(float s) {
+        speed = PlayerChrome.sanitizeSpeed(s);
+        Prefs.setPlaybackSpeed(this, speed);
+        if (player != null) player.setPlaybackParameters(new PlaybackParameters(speed));
+    }
+
+    private void toggleWebPlayer() {
+        boolean on = !Prefs.useWebPlayer(this);
+        Prefs.setUseWebPlayer(this, on);
+        if (on) {
+            hideMenu();
+            handBackToWeb("Using the in-page player", false);
+        } else {
+            openSettingsMenu();
+        }
+    }
+
+    private List<Row> withBack() {
+        List<Row> rows = new ArrayList<>();
+        if (menuKind == MENU_SETTINGS) rows.add(new Row("\u2190  Settings", ROW_BACK, false));
+        return rows;
+    }
+
+    private void alignSidecar() {
+        if (subKey == null || subKey.isEmpty()) return;
+        setWait(true, "Aligning captions…");
+        final String key = subKey;
+        IO.execute(() -> {
+            try {
+                JSONObject r = api.postJson("/api/items/" + itemId + "/subs/" + key + "/sync", new JSONObject(), 120_000);
+                long off = r != null ? r.optLong("offset_ms", 0) : 0;
+                main.post(() -> {
+                    setWait(false, null);
+                    if (r != null && r.optBoolean("ok")) {
+                        Toast.makeText(this, off == 0
+                            ? "These captions already line up"
+                            : ("Aligned by " + CaptionTiming.label(off)), Toast.LENGTH_LONG).show();
+                        startAt = titleNowS();
+                        startStream(mode, startAt);
+                    } else {
+                        Toast.makeText(this, "Couldn't align these captions automatically. Try the timing buttons.", Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    setWait(false, null);
+                    Toast.makeText(this, "Couldn't align these captions automatically. Try the timing buttons.", Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
     private void openAudioMenu() {
         JSONObject p = pb();
         JSONArray a = p == null ? null : p.optJSONArray("audio_streams");
-        List<Row> rows = new ArrayList<>();
+        List<Row> rows = withBack();
         if (a == null || a.length() == 0) rows.add(new Row("Default", 0, audioIdx == 0));
         for (int i = 0; a != null && i < a.length(); i++) {
             JSONObject s = a.optJSONObject(i);
@@ -706,9 +1064,10 @@ public class PlayerActivity extends Activity {
             rows.add(new Row(lab, idx, idx == audioIdx));
         }
         showMenu("Audio", rows, r -> {
+            if (r.value == ROW_BACK) { openSettingsMenu(); return; }
             audioIdx = r.value;
             hideMenu();
-            startAt = player == null ? startAt : player.getCurrentPosition() / 1000.0;
+            startAt = titleNowS();
             // Direct play of a file uses the first audio unless we restart as remux/HLS to pick a track.
             String m = "direct".equals(mode) && audioIdx != 0 && pb() != null && (pb().optBoolean("remux") || true)
                 ? (pb().optBoolean("remux") ? "remux" : firstTranscode(pb())) : mode;
@@ -717,50 +1076,83 @@ public class PlayerActivity extends Activity {
     }
 
     private void openSubMenu() {
+        // Use the captions sheet (not the Settings sheet) so the list is on-screen and
+        // focusable on television. Keep a Back row when this opened from Settings.
+        boolean fromSettings = menuKind == MENU_SETTINGS;
+        menuKind = MENU_CAPTIONS;
         JSONObject p = pb();
         JSONArray s = p == null ? null : p.optJSONArray("subtitles");
         List<Row> rows = new ArrayList<>();
+        if (fromSettings) rows.add(new Row("\u2190  Settings", ROW_BACK, false));
         rows.add(new Row("Off", -1, subKey.isEmpty()));
         for (int i = 0; s != null && i < s.length(); i++) {
             JSONObject t = s.optJSONObject(i);
+            if (t == null) continue;
             String lab = t.optString("label");
+            if (t.optBoolean("preferred") && t.optBoolean("burn") == false && !"image".equals(t.optString("kind")))
+                lab += " · recommended";
             if (t.optBoolean("burn") || "image".equals(t.optString("kind"))) lab += " · burned in";
+            if (t.optInt("sync_offset_ms", 0) != 0) lab += " · aligned";
             final String key = t.optString("key");
-            rows.add(new Row(lab, i, key.equals(subKey)) { { this.key = key; } });
+            rows.add(new Row(lab, i, key.equals(subKey), key));
+        }
+        boolean textOn = !subKey.isEmpty() && !subBurns();
+        if (textOn) {
+            rows.add(new Row(timing.delayMs() == 0 ? "Timing  0.0 s" : "Reset timing  (" + CaptionTiming.label(timing.delayMs()) + ")", ROW_TIMING, false, "timing"));
+            rows.add(new Row("−1 s", ROW_DELAY, false, String.valueOf(-CaptionTiming.STEP_COARSE_MS)));
+            rows.add(new Row("−0.1 s", ROW_DELAY, false, String.valueOf(-CaptionTiming.STEP_FINE_MS)));
+            rows.add(new Row("+0.1 s", ROW_DELAY, false, String.valueOf(CaptionTiming.STEP_FINE_MS)));
+            rows.add(new Row("+1 s", ROW_DELAY, false, String.valueOf(CaptionTiming.STEP_COARSE_MS)));
+            rows.add(new Row("Align to the soundtrack", ROW_SYNC, false, "sync"));
         }
         showMenu("Subtitles", rows, r -> {
-            subKey = r.key == null ? "" : r.key;
+            if (r.value == ROW_BACK) { openSettingsMenu(); return; }
+            if (r.value == ROW_DELAY) {
+                long d = 0;
+                try { d = Long.parseLong(r.key); } catch (Exception ignored) { }
+                Prefs.setSubDelayMs(this, itemId, timing.bump(d));
+                startAt = titleNowS();
+                startStream(mode, startAt);
+                openSubMenu();
+                return;
+            }
+            if (r.value == ROW_TIMING) {
+                Prefs.setSubDelayMs(this, itemId, 0);
+                timing.setDelayMs(0);
+                startAt = titleNowS();
+                startStream(mode, startAt);
+                openSubMenu();
+                return;
+            }
+            if (r.value == ROW_SYNC) {
+                hideMenu();
+                alignSidecar();
+                return;
+            }
+            // 2.9.3: Off / text-to-text stay on the current video. Only image/PGS burn changes restart.
+            CaptionSwitch.Decision d = CaptionSwitch.decide(subKey, r.key, mode, pb(), firstTranscode(pb()), streamBurned);
+            subKey = d.subKey;
             hideMenu();
-            startAt = player == null ? startAt : player.getCurrentPosition() / 1000.0;
-            boolean burn = subBurns();
-            String m = burn ? firstTranscode(pb()) : mode;
-            if (!burn && "direct".equals(mode)) { startStream(mode, startAt); return; }
-            startStream(m, startAt);
+            if (d.action == CaptionSwitch.Action.APPLY_TEXT) {
+                applyTextTrack();
+                return;
+            }
+            if (d.action == CaptionSwitch.Action.RESTART) {
+                startAt = titleNowS();
+                startStream(d.mode, startAt);
+            }
         });
     }
 
     private void openQualityMenu() {
         JSONObject p = pb();
-        List<Row> rows = new ArrayList<>();
+        List<Row> rows = withBack();
         int i = 0;
-        if (p != null && (p.optBoolean("direct") || p.optBoolean("direct_maybe")))
-            rows.add(new Row("Original (direct play)", i++, "direct".equals(mode)) { { this.key = "direct"; } });
-        if (p != null && p.optBoolean("remux"))
-            rows.add(new Row("Original (remux)", i++, "remux".equals(mode)) { { this.key = "remux"; } });
-        JSONArray hi = p == null ? null : p.optJSONArray("hires");
-        for (int n = 0; hi != null && n < hi.length(); n++) {
-            String h = hi.optString(n);
-            String key = caps.optBoolean("hevc") ? h + ".hevc" : h;
-            rows.add(new Row(label(key), i++, key.equals(mode)) { { this.key = key; } });
-        }
-        JSONArray pr = p == null ? null : p.optJSONArray("profiles");
-        for (int n = 0; pr != null && n < pr.length(); n++) {
-            String key = pr.optString(n);
-            rows.add(new Row(label(key), i++, key.equals(mode)) { { this.key = key; } });
-        }
+        for (QualityMenu.Entry e : QualityMenu.entries(p, caps, mode)) rows.add(new Row(e.label, i++, e.selected, e.key));
         showMenu("Quality", rows, r -> {
+            if (r.value == ROW_BACK) { openSettingsMenu(); return; }
             hideMenu();
-            startAt = player == null ? startAt : player.getCurrentPosition() / 1000.0;
+            startAt = titleNowS();
             startStream(r.key, startAt);
         });
     }
@@ -768,14 +1160,23 @@ public class PlayerActivity extends Activity {
     private static class Row {
         final String label; final int value; final boolean selected; String key;
         Row(String l, int v, boolean s) { label = l; value = v; selected = s; }
+        /** 2.8.9: the key goes in through a constructor. An anonymous subclass initializer {@code this.key = key} read the inherited field, not the local. */
+        Row(String l, int v, boolean s, String k) { this(l, v, s); key = k; }
     }
     private interface Pick { void onPick(Row r); }
 
     private void showMenu(String heading, List<Row> rows, Pick pick) {
-        menuTitle.setText(heading);
-        menuList.removeAllViews();
-        menu.setVisibility(View.VISIBLE);
+        View sheet = (menuKind == MENU_CAPTIONS && captionsMenu != null) ? captionsMenu : menu;
+        TextView headingView = (sheet == captionsMenu) ? captionsMenuTitle : menuTitle;
+        LinearLayout list = (sheet == captionsMenu) ? captionsMenuList : menuList;
+        if (sheet == null || list == null) return;
+        if (menu != null && sheet != menu) menu.setVisibility(View.GONE);
+        if (captionsMenu != null && sheet != captionsMenu) captionsMenu.setVisibility(View.GONE);
+        if (headingView != null) headingView.setText(heading);
+        list.removeAllViews();
+        sheet.setVisibility(View.VISIBLE);
         showChrome();
+        sheet.post(this::constrainOpenSheets);
         Button first = null, sel = null;
         for (Row r : rows) {
             Button b = new Button(this);
@@ -784,21 +1185,37 @@ public class PlayerActivity extends Activity {
             b.setTextColor(Color.WHITE);
             b.setBackgroundResource(R.drawable.player_chip);
             b.setFocusable(true);
-            b.setPadding(24, 18, 24, 18);
+            if (isTelevision()) {
+                b.setTextSize(18);
+                b.setPadding(32, 24, 32, 24);
+            } else {
+                b.setPadding(24, 18, 24, 18);
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.topMargin = 8;
             b.setLayoutParams(lp);
             final Row rr = r;
             b.setOnClickListener(v -> pick.onPick(rr));
-            menuList.addView(b);
+            list.addView(b);
             if (first == null) first = b;
             if (r.selected) sel = b;
         }
         Button focus = sel != null ? sel : first;
-        if (focus != null) focus.requestFocus();
+        // 2.9.5: on television, requestFocus before the sheet is laid out often fails, so
+        // DPAD_CENTER never fires onClick and captions / quality rows appear to do nothing.
+        if (focus != null) {
+            focus.requestFocus();
+            final Button f = focus;
+            sheet.post(f::requestFocus);
+        }
     }
 
-    private void hideMenu() { menu.setVisibility(View.GONE); bumpChrome(); }
+    private void hideMenu() {
+        if (menu != null) menu.setVisibility(View.GONE);
+        if (captionsMenu != null) captionsMenu.setVisibility(View.GONE);
+        menuKind = 0;
+        bumpChrome();
+    }
 
     // ---- trickplay ----
     private void prefetchSheets() {
@@ -847,13 +1264,38 @@ public class PlayerActivity extends Activity {
     }
 
     // ---- progress / keys / lifecycle ----
+    private void sendPlayReport(String detail, boolean fatal) {
+        final JSONObject body = PlayReport.build(
+            itemId,
+            item == null ? "" : item.optString("title"),
+            mode,
+            itemId < 0 || (item != null && item.optBoolean("is_remote")),
+            fatal ? "fatal" : "stall",
+            ((getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) ? "tv" : "phone",
+            false,
+            "Movinite-Android/" + BuildConfigInfo.VERSION,
+            caps == null ? 0 : caps.optInt("disp", caps.optInt("maxw", 0)),
+            caps == null ? 0 : Math.max(caps.optInt("maxHevc", 0), caps.optInt("maxH264", 0)),
+            caps != null && caps.optBoolean("hevc"),
+            playStartedAt == 0 ? 0 : Math.max(0, (System.currentTimeMillis() - playStartedAt) / 1000.0),
+            stalls,
+            stallS,
+            fatal ? PlayReport.fatalError(detail) : null);
+        IO.execute(() -> {
+            try { api.postJson(PlayReport.PATH, body); } catch (Exception ignored) { }
+        });
+    }
+
     private void saveProgress(boolean forceEnded) {
         if (player == null || itemId == 0) return;
-        long d = player.getDuration();
-        long p = player.getCurrentPosition();
-        if (d <= 0 && !forceEnded) return;
+        long w = player.getDuration();
+        if (w <= 0 && !forceEnded) return;
+        final long d = titleDurMs();
+        final long p = clock.absMs(player.getCurrentPosition());
         final boolean endedNow = forceEnded || ended;
-        final double pos = p / 1000.0, dur = d > 0 ? d / 1000.0 : item != null ? item.optDouble("duration", 0) : 0;
+        final double pos = p / 1000.0, dur = d > 0 ? d / 1000.0 : 0;
         IO.execute(() -> {
             try {
                 JSONObject b = new JSONObject();
@@ -873,37 +1315,57 @@ public class PlayerActivity extends Activity {
         return super.dispatchTouchEvent(ev);
     }
 
+    private boolean isTelevision() {
+        return (getResources().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_TYPE_MASK)
+            == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+    }
+
     @Override
     public boolean onKeyDown(int key, KeyEvent e) {
-
-        if (key == KeyEvent.KEYCODE_BACK) {
-            if (menuOpen()) { hideMenu(); return true; }
-            if (upNext.getVisibility() == View.VISIBLE) { cancelUpNext(); return true; }
-            if (chromeOn) { setChrome(false); return true; }
-            finish();
-            return true;
-        }
-        if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
-            || key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-            if (!chromeOn && upNext.getVisibility() != View.VISIBLE && btnIntro.getVisibility() != View.VISIBLE
-                && btnCredits.getVisibility() != View.VISIBLE) {
-                showChrome();
-                btnPlay.requestFocus();
+        boolean introOn = btnIntro != null && btnIntro.getVisibility() == View.VISIBLE;
+        boolean creditsOn = btnCredits != null && btnCredits.getVisibility() == View.VISIBLE;
+        boolean nextOn = upNext != null && upNext.getVisibility() == View.VISIBLE;
+        boolean seekOn = seek != null && seek.hasFocus();
+        TvRemote.Action a = TvRemote.action(key, menuOpen(), chromeOn, seekOn, nextOn, introOn, creditsOn);
+        switch (a) {
+            case BACK_MENU:
+                hideMenu();
                 return true;
-            }
+            case BACK_UPNEXT:
+                cancelUpNext();
+                return true;
+            case BACK_HIDE_CHROME:
+                setChrome(false);
+                return true;
+            case BACK_EXIT:
+                finish();
+                return true;
+            case TOGGLE_PLAY_SHOW:
+                togglePlay();
+                if (btnPlay != null) btnPlay.requestFocus();
+                return true;
+            case PLAY:
+                if (player != null) player.play();
+                showChrome();
+                return true;
+            case PAUSE:
+                if (player != null) player.pause();
+                showChrome();
+                return true;
+            case SKIP_BACK:
+                seekBy(SkipControls.LEFT_MS);
+                return true;
+            case SKIP_FWD:
+                seekBy(SkipControls.RIGHT_MS);
+                return true;
+            case SHOW_CHROME:
+                showChrome();
+                if (btnPlay != null) btnPlay.requestFocus();
+                return true;
+            default:
+                return super.onKeyDown(key, e);
         }
-        if (key == KeyEvent.KEYCODE_MEDIA_PLAY) { if (player != null) player.play(); showChrome(); return true; }
-        if (key == KeyEvent.KEYCODE_MEDIA_PAUSE) { if (player != null) player.pause(); showChrome(); return true; }
-        if (key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD) { seekBy(10_000); return true; }
-        if (key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD) { seekBy(-10_000); return true; }
-        if (key == KeyEvent.KEYCODE_DPAD_LEFT && seek.hasFocus()) { seekBy(-10_000); return true; }
-        if (key == KeyEvent.KEYCODE_DPAD_RIGHT && seek.hasFocus()) { seekBy(10_000); return true; }
-        if (!chromeOn && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
-            || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            showChrome();
-            return true;
-        }
-        return super.onKeyDown(key, e);
     }
 
     @SuppressWarnings("deprecation")
@@ -920,13 +1382,20 @@ public class PlayerActivity extends Activity {
 
     @Override public void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying()
+        if (player != null && player.isPlaying()) enterPip(false);
+    }
+
+    private void enterPip(boolean fromButton) {
+        if (Build.VERSION.SDK_INT >= 26
             && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             try {
                 enterPictureInPictureMode(new PictureInPictureParams.Builder()
                     .setAspectRatio(new Rational(16, 9)).build());
+                return;
             } catch (Exception ignored) { }
         }
+        if (fromButton)
+            Toast.makeText(this, "Picture-in-picture isn't available on this device", Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onPictureInPictureModeChanged(boolean in, android.content.res.Configuration cfg) {
@@ -956,10 +1425,203 @@ public class PlayerActivity extends Activity {
         super.onDestroy();
     }
 
-    private static String fmt(long ms) {
-        long s = Math.max(0, ms / 1000);
-        long h = s / 3600, m = (s % 3600) / 60, sec = s % 60;
-        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
-                     : String.format(Locale.US, "%d:%02d", m, sec);
+    private static String fmt(long ms) { return PlayerChrome.fmt(ms); }
+
+    private void setWait(boolean on, String text) {
+        if (wait != null) wait.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on && text != null && waitText != null) waitText.setText(text);
+        applyPlayButtonVisibility();
+    }
+
+    private void applyQualityBadge(String m) {
+        if (qualityBadge == null) return;
+        String badge = PlayerChrome.qualityBadge(m);
+        qualityBadge.setText(badge);
+        qualityBadge.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void applyPlayIcon(boolean playing) {
+        if (btnPlay == null) return;
+        if (btnPlay instanceof ImageButton) {
+            ((ImageButton) btnPlay).setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+            btnPlay.setContentDescription(playing ? "Pause" : "Play");
+        } else if (btnPlay instanceof Button) {
+            ((Button) btnPlay).setText(playing ? "Pause" : "Play");
+        }
+    }
+
+    private void applyPlayButtonVisibility() {
+        boolean waiting = wait != null && wait.getVisibility() == View.VISIBLE;
+        int vis = chromeOn && !waiting ? View.VISIBLE : View.INVISIBLE;
+        if (transport != null) {
+            transport.setVisibility(vis);
+            return;
+        }
+        if (btnPlay == null) return;
+        // TV play lives inside chrome.
+        if (btnPlay instanceof Button) return;
+        btnPlay.setVisibility(vis);
+    }
+
+    private void applySkipPadding() {
+        if (skipRow == null || findViewById(R.id.btn_gear) == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        int bottom = (int) ((chromeOn ? (isTelevision() ? 120 : 96) : 32) * d) + insetB;
+        skipRow.setPadding(skipRow.getPaddingLeft() + 0, skipRow.getPaddingTop(), skipRow.getPaddingRight(), bottom);
+        // Horizontal cutout inset is applied in applyChromeInsets so we don't stack it here.
+    }
+
+    private void setSeekDragging(boolean on) {
+        if (seek == null) return;
+        int progress = seek.getProgress();
+        int bar = on ? R.drawable.player_bar_progress_active : R.drawable.player_bar_progress;
+        int thumb = on ? R.drawable.player_bar_thumb_active : R.drawable.player_bar_thumb;
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            seek.setProgressDrawable(getResources().getDrawable(bar, getTheme()));
+            seek.setThumb(getResources().getDrawable(thumb, getTheme()));
+        } else {
+            seek.setProgressDrawable(getResources().getDrawable(bar));
+            seek.setThumb(getResources().getDrawable(thumb));
+        }
+        seek.setThumbOffset((int) ((on ? 8 : 6) * getResources().getDisplayMetrics().density));
+        seek.setProgress(progress);
+    }
+
+    private void applyCutoutAndEdgeToEdge() {
+        try {
+            Window w = getWindow();
+            if (Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+                w.setStatusBarColor(Color.TRANSPARENT);
+                w.setNavigationBarColor(Color.TRANSPARENT);
+                if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
+            }
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                if (Build.VERSION.SDK_INT >= 30)
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                else
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+        } catch (Throwable ignored) {
+            // Cutout / edge-to-edge is best-effort; never block opening the player.
+        }
+    }
+
+    private void applyChromeInsets() {
+        if (chrome != null)
+            chrome.setPadding(chromePadL + insetL, chromePadT + insetT, chromePadR + insetR, chromePadB + insetB);
+        if (skipRow != null) {
+            // Keep intro/credits clear of the camera; bottom is handled in applySkipPadding.
+            float side = isTelevision() ? 48f : 20f;
+            int start = (int) (side * getResources().getDisplayMetrics().density) + insetL;
+            int end = (int) (side * getResources().getDisplayMetrics().density) + insetR;
+            skipRow.setPadding(start, skipRow.getPaddingTop(), end, skipRow.getPaddingBottom());
+        }
+        applySheetEndMargins(menu, false);
+        applySheetEndMargins(captionsMenu, true);
+        applySkipPadding();
+    }
+
+    private void applySheetEndMargins(View sheet, boolean captions) {
+        if (sheet == null || !(sheet.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) return;
+        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) sheet.getLayoutParams();
+        float d = getResources().getDisplayMetrics().density;
+        int end = (int) ((isTelevision()
+            ? (captions ? 100 : 48)
+            : (captions ? 52 : 16)) * d) + insetR;
+        lp.setMarginEnd(end);
+        sheet.setLayoutParams(lp);
+    }
+
+    private final Runnable hideSkipCue = () -> {
+        fadeSkipCue(skipCueBack);
+        fadeSkipCue(skipCueFwd);
+    };
+
+    private void fadeSkipCue(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return;
+        v.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+            v.setVisibility(View.INVISIBLE);
+            v.setAlpha(1f);
+        }).start();
+    }
+
+    private void showSkipCue(int dir, int signedSeconds) {
+        View box = dir < 0 ? skipCueBack : skipCueFwd;
+        TextView lab = dir < 0 ? skipCueBackText : skipCueFwdText;
+        View other = dir < 0 ? skipCueFwd : skipCueBack;
+        if (box == null || lab == null) return;
+        if (other != null) {
+            other.animate().cancel();
+            other.setVisibility(View.INVISIBLE);
+            other.setAlpha(1f);
+        }
+        lab.setText(SkipCue.label(signedSeconds));
+        box.animate().cancel();
+        box.setAlpha(1f);
+        box.setVisibility(View.VISIBLE);
+        int rippleId = dir < 0 ? R.id.skip_cue_back_ripple : R.id.skip_cue_fwd_ripple;
+        View ripple = box.findViewById(rippleId);
+        if (ripple != null) {
+            ripple.animate().cancel();
+            ripple.setScaleX(0.72f);
+            ripple.setScaleY(0.72f);
+            ripple.animate().scaleX(1.12f).scaleY(1.12f).setDuration(260).start();
+        }
+        main.removeCallbacks(hideSkipCue);
+        main.postDelayed(hideSkipCue, 900);
+    }
+
+    private void constrainOpenSheets() {
+        constrainSheet(menu);
+        constrainSheet(captionsMenu);
+    }
+
+    /** Keep the gear / captions sheet below the top bar so it never covers Close. */
+    private void constrainSheet(View sheet) {
+        if (sheet == null || sheet.getVisibility() != View.VISIBLE) return;
+        View root = findViewById(R.id.root);
+        View topBar = findViewById(R.id.top_bar);
+        float d = getResources().getDisplayMetrics().density;
+        int rootH = root != null ? root.getHeight() : 0;
+        int topReserved = insetT + (int) (56 * d);
+        if (topBar != null && root != null) {
+            int[] loc = new int[2], rootLoc = new int[2];
+            topBar.getLocationOnScreen(loc);
+            root.getLocationOnScreen(rootLoc);
+            topReserved = loc[1] - rootLoc[1] + topBar.getHeight() + (int) (8 * d);
+        }
+        int bottomMargin = 0;
+        if (sheet.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)
+            bottomMargin = ((ViewGroup.MarginLayoutParams) sheet.getLayoutParams()).bottomMargin;
+        int max = SkipCue.sheetMaxHeight(rootH, topReserved, bottomMargin);
+        View scroll = null;
+        if (sheet instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) sheet;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (g.getChildAt(i) instanceof android.widget.ScrollView) {
+                    scroll = g.getChildAt(i);
+                    break;
+                }
+            }
+        }
+        if (scroll == null) return;
+        int titleH = 0;
+        if (sheet instanceof ViewGroup) {
+            View first = ((ViewGroup) sheet).getChildAt(0);
+            if (first != null && first != scroll) titleH = first.getMeasuredHeight() > 0
+                ? first.getMeasuredHeight() : (int) (32 * d);
+        }
+        int pad = sheet.getPaddingTop() + sheet.getPaddingBottom();
+        int maxScroll = Math.max((int) (80 * d), max - titleH - pad);
+        ViewGroup.LayoutParams slp = scroll.getLayoutParams();
+        scroll.measure(View.MeasureSpec.makeMeasureSpec(sheet.getWidth() > 0 ? sheet.getWidth()
+                : (int) (300 * d), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        if (scroll.getMeasuredHeight() > maxScroll) slp.height = maxScroll;
+        else slp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        scroll.setLayoutParams(slp);
     }
 }

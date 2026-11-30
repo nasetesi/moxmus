@@ -22,6 +22,8 @@ sub init()
     m.mode = ""
     m.tried = {}
     m.position = 0
+    m.streamBase = 0
+    m.subDelayMs = 0
     m.restarting = false
     m.restartPos = 0
     m.subFailed = false
@@ -52,6 +54,17 @@ sub init()
     m.pendingMode = invalid
     m.stalls = 0
     m.stallClock = invalid
+    ' Retry-After on the subtitle endpoint is 3s; match it rather than guessing.
+    m.cueTicking = false
+    m.cueTimer = createObject("roSGNode", "Timer")
+    m.cueTimer.duration = 0.25
+    m.cueTimer.repeat = true
+    m.cueTimer.observeField("fire", "onCueTick")
+    m.vttTries = 0
+    m.vttTimer = createObject("roSGNode", "Timer")
+    m.vttTimer.duration = 3
+    m.vttTimer.repeat = false
+    m.vttTimer.observeField("fire", "onVttRetry")
     m.progTimer = createObject("roSGNode", "Timer")
     m.progTimer.duration = 10
     m.progTimer.repeat = true
@@ -87,6 +100,7 @@ sub init()
         if nm = "hudTitle" then ApplyFont(n, UiInputFont()) else ApplyFont(n, UiBodyFont())
     end for
     m.hudTitleN = m.top.FindNode("hudTitle")
+    m.hudTitleFitted = ""
     m.hudMeta   = m.top.FindNode("hudMeta")
     m.hudLeft   = m.top.FindNode("hudLeft")
     m.barKnob   = m.top.FindNode("barKnob")
@@ -122,6 +136,13 @@ sub init()
         ApplyFont(m.capList, UiKeyFont())
         m.capList.observeField("itemSelected", "onCapSelected")
     end if
+    m.cueBox = m.top.FindNode("cueBox")
+    m.cueLabel = m.top.FindNode("cueLabel")
+    m.cueShadow = m.top.FindNode("cueShadow")
+    if m.cueLabel <> invalid then ApplyFont(m.cueLabel, UiInputFont())
+    if m.cueShadow <> invalid then ApplyFont(m.cueShadow, UiInputFont())
+    m.cues = []
+    m.cueIdx = -1
     m.video.SetFocus(true)
 end sub
 
@@ -137,6 +158,9 @@ sub onParams()
     if m.options = invalid then m.options = {}
     m.position = AsFloat(m.item.position)
     if m.options.resume = false then m.position = 0
+    ' Caption timing is no longer adjustable: cues are drawn on a 0.25s tick read
+    ' straight off the Video node, in title time, so there is nothing left to nudge.
+    m.subDelayMs = 0
     m.duration = AsFloat(m.item.duration)
     m.hudTitle.text = ItemTitle(m.item)
     if AsStr(m.item.kind) = "episode"
@@ -169,10 +193,40 @@ sub onHttp()
             return
         end if
         m.item = resp.json
-        if m.position <= 0 then m.position = AsFloat(m.item.position)
+        ' Play from start passes resume=false and position=0; do not overwrite that with saved progress after loadDetail.
+        if m.position <= 0 and m.options.resume <> false then m.position = AsFloat(m.item.position)
         if m.duration <= 0 then m.duration = AsFloat(m.item.duration)
         m.pb = m.item.playback
         startBest()
+    else if resp.id = "vtt"
+        if not resp.ok
+            FocusLog("vtt fetch failed status=" + AsStr(resp.status) + " err=" + AsStr(resp.error))
+            Toast(m.top, "Could not load captions")
+            return
+        end if
+        ' A late response for a track the viewer has since turned off or changed.
+        if m.subKey = "" then return
+        ' 202 means "extracting, ask again": the server answers within 2s with an
+        ' EMPTY WebVTT and Retry-After 3 rather than holding a worker thread, and it
+        ' only begins the extraction pass 12s after the opening segment is out. A 202
+        ' is inside 2xx, so this used to count as success, parse zero cues, say
+        ' "Captions were empty" and never ask again - captions simply never appeared.
+        if resp.status = 202
+            scheduleVttRetry()
+            return
+        end if
+        body = ""
+        if resp.body <> invalid then body = AsStr(resp.body)
+        m.cues = parseVtt(body)
+        m.cueIdx = -1
+        FocusLog("vtt cues=" + AsStr(m.cues.Count()) + " sub=" + AsStr(m.subKey))
+        if m.cues.Count() = 0
+            ' 200 with no cues is a genuinely empty track, not a pending one.
+            Toast(m.top, "Captions were empty")
+        else
+            m.vttTries = 0
+        end if
+        updateCueOverlay()
     end if
 end sub
 
@@ -307,6 +361,18 @@ sub startMode(mode as String)
     playUrl(url, fmt)
 end sub
 
+' The HLS playlist starts at floor(position / seg) * seg, not at the resume
+' second. Using the resume time as offset_ms made captions early when ffmpeg
+' also landed on an earlier keyframe.
+function hlsStartSeconds() as Float
+    if m.position <= 5 then return 0
+    seg = 6
+    if m.pb <> invalid and AsInt(m.pb.seg) > 0 then seg = AsInt(m.pb.seg)
+    idx = Int(m.position / seg)
+    if idx < 0 then idx = 0
+    return idx * seg
+end function
+
 function startQuery() as String
     seg = 6
     if m.pb <> invalid and AsInt(m.pb.seg) > 0 then seg = AsInt(m.pb.seg)
@@ -322,7 +388,16 @@ sub playUrl(url as String, fmt as String)
     content.url = url
     content.streamFormat = fmt
     content.title = ItemTitle(m.item)
-    if m.position > 5 then content.PlayStart = Int(m.position)
+    ' HLS already seeks with &start= in the playlist URL. Setting PlayStart as well
+    ' made the player request a second start at twice the resume point (start=1093
+    ' then start=2186 when resuming at 2186s with 2s segments). Use PlayStart only
+    ' for direct play, where the file URL has no start query.
+    m.streamBase = 0
+    if fmt = "hls" and m.position > 5
+        m.streamBase = hlsStartSeconds()
+    else if m.position > 5
+        content.PlayStart = Int(m.position)
+    end if
     tok = m.global.session
     ua = UserAgent()
     headers = {
@@ -334,14 +409,10 @@ sub playUrl(url as String, fmt as String)
     content.addField("HttpHeaders", "assocarray", false)
     content.HttpHeaders = headers
     content.HttpCertificatesFile = "common:/certs/ca-bundle.crt"
-    ' text sidecar (not for image/PGS - those are burned)
-    if m.subKey <> "" and m.subKind <> "image" and m.burn = 0
-        subUrl = AppendQuery(JoinUrl(m.global.serverUrl, "/api/items/" + AsStr(AsInt(m.item.id)) + "/subs/" + m.subKey + ".vtt"), AuthQuery(tok))
-        content.SubtitleConfig = { TrackName: subUrl }
-        setCaptionMode(true)
-    else
-        setCaptionMode(false)
-    end if
+    ' Do not set content.SubtitleConfig on HLS. On this firmware the Video
+    ' node then reports "reader pick stream error: HTTP err" and the picture
+    ' goes black. Text sidecars are painted by the in-app overlay instead.
+    setCaptionMode(false)
     m.sawPlaying = false
     m.posAtPlay = -1
     m.playStartFrac = invalid
@@ -353,6 +424,7 @@ sub playUrl(url as String, fmt as String)
     m.video.SetFocus(true)
     m.startWatch.control = "start"
     m.progTimer.control = "start"
+    loadSidecarVtt()
 end sub
 
 sub onState()
@@ -410,14 +482,28 @@ sub onPosition()
     ' stream is actually running, or the saved position is lost and playback
     ' resumes from the beginning.
     if m.restarting = true and p <= 1 then return
-    m.position = p
+    ' Mid-title HLS starts the Video node at 0. If the node reports a time before
+    ' the resume point, treat it as stream-relative and add the title-time base.
+    ' If it already reports title time (p >= streamBase), use it as-is.
+    if m.streamBase > 0 and p < m.streamBase - 2
+        m.position = p + m.streamBase
+    else
+        m.position = p
+    end if
     updateHud()
+    updateCueOverlay()
     maybeHideWhenFramed()
 end sub
 
 sub onDuration()
     d = AsFloat(m.video.duration)
-    if d > 0 then m.duration = d
+    ' Mid-title HLS often reports the remaining length, not the title length.
+    ' Keep the item duration in that case so progress is not saved as remaining.
+    if d > 0
+        keepTitle = false
+        if m.streamBase > 0 and m.duration > 0 and d < m.duration - 5 then keepTitle = true
+        if keepTitle = false then m.duration = d
+    end if
     updateHud()
 end sub
 
@@ -550,7 +636,16 @@ sub onHudHide()
 end sub
 
 sub updateHud()
-    if m.hudTitleN <> invalid then m.hudTitleN.text = ItemTitle(m.item)
+    if m.hudTitleN <> invalid
+        t = ItemTitle(m.item)
+        ' Only re-fit when the title actually changes: updateHud() runs on every
+        ' position tick. One line here - the meta row sits 52px below - so a long
+        ' title shrinks rather than wrapping, but it is never cut off.
+        if t <> m.hudTitleFitted
+            FitTitleLabels([m.hudTitleN], t, 1300, 1, [40, 36, 32, 29, 26], "NotoSans-SemiBold.ttf")
+            m.hudTitleFitted = t
+        end if
+    end if
     if m.hudMeta <> invalid
         bits = []
         p = pickProfile()
@@ -716,6 +811,13 @@ sub setRingProgress(frac as Dynamic)
 end sub
 
 sub closePlayer()
+    m.cues = []
+    hideCueOverlay()
+    if m.cueTimer <> invalid
+        m.cueTimer.control = "stop"
+        m.cueTicking = false
+    end if
+    if m.vttTimer <> invalid then m.vttTimer.control = "stop"
     stopPlayStartPoll()
     hideWait(true)
     if m.closing then return
@@ -744,7 +846,12 @@ sub seekBy(delta as Integer)
     p = m.position + delta
     if p < 0 then p = 0
     if m.duration > 0 and p > m.duration then p = m.duration
-    m.video.seek = p
+    ' Mid-title HLS uses a stream-relative Video clock; seek inside that clock.
+    if m.streamBase > 0 and AsFloat(m.video.position) < m.streamBase - 2
+        m.video.seek = p - m.streamBase
+    else
+        m.video.seek = p
+    end if
     m.position = p
     flashHud()
 end sub
@@ -867,18 +974,46 @@ sub openCaptions()
     end if
     subs = m.pb.subtitles
     content = CreateObject("roSGNode", "ContentNode")
-    n = content.CreateChild("ContentNode")
-    n.title = "Off"
-    sel = 0
+    ' English only. A 4K rip can carry 40 tracks and only one of them is ever wanted,
+    ' so the rest are hidden. m.capMap maps a row back to its index in m.pb.subtitles,
+    ' because the row number is no longer the track number.
+    m.capMap = []
     i = 0
     while i < subs.Count()
-        c = content.CreateChild("ContentNode")
-        label = FirstNonEmpty(subs[i].label, FirstNonEmpty(AsStr(subs[i].lang), "Track " + AsStr(i + 1)))
-        if subs[i].burn = true then label = label + "   (burn-in)"
-        c.title = label
-        if AsStr(subs[i].key) = m.subKey then sel = i + 1
+        if IsEnglishTrack(subs[i]) then m.capMap.Push(i)
         i = i + 1
     end while
+    ' A title with no English track still has to be usable, so fall back to all of
+    ' them rather than showing an empty menu.
+    englishOnly = (m.capMap.Count() > 0)
+    if not englishOnly
+        i = 0
+        while i < subs.Count()
+            m.capMap.Push(i)
+            i = i + 1
+        end while
+    end if
+    sel = 0
+    i = 0
+    while i < m.capMap.Count()
+        si = m.capMap[i]
+        c = content.CreateChild("ContentNode")
+        label = FirstNonEmpty(subs[si].label, FirstNonEmpty(AsStr(subs[si].lang), "Track " + AsStr(si + 1)))
+        if subs[si].burn = true then label = label + "   (burn-in)"
+        c.title = label
+        if AsStr(subs[si].key) = m.subKey then sel = i
+        i = i + 1
+    end while
+    offN = content.CreateChild("ContentNode")
+    offN.title = "Off"
+    if m.subKey = "" then sel = i
+    if m.capTitle <> invalid
+        if englishOnly
+            m.capTitle.text = "Captions"
+        else
+            m.capTitle.text = "Captions    (no English track)"
+        end if
+    end if
     m.capList.content = content
     m.capList.jumpToItem = sel
     m.capMenu.visible = true
@@ -893,9 +1028,14 @@ end sub
 
 sub onCapSelected()
     idx = m.capList.itemSelected
-    closeCaptions()
     if idx = invalid then return
-    applySubtitle(AsInt(idx) - 1)      ' -1 == Off
+    i = AsInt(idx)
+    closeCaptions()
+    if type(m.capMap) <> "roArray" or i < 0 or i >= m.capMap.Count()
+        applySubtitle(-1)     ' the row after the tracks is Off
+        return
+    end if
+    applySubtitle(m.capMap[i])
 end sub
 
 ' index -1 turns captions off; otherwise an index into m.pb.subtitles
@@ -913,7 +1053,7 @@ sub applySubtitle(i as Integer)
             ' Burn-in was baked into the video, so the encode really must change.
             restartStream("")
         else
-            restartStream(m.mode, true)
+            attachTextSidecar()
         end if
         return
     end if
@@ -931,22 +1071,262 @@ sub applySubtitle(i as Integer)
         Toast(m.top, "Burning in  " + label)
         restartStream("transcode", false)
     else
+        ' Text / sidecar: attach WebVTT only. Do not restart the transcode (that
+        ' was showing "Starting transcode - 2160p..." and is not a burn-in).
         m.burn = 0
         setCaptionMode(true)
         Toast(m.top, "Captions  " + label)
-        restartStream(m.mode, true)
+        if wasBurn
+            restartStream(m.mode, false)
+        else
+            attachTextSidecar()
+        end if
     end if
 end sub
+
+
+' Fetch the sidecar with the session headers and paint it ourselves. Never
+' assign content.SubtitleConfig while HLS is playing (or at start): that is
+' what turned the picture black when "eng" was selected in 1.0.2.
+sub attachTextSidecar()
+    m.vttTries = 0
+    loadSidecarVtt()
+end sub
+
+' The extraction pass runs in the background on the server and waits 12s for the
+' opening encode before it starts, so the first few asks will be 202. Keep asking on
+' the server's own Retry-After cadence, but stop well short of nagging forever.
+sub scheduleVttRetry()
+    if m.subKey = "" or m.subKind = "image" or m.burn > 0 then return
+    m.vttTries = m.vttTries + 1
+    if m.vttTries = 1 then Toast(m.top, "Preparing captions...")
+    if m.vttTries > 30
+        FocusLog("vtt still pending after " + AsStr(m.vttTries) + " tries - giving up")
+        Toast(m.top, "Captions are still being prepared - try again shortly")
+        return
+    end if
+    FocusLog("vtt pending (202), retry " + AsStr(m.vttTries) + " for " + m.subKey)
+    m.vttTimer.control = "stop"
+    m.vttTimer.control = "start"
+end sub
+
+sub onVttRetry()
+    if m.subKey = "" or m.subKind = "image" or m.burn > 0 then return
+    loadSidecarVtt()
+end sub
+
+sub loadSidecarVtt()
+    if m.subKey = "" or m.subKind = "image" or m.burn > 0
+        m.cues = []
+        m.cueIdx = -1
+        hideCueOverlay()
+        return
+    end if
+    if m.item = invalid or AsInt(m.item.id) = 0 then return
+    ' Title-time VTT. Delay and the mid-title stream clock are applied in
+    ' updateCueOverlay, so a timing nudge does not need another fetch.
+    path = "/api/items/" + AsStr(AsInt(m.item.id)) + "/subs/" + m.subKey + ".vtt"
+    FocusLog("fetch vtt " + path)
+    Api(m.top, { method: "GET", path: path, id: "vtt" })
+end sub
+
+function parseVttTime(s as String) as Float
+    raw = s.Trim().Replace(",", ".")
+    ' Drop a trailing cue setting (position, align, etc.). Instr is 1-based.
+    sp = raw.Instr(" ")
+    if sp > 0 then raw = raw.Left(sp - 1)
+    parts = raw.Split(":")
+    if parts.Count() = 3
+        return AsInt(parts[0]) * 3600 + AsInt(parts[1]) * 60 + Val(parts[2])
+    else if parts.Count() = 2
+        return AsInt(parts[0]) * 60 + Val(parts[1])
+    end if
+    return 0
+end function
+
+function stripCueTags(s as String) as String
+    out = ""
+    ' Mid() is 0-based on this firmware. Starting at 1 skipped character 0 of every
+    ' cue and ran one past the end, so "Not only show it" was drawn as "ot only show
+    ' it". This was previously read as the overlay Label clipping its first glyphs and
+    ' worked around with a wider box and padding; the text itself was already short a
+    ' letter before it ever reached the Label.
+    i = 0
+    skip = false
+    skipBrace = false
+    n = s.Len()
+    while i < n
+        ch = s.Mid(i, 1)
+        if ch = "<"
+            skip = true
+        else if ch = ">"
+            skip = false
+        else if ch = "{"
+            skipBrace = true
+        else if ch = "}"
+            skipBrace = false
+        else if skip = false and skipBrace = false
+            out = out + ch
+        end if
+        i = i + 1
+    end while
+    return decodeCueEntities(out.Trim())
+end function
+
+function decodeCueEntities(s as String) as String
+    if s = "" then return s
+    s = s.Replace("&amp;", "&")
+    s = s.Replace("&lt;", "<")
+    s = s.Replace("&gt;", ">")
+    s = s.Replace("&quot;", Chr(34))
+    s = s.Replace("&apos;", "'")
+    s = s.Replace("&nbsp;", " ")
+    return s
+end function
+
+' Pad each line so a centered custom-font Label cannot clip the first or last glyph.
+function padCueText(s as String) as String
+    if s = invalid or s = "" then return s
+    lines = s.Split(Chr(10))
+    out = ""
+    i = 0
+    while i < lines.Count()
+        bit = "  " + lines[i] + "  "
+        if out = "" then out = bit else out = out + Chr(10) + bit
+        i = i + 1
+    end while
+    return out
+end function
+
+function parseVtt(body as String) as Object
+    cues = []
+    if body = invalid or body = "" then return cues
+    ' Drop a UTF-8 / UTF-16 BOM so the WEBVTT header still matches.
+    if body.Len() > 0 and Asc(body.Left(1)) = 65279 then body = body.Mid(2)
+    lines = body.Replace(Chr(13) + Chr(10), Chr(10)).Replace(Chr(13), Chr(10)).Split(Chr(10))
+    i = 0
+    n = lines.Count()
+    while i < n
+        line = lines[i].Trim()
+        i = i + 1
+        skipLine = false
+        if line = "" then skipLine = true
+        if skipLine = false and (line = "WEBVTT" or line.Left(6) = "WEBVTT") then skipLine = true
+        if skipLine = false and (line.Left(4) = "NOTE" or line.Left(5) = "STYLE" or line.Left(6) = "REGION") then skipLine = true
+        arrow = 0
+        if skipLine = false then arrow = line.Instr("-->")
+        if skipLine = false and arrow > 0
+            ' Instr is 1-based; Left(arrow-1) is the start time, Mid(arrow+3) is the rest.
+            t0 = parseVttTime(line.Left(arrow - 1))
+            t1 = parseVttTime(line.Mid(arrow + 3))
+            text = ""
+            while i < n
+                row = lines[i]
+                i = i + 1
+                if row.Trim() = "" then exit while
+                bit = stripCueTags(row)
+                if bit <> ""
+                    if text = "" then text = bit else text = text + Chr(10) + bit
+                end if
+            end while
+            if text <> "" and t1 > t0
+                c = {}
+                c.t0 = t0
+                c.t1 = t1
+                c.text = text
+                cues.Push(c)
+            end if
+        end if
+    end while
+    return cues
+end function
+
+sub hideCueOverlay()
+    if m.cueBox <> invalid then m.cueBox.visible = false
+    if m.cueLabel <> invalid then m.cueLabel.text = ""
+    if m.cueShadow <> invalid then m.cueShadow.text = ""
+    m.cueIdx = -1
+end sub
+
+' The Video node notifies `position` only about once a second, so cues driven off
+' m.position alone land up to a second late - very visible on dialogue. Read the node
+' directly on a 0.25s tick instead, and keep m.position as the fallback.
+function cueClock() as Float
+    p = m.position
+    if m.video <> invalid
+        vp = AsFloat(m.video.position)
+        if vp > 0
+            if m.streamBase > 0 and vp < m.streamBase - 2
+                p = vp + m.streamBase
+            else
+                p = vp
+            end if
+        end if
+    end if
+    return p
+end function
+
+sub onCueTick()
+    updateCueOverlay()
+end sub
+
+sub updateCueOverlay()
+    if m.cues = invalid or m.cues.Count() = 0
+        if m.cueTimer <> invalid
+            m.cueTimer.control = "stop"
+            m.cueTicking = false
+        end if
+        hideCueOverlay()
+        return
+    end if
+    if m.cueTimer <> invalid and m.cueTicking <> true
+        m.cueTimer.control = "start"
+        m.cueTicking = true
+    end if
+    ' Title time (stream-relative clock + streamBase). A positive delay shows cues
+    ' later, matching Android 2.9.2.
+    clock = cueClock() - (m.subDelayMs / 1000.0)
+    text = ""
+    found = -1
+    i = 0
+    while i < m.cues.Count()
+        c = m.cues[i]
+        if clock >= c.t0 and clock < c.t1
+            text = c.text
+            found = i
+            exit while
+        end if
+        i = i + 1
+    end while
+    if found = m.cueIdx and text <> "" then return
+    m.cueIdx = found
+    if text = ""
+        hideCueOverlay()
+        return
+    end if
+    shown = padCueText(text)
+    if m.cueLabel <> invalid then m.cueLabel.text = shown
+    if m.cueShadow <> invalid then m.cueShadow.text = shown
+    ' Sit above the transport when the HUD is open.
+    y = 880
+    if m.hud <> invalid and m.hud.visible = true then y = 760
+    if m.cueBox <> invalid
+        m.cueBox.translation = [0, y - 880]
+        m.cueBox.visible = true
+    end if
+end sub
+
+
+
+
 
 ' Sidecar WebVTT only renders when the caption mode is on. This was never set, so a
 ' selected text track could be loaded and still show nothing.
 sub setCaptionMode(on as Boolean)
-    if m.video = invalid then return
-    if on
-        m.video.globalCaptionMode = "On"
-    else
-        m.video.globalCaptionMode = "Off"
-    end if
+    ' Keep the Video node's own caption renderer off. Sidecars are drawn by the
+    ' overlay; leaving this On helped trigger the HLS HTTP err in 1.0.2.
+    if m.video <> invalid then m.video.globalCaptionMode = "Off"
+    if on <> true then hideCueOverlay()
 end sub
 
 sub cycleSubtitles()
@@ -966,42 +1346,9 @@ sub cycleSubtitles()
     end while
     nxt = cur + 1
     if nxt >= subs.Count()
-        ' off
-        m.subKey = ""
-        m.subKind = ""
-        m.burn = 0
-        Toast(m.top, "Captions off")
-        ' if we were burning, restart without burn; otherwise clear sidecar
-        if m.mode = "transcode" and cur >= 0 and subs[cur].burn = true
-            m.tried = {}
-            startBest()
-        else
-            ' restart to drop sidecar
-            m.tried = { direct: (m.mode <> "direct"), remux: (m.mode <> "remux"), transcode: (m.mode <> "transcode") }
-            startMode(m.mode)
-        end if
-        return
-    end if
-    s = subs[nxt]
-    m.subKey = AsStr(s.key)
-    m.subKind = AsStr(s.kind)
-    label = FirstNonEmpty(s.label, "Captions")
-    if s.burn = true
-        ' image / PGS
-        idx = 0
-        ' burn query is the stream index; keys look like s2 or e0
-        k = m.subKey
-        if k.Left(1) = "s" then idx = AsInt(k.Mid(2))
-        m.burn = idx
-        if m.burn <= 0 then m.burn = 1
-        Toast(m.top, "Burning in  " + label)
-        m.tried = {}
-        startMode("transcode")
+        applySubtitle(-1)
     else
-        m.burn = 0
-        Toast(m.top, "Captions  " + label)
-        m.tried = { direct: (m.mode <> "direct"), remux: (m.mode <> "remux"), transcode: (m.mode <> "transcode") }
-        startMode(m.mode)
+        applySubtitle(nxt)
     end if
 end sub
 

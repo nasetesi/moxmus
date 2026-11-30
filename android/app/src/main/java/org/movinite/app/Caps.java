@@ -1,6 +1,7 @@
 package org.movinite.app;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.os.Build;
@@ -72,6 +73,81 @@ final class Caps {
             }
         } catch (Exception ignored) { }
         return false;
+    }
+
+    /**
+     * True when a HEVC decoder can play this size. {@code main10} requires Main10 (or HDR10);
+     * otherwise Main or Main10 counts.
+     */
+    static boolean hevcAt(int width, int height, boolean main10, int fps) {
+        try {
+            for (MediaCodecInfo i : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (i.isEncoder()) continue;
+                try {
+                    MediaCodecInfo.CodecCapabilities caps = i.getCapabilitiesForType("video/hevc");
+                    if (caps == null || caps.getVideoCapabilities() == null) continue;
+                    if (main10 && !hasHevcMain10(caps)) continue;
+                    if (!main10 && !hasHevcMainOrMain10(caps)) continue;
+                    MediaCodecInfo.VideoCapabilities v = caps.getVideoCapabilities();
+                    if (v.areSizeAndRateSupported(width, height, fps)) return true;
+                } catch (IllegalArgumentException ignored) { }
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private static boolean hasHevcMain10(MediaCodecInfo.CodecCapabilities caps) {
+        if (caps == null || caps.profileLevels == null) return false;
+        for (MediaCodecInfo.CodecProfileLevel p : caps.profileLevels) {
+            if (p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+                || p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+                || (Build.VERSION.SDK_INT >= 29 && p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus))
+                return true;
+        }
+        return false;
+    }
+
+    private static boolean hasHevcMainOrMain10(MediaCodecInfo.CodecCapabilities caps) {
+        if (caps == null || caps.profileLevels == null) return true; // type is supported; treat as Main
+        for (MediaCodecInfo.CodecProfileLevel p : caps.profileLevels) {
+            if (p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                || p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10
+                || p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+                || (Build.VERSION.SDK_INT >= 29 && p.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * 4K is offered when the HEVC decoder can do 3840×2160 (Main or Main10) and the panel
+     * is a high-resolution phone or TV (long edge at least 1920 px). The server still applies
+     * its own display cap (2.7.7 requires ~3840 px for a 4K profile).
+     */
+    static boolean offer4k(int panelLongPx, boolean hevc4k) {
+        return hevc4k && panelLongPx >= 1920;
+    }
+
+    /** 2.8.8: a phone's panel must be this long (S24 Ultra: 3120) before its quality menu may list 4K. */
+    static final int PHONE_4K_PANEL_MIN = 3000;
+
+    /**
+     * 2.8.8: 4K transcode on a phone: a high-resolution panel (3000 px or more on its long edge, S24 Ultra class) and a
+     * decoder that does 4K HEVC. Televisions keep the old rule ({@link #offer4k(int, boolean)}).
+     */
+    static boolean offer4kPhone(int panelLongPx, boolean hevc4k) {
+        return hevc4k && panelLongPx >= PHONE_4K_PANEL_MIN;
+    }
+
+    /** 2.8.8: may the Quality menu list a 2160p row? Televisions always (the server decides); a phone only with soft4k. */
+    static boolean menuAllows4k(JSONObject caps) {
+        if (caps == null) return false;
+        return !caps.optBoolean("soft", false) || caps.optBoolean("soft4k", false);
+    }
+
+    /** Long edge of a WxH rectangle. */
+    static int longEdge(int w, int h) {
+        return Math.max(w, h);
     }
 
     static JSONObject detect(Context c) {
@@ -146,12 +222,32 @@ final class Caps {
             } catch (Exception ignored) { }
             int decHevc = maxHeight("video/hevc");
             int decH264 = maxHeight("video/avc");
-            // A 4K television's reported mode may already be 2160; keep the greater of display and decoder.
+            // 2.8.2: also ask MediaCodecInfo whether HEVC Main / Main10 can do 4K at 30 fps.
+            boolean hevc4k = hevcAt(3840, 2160, false, 30);
+            boolean hevc104k = hevcAt(3840, 2160, true, 30);
+            if (hevc4k && decHevc < 2160) decHevc = 2160;
+            boolean television = false;
+            try {
+                television = (c.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION;
+            } catch (Exception ignored) { }
+            // A 4K television's Composition often reports 1920×1080 even when the panel is
+            // 4K (Philips / Funai: wm size 1920×1080, sys.display-size 3840×2160). On TV only,
+            // take the larger of the Display mode and sys.display-size. Phones are unchanged.
             if (maxh < 720) maxh = 1080;
+            int[] panel = televisionPanel(maxw, maxh, television, sysDisplaySize());
+            maxw = panel[0];
+            maxh = panel[1];
             o.put("maxw", maxw);
-            o.put("maxh", maxh >= 2000 ? 2160 : maxh >= 1400 ? 1440 : maxh >= 1000 ? 1080 : maxh);
+            o.put("maxh", binHeight(maxh));
+            o.put("disp", maxw);
             o.put("maxHevc", decHevc);
             o.put("maxH264", decH264);
+            o.put("hevc4k", hevc4k);
+            o.put("hevc104k", hevc104k);
+            o.put("soft", !television);
+            // 2.8.8: a high-resolution phone tells the server it may be sent 4K (soft=2); anything else stays soft=1
+            o.put("soft4k", !television && offer4kPhone(maxw, hevc4k));
             o.put("hdr", hdr);
             o.put("hdr10", hdr10);
             o.put("hlg", hlg);
@@ -160,6 +256,60 @@ final class Caps {
             o.put("native", true);
         } catch (Exception ignored) { }
         return o;
+    }
+
+    /** Bin a raw panel height into the rungs the server already understands. */
+    static int binHeight(int maxh) {
+        if (maxh >= 2000) return 2160;
+        if (maxh >= 1400) return 1440;
+        if (maxh >= 1000) return 1080;
+        return maxh;
+    }
+
+    /** Parse a {@code 3840x2160} / {@code 3840X2160} string. Null if missing or invalid. */
+    static int[] parseWxH(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        int x = t.toLowerCase().indexOf('x');
+        if (x <= 0 || x == t.length() - 1) return null;
+        try {
+            int w = Integer.parseInt(t.substring(0, x).trim());
+            int h = Integer.parseInt(t.substring(x + 1).trim());
+            if (w < 320 || h < 320 || w > 7680 || h > 4320) return null;
+            return new int[]{w, h};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * On a television, prefer the physical panel when Android's Display mode is only the
+     * 1080p UI composition. {@code sysDisplaySize} is ignored on phones so S24 Ultra
+     * stays at its Display long edge (3120).
+     */
+    static int[] televisionPanel(int modeW, int modeH, boolean television, String sysDisplaySize) {
+        int w = Math.max(0, modeW), h = Math.max(0, modeH);
+        if (!television) return new int[]{w, h};
+        int[] phy = parseWxH(sysDisplaySize);
+        if (phy == null) return new int[]{w, h};
+        int longPx = Math.max(phy[0], phy[1]);
+        int shortPx = Math.min(phy[0], phy[1]);
+        if (longPx > Math.max(w, h)) {
+            w = longPx;
+            h = shortPx;
+        }
+        return new int[]{w, h};
+    }
+
+    /** {@code sys.display-size}, e.g. 3840x2160 on a 4K Android TV whose UI is 1080p. */
+    static String sysDisplaySize() {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            Object v = c.getMethod("get", String.class).invoke(null, "sys.display-size");
+            return v == null ? "" : v.toString();
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     /** Query string the item-detail and HLS endpoints understand (no leading ?). */
@@ -175,8 +325,12 @@ final class Caps {
         int surr = o.optInt("surr", 0);
         if (surr >= 6 || o.optBoolean("ac3") || o.optBoolean("eac3") || o.optBoolean("dts") || o.optBoolean("truehd"))
             sb.append("&surr=6");
+        if (o.optBoolean("soft", false)) sb.append(o.optBoolean("soft4k", false) ? "&soft=2" : "&soft=1");
         int maxh = o.optInt("maxh", 0);
-        if (maxh > 0) sb.append("&maxh=").append(maxh).append("&disp=").append(Math.max(maxh == 2160 ? 3840 : maxh * 16 / 9, maxh));
+        int disp = o.optInt("disp", 0);
+        if (disp <= 0 && maxh > 0) disp = Math.max(maxh == 2160 ? 3840 : maxh * 16 / 9, maxh);
+        if (maxh > 0) sb.append("&maxh=").append(maxh);
+        if (disp > 0) sb.append("&disp=").append(disp);
         int dec = Math.max(o.optInt("maxHevc", 0), o.optInt("maxH264", 0));
         if (dec >= 2160) sb.append("&dec=3840");
         else if (dec >= 1440) sb.append("&dec=2560");

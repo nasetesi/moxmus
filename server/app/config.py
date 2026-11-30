@@ -39,6 +39,7 @@ TRANSCODE_DIR = DATA_DIR / "transcode"
 PREFETCH_DIR = DATA_DIR / "prefetch"   # 1.7.9: opening-clip cache (first ~6s at 1080p)
 TRICKPLAY_DIR = DATA_DIR / "trickplay" # 2.2: seek-bar sprite sheets
 SUBS_DIR = DATA_DIR / "subs"           # 1.7.9: extracted WebVTT cache
+SYNC_DIR = DATA_DIR / "subsync"        # 2.8.2: auto-aligned sidecar cache
 INTRO_DIR = DATA_DIR / "intros"        # 2.3: Skip Intro / Credits fingerprints
 SHARES_DIR = Path(os.environ.get("MS_SHARES_DIR") or "/srv/media-server/shares")
 PORT = _int("MS_PORT", 8099)
@@ -46,6 +47,7 @@ MAX_TRANSCODES = _int("MS_MAX_TRANSCODES", 4)  # 1.7.7: same login may use sever
 X264_PRESET = os.environ.get("MS_X264_PRESET") or "veryfast"
 HWACCEL = os.environ.get("MS_HWACCEL") or ""
 SESSION_DAYS = _int("MS_SESSION_DAYS", 30)
+DEVICE_TOKEN_DAYS = _int("MS_DEVICE_TOKEN_DAYS", 180)      # 2.7.6: a Movinite Settings app token (slides forward on use)
 MOUNT_HELPER = os.environ.get("MS_MOUNT_HELPER") or "/usr/local/sbin/media-server-mount"
 # TMDB (v1.1). The key can also be set in Settings -> Metadata (stored in the database, wins over .env).
 TMDB_KEY = os.environ.get("MS_TMDB_KEY") or ""
@@ -57,7 +59,7 @@ TMDB_WORKERS = int(os.environ.get("MS_TMDB_WORKERS") or 4)
 FFMPEG = os.environ.get("MS_FFMPEG") or "ffmpeg"
 FFPROBE = os.environ.get("MS_FFPROBE") or "ffprobe"
 
-for d in (DATA_DIR, THUMB_DIR, TRANSCODE_DIR, PREFETCH_DIR, SUBS_DIR, TRICKPLAY_DIR):
+for d in (DATA_DIR, THUMB_DIR, TRANSCODE_DIR, PREFETCH_DIR, SUBS_DIR, TRICKPLAY_DIR, SYNC_DIR):
     try:
         d.mkdir(parents=True, exist_ok=True)
     except OSError:

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IDs kept so PlayerActivity can findViewById them on a layout that omits them (they resolve to null). -->
+    <item name="mode" type="id"/>
+    <item name="btn_audio" type="id"/>
+    <item name="btn_subs" type="id"/>
+    <item name="btn_quality" type="id"/>
+    <item name="btn_fit" type="id"/>
+</resources>

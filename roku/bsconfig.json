@@ -12,5 +12,5 @@
   "createPackage": true,
   "sourceMap": false,
   "stagingFolderPath": "out/staging",
-  "outFile": "out/movinite-roku-1.0.0.zip"
+  "outFile": "out/movinite-roku-1.0.4.zip"
 }

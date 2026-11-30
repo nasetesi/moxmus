@@ -19,24 +19,38 @@ from urllib.parse import parse_qs
 from . import auth, db, netutil, useractivity
 
 RE_LIB = re.compile(r"^/api/libraries/(\d+)(?:/|$)")
-RE_ITEM = re.compile(r"^/api/items/(\d+)(?:/|$)")
-RE_HLS = re.compile(r"^/api/items/(\d+)/hls/([A-Za-z0-9_-]+)/(index\.m3u8|seg\d+\.(?:ts|m4s)|init\.mp4)$")
-RE_FILE = re.compile(r"^/api/items/(\d+)/file$")
-RE_PROGRESS = re.compile(r"^/api/items/(\d+)/progress$")
-RE_STOP = re.compile(r"^/api/items/(\d+)/stop$")
+# 2.7.7: shared titles use a negative id (/api/items/-N/...). The old (\d+) pattern missed them,
+# so a play on a shared title never reached Activity on the viewing server.
+RE_ITEM = re.compile(r"^/api/items/(-?\d+)(?:/|$)")
+RE_HLS = re.compile(r"^/api/items/(-?\d+)/hls/([A-Za-z0-9_-]+)/(index\.m3u8|seg\d+\.(?:ts|m4s)|init\.mp4)$")
+RE_FILE = re.compile(r"^/api/items/(-?\d+)/file$")
+RE_PROGRESS = re.compile(r"^/api/items/(-?\d+)/progress$")
+RE_STOP = re.compile(r"^/api/items/(-?\d+)/stop$")
 
 _item_cache = {}
 _ic_lock = threading.Lock()
 
 
 def item_brief(item_id):
+    try:
+        item_id = int(item_id)
+    except (TypeError, ValueError):
+        return None
     now = time.time()
     with _ic_lock:
         hit = _item_cache.get(item_id)
     if hit and now - hit[0] < 60:
         return hit[1]
-    it = db.row("SELECT id, library_id, title, show, season, episode, episode_title, artist, media_type, kind, duration, "
-                "poster, thumb, year FROM items WHERE id=?", (item_id,))
+    if item_id < 0:
+        # 2.7.7: a shared title (negative API id) lives in remote_items, not items
+        try:
+            from . import fed
+            it = fed.local_item(-item_id)
+        except Exception:
+            it = None
+    else:
+        it = db.row("SELECT id, library_id, title, show, season, episode, episode_title, artist, media_type, kind, duration, "
+                    "poster, thumb, year FROM items WHERE id=?", (item_id,))
     with _ic_lock:
         if len(_item_cache) > 5000:
             _item_cache.clear()
@@ -75,6 +89,22 @@ def _cookie_token(headers):
         return None
 
 
+def _header_token(headers):
+    """2.7.6: `Authorization: Bearer` and `X-Movinite-Session` (the Roku channel and the Settings app send these instead
+    of a cookie). Before 2.7.6 the guard only looked at the cookie, so these clients skipped the per-library check."""
+    try:
+        authz = (headers.get(b"authorization") or b"").decode("latin-1").strip()
+        if authz.lower().startswith("bearer ") and authz[7:].strip():
+            return authz[7:].strip()
+        for k in (b"x-movinite-session", b"x-ms-session"):
+            v = (headers.get(k) or b"").decode("latin-1").strip()
+            if v:
+                return v
+    except Exception:
+        pass
+    return None
+
+
 class Guard:
     def __init__(self, app):
         self.app = app
@@ -86,7 +116,7 @@ class Guard:
         headers = {}
         for k, v in scope.get("headers") or []:
             headers[k] = v
-        tok = _cookie_token(headers)
+        tok = _cookie_token(headers) or _header_token(headers)      # 2.7.6: a bearer / header token gets the same guard
         if not tok:
             return await self.app(scope, receive, send)
         hdr = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in headers.items()}
@@ -120,8 +150,14 @@ class Guard:
                             deny = True
                     except ValueError:
                         pass
-            if item is not None and item["library_id"] not in allowed:
-                deny = True
+            # 2.7.7: shared titles have a negative library_id; access is enforced by fed, not the local allow-list
+            if item is not None and item.get("library_id") is not None:
+                try:
+                    lid = int(item["library_id"])
+                except (TypeError, ValueError):
+                    lid = 0
+                if lid > 0 and lid not in allowed:
+                    deny = True
             if deny:
                 body = b'{"detail":"Not found"}'
                 await send({"type": "http.response.start", "status": 404,

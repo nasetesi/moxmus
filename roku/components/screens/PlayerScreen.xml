@@ -10,7 +10,22 @@
   <children>
     <Rectangle width="1920" height="1080" color="0x000000FF" />
     <PlayerVideo id="video" width="1920" height="1080" enableUI="false" notificationInterval="0.25" />
+    <!-- In-app WebVTT overlay. The Video node's SubtitleConfig cannot be used
+         with HLS on this firmware (reader pick stream error: HTTP err, black
+         picture). Cues are fetched with the session headers and painted here. -->
+    <Group id="cueBox" visible="false">
+      <!-- Full 1920 width, not a 1600px inset box. A custom TTF Label with
+           horizAlign=center and wrap was clipping the first glyphs of some
+           lines (Noto side bearings + Roku's width measure). -->
+      <Label id="cueShadow" translation="[2, 862]" width="1920" height="200"
+             horizAlign="center" vertAlign="bottom" wrap="true" maxLines="3"
+             color="0x000000FF" text="" />
+      <Label id="cueLabel" translation="[0, 860]" width="1920" height="200"
+             horizAlign="center" vertAlign="bottom" wrap="true" maxLines="3"
+             color="0xFFFFFFFF" text="" />
+    </Group>
     <Group id="wait" visible="true">
+
       <Rectangle id="waitScrim" width="1920" height="1080" color="0x000000AA" />
       <Poster id="ringTrack" translation="[860, 390]" width="200" height="200"
               loadWidth="200" loadHeight="200"
@@ -71,15 +86,15 @@
          restarting the stream on each step) was unusable. -->
     <Group id="capMenu" visible="false">
       <Rectangle width="1920" height="1080" color="0x0A0C1066" />
-      <Poster width="820" height="800" translation="[550, 140]"
+      <Poster width="820" height="620" translation="[550, 190]"
               uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24D2"/>
-      <Label id="capTitle" translation="[596, 176]" width="728" height="54" color="0xFFFFFFFF" text="Captions" />
-      <LabelList id="capList" translation="[584, 248]"
-                 itemSize="[752, 52]" numRows="9" itemSpacing="[0, 4]"
+      <Label id="capTitle" translation="[596, 226]" width="728" height="54" color="0xFFFFFFFF" text="Captions" />
+      <LabelList id="capList" translation="[584, 298]"
+                 itemSize="[752, 52]" numRows="6" itemSpacing="[0, 4]"
                  color="0xC9CDD6FF" focusedColor="0x0F1115FF"
                  focusBitmapUri="pkg:/images/patches/round-8.9.png"
                  vertFocusAnimationStyle="fixedFocusWrap" />
-      <Label id="capHint" translation="[596, 862]" width="728" height="40" color="0x8C92A0FF"
+      <Label id="capHint" translation="[596, 732]" width="728" height="40" color="0x8C92A0FF"
              text="OK  select      Back  close" />
     </Group>
     <!-- Quality picker. Same shape as the captions menu; opened with Up. -->

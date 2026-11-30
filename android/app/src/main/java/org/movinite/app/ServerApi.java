@@ -63,7 +63,12 @@ final class ServerApi {
     }
 
     JSONObject postJson(String path, JSONObject body) throws Exception {
+        return postJson(path, body, 30_000);
+    }
+
+    JSONObject postJson(String path, JSONObject body, int readTimeoutMs) throws Exception {
         HttpURLConnection conn = open(path);
+        if (readTimeoutMs > 0) conn.setReadTimeout(readTimeoutMs);
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
         conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -78,7 +83,23 @@ final class ServerApi {
         } finally { conn.disconnect(); }
     }
 
-    Bitmap getBitmap(String pathAndQuery) throws Exception {
+    JSONObject putJson(String path, JSONObject body) throws Exception {
+        HttpURLConnection conn = open(path);
+        conn.setRequestMethod("PUT");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        byte[] raw = (body == null ? "{}" : body.toString()).getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) { os.write(raw); }
+        try {
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String resp = read(in);
+            if (code >= 400) throw new ApiException(code, resp);
+            return new JSONObject(resp.isEmpty() ? "{\"ok\":true}" : resp);
+        } finally { conn.disconnect(); }
+    }
+
+        Bitmap getBitmap(String pathAndQuery) throws Exception {
         HttpURLConnection conn = open(pathAndQuery);
         try (InputStream in = conn.getInputStream()) {
             return BitmapFactory.decodeStream(in);
