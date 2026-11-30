@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Outlined box with "HD", in the same style as ic_captions: opens the Quality list. -->
+    <path android:fillColor="#E8E9EC" android:pathData="M19,4H5C3.89,4 3,4.9 3,6v12c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6C21,4.9 20.11,4 19,4zM19,18H5V6h14V18z"/>
+    <path android:fillColor="#E8E9EC" android:pathData="M7,9.5h1.5v1.75h1.5V9.5h1.5v5H10v-1.75H8.5V14.5H7z"/>
+    <path android:fillColor="#E8E9EC" android:fillType="evenOdd" android:pathData="M13,9.5h2.5c0.83,0 1.5,0.67 1.5,1.5v2c0,0.83 -0.67,1.5 -1.5,1.5H13zM14.5,11v2h1v-2z"/>
+</vector>

@@ -21,7 +21,7 @@ public class PlayFromStartWiringTest {
         assertFalse("old startAt<=0 progress override must be gone",
             t.contains("if (startAt <= 0)") && t.contains("if (pos > 30) startAt = pos"));
         assertTrue(t.contains("o.optBoolean(\"from_start\""));
-        assertTrue(t.contains("alignSidecar"));
+        assertFalse("2.9.6 removed the timing rows", t.contains("alignSidecar"));
         assertTrue(t.contains("CaptionTiming"));
         assertTrue(t.contains("PlaybackStart.playerToken(BuildConfigInfo.VERSION, fromStart)"));
         assertTrue(t.contains("PlaybackStart.hlsStartQuery(startSeg, fromStart)"));

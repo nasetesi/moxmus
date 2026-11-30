@@ -48,7 +48,7 @@ public class CapsTest {
 
     @Test
     public void versionMatchesRelease() {
-        assertEquals("2.9.5", BuildConfigInfo.VERSION);
+        assertEquals("2.9.8", BuildConfigInfo.VERSION);
     }
 
     @Test
@@ -124,5 +124,15 @@ public class CapsTest {
         assertTrue(q.contains("soft=2"));
         assertTrue(q.contains("dec=3840"));
         assertFalse(q.contains("disp=3840"));
+    }
+
+    /** 2.9.7: Android 9+ televisions (Sony BRAVIA) publish vendor.display-size, not sys.display-size. */
+    @Test public void panelSizeFallsBackToTheVendorProperty() {
+        assertEquals("3840x2160", Caps.firstPanelSize("", "3840x2160"));
+        assertEquals("3840x2160", Caps.firstPanelSize("3840x2160", "1920x1080"));
+        assertEquals("", Caps.firstPanelSize("", null, "junk"));
+        int[] p = Caps.televisionPanel(1920, 1080, true, Caps.firstPanelSize("", "3840x2160"));
+        assertEquals(3840, p[0]);
+        assertEquals(2160, p[1]);
     }
 }

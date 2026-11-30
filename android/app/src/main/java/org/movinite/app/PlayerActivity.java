@@ -37,8 +37,8 @@ import android.widget.Toast;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.text.Cue;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
@@ -104,6 +104,11 @@ public class PlayerActivity extends Activity {
     private String subKey = "";
     /** 2.9.4: the current stream was started with &burn=. */
     private boolean streamBurned;
+    /** 2.9.6: text captions are fetched and drawn by the app (see CaptionCues). */
+    private volatile CaptionCues captionCues;
+    private String captionSource = "";      // "<item>/<key>" of the file that is loaded or loading
+    private int captionGen;                 // bumps on every change so a slow fetch cannot land late
+    private String captionShown = "";
     private String mode = "";
     private final Set<String> triedModes = new HashSet<>();
     private boolean triedDirect;
@@ -135,6 +140,8 @@ public class PlayerActivity extends Activity {
     private int chromePadL, chromePadT, chromePadR, chromePadB;
     /** 0 none, 1 settings sheet, 2 captions picker (so Back returns to the right place). */
     private int menuKind;
+    /** 2.9.6: the row to focus when a sheet is rebuilt (so repeated timing presses stay put). */
+    private String menuFocusKey;
 
     private final Runnable hideChrome = () -> { if (chromeOn && !seeking && !menuOpen()) setChrome(false); };
     private GestureDetector gestures;
@@ -150,6 +157,12 @@ public class PlayerActivity extends Activity {
         @Override public void run() {
             syncChrome();
             main.postDelayed(this, 250);
+        }
+    };
+    private final Runnable captionTick = new Runnable() {
+        @Override public void run() {
+            drawCaption();
+            main.postDelayed(this, 50);
         }
     };
     private final Runnable save = new Runnable() {
@@ -209,13 +222,12 @@ public class PlayerActivity extends Activity {
         fromStart = getIntent().getBooleanExtra(EXTRA_FROM_START, false);
         audioIdx = getIntent().getIntExtra(EXTRA_AUDIO, 0);
         subKey = getIntent().getStringExtra(EXTRA_SUB);
-        if (subKey == null) subKey = "";
+        subKey = CaptionSwitch.normalizeKey(subKey);
         if (itemId == 0 || !api.signedIn()) {
             Toast.makeText(this, itemId == 0 ? "Nothing to play" : "Your session has ended. Please sign in again.", Toast.LENGTH_LONG).show();
             finish();
             return;
         }
-        timing.setDelayMs(Prefs.subDelayMs(this, itemId));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 26) {
             try { getWindow().setColorMode(ActivityInfo.COLOR_MODE_HDR); } catch (Exception ignored) { }
@@ -330,6 +342,12 @@ public class PlayerActivity extends Activity {
             if (menuKind == MENU_CAPTIONS && menuOpen()) hideMenu();
             else openCaptionPicker();
         });
+        // 2.9.8: a Quality button beside CC opens the Quality list directly.
+        View quality = findViewById(R.id.btn_quality_icon);
+        if (quality != null) quality.setOnClickListener(v -> {
+            if (menuKind == MENU_QUALITY && menuOpen()) hideMenu();
+            else { menuKind = MENU_QUALITY; openQualityMenu(); }
+        });
         View gear = findViewById(R.id.btn_gear);
         if (gear != null) gear.setOnClickListener(v -> {
             if (menuKind == MENU_SETTINGS && menuOpen()) hideMenu();
@@ -413,6 +431,10 @@ public class PlayerActivity extends Activity {
         });
         if (root != null) {
             root.setClickable(true);
+            // 2.9.6: a clickable view is focusable by default on Android 8+. The full-screen root then
+            // took D-pad focus and nothing is "below" or "beside" it, so the remote could not reach
+            // CC, the gear or the seek bar, and OK did nothing while paused.
+            root.setFocusable(false);
         }
     }
 
@@ -424,7 +446,7 @@ public class PlayerActivity extends Activity {
             int id = v.getId();
             if (v instanceof Button || v instanceof ImageButton || v instanceof SeekBar) return true;
             if (id == R.id.menu || id == R.id.captions_menu || id == R.id.upnext || id == R.id.skip_row) return true;
-            if (id == R.id.btn_play || id == R.id.btn_captions || id == R.id.btn_gear
+            if (id == R.id.btn_play || id == R.id.btn_captions || id == R.id.btn_gear || id == R.id.btn_quality_icon
                 || id == R.id.btn_pip || id == R.id.btn_back || id == R.id.btn_close
                 || id == R.id.btn_back10 || id == R.id.btn_fwd10 || id == R.id.transport) return true;
             if (!(v.getParent() instanceof View)) break;
@@ -523,7 +545,7 @@ public class PlayerActivity extends Activity {
             .setRenderersFactory(rf)
             .setTrackSelector(tracks)
             .setLoadControl(load)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(new VttClockDataSource.Factory(http, clock, timing)))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build();
@@ -557,13 +579,6 @@ public class PlayerActivity extends Activity {
             @Override public void onIsPlayingChanged(boolean n) { syncChrome(); bumpChrome(); }
             @Override public void onPlayerError(PlaybackException e) {
                 main.post(() -> onPlayError(e));
-            }
-            @Override public void onCues(CueGroup cueGroup) {
-                // 2.9.3: once Off is selected, drop leftover cues. Media3 may not send an empty
-                // CueGroup when the text renderer is disabled, which left the last line on screen.
-                if (subtitleView == null) return;
-                if (subKey == null || subKey.isEmpty()) subtitleView.setCues(java.util.Collections.emptyList());
-                else subtitleView.setCues(cueGroup != null ? cueGroup.cues : null);
             }
         });
     }
@@ -651,7 +666,6 @@ public class PlayerActivity extends Activity {
         if (modeLab != null) modeLab.setText(label(m));
         applyQualityBadge(m);
         if (player != null) player.setPlaybackParameters(new PlaybackParameters(speed));
-        List<MediaItem.SubtitleConfiguration> subs = textSubs();
         MediaItem.Builder b = new MediaItem.Builder();
         if ("direct".equals(m)) {
             clock.startDirect();
@@ -671,7 +685,6 @@ public class PlayerActivity extends Activity {
                 + PlaybackStart.hlsStartQuery(startSeg, fromStart) + burn;
             b.setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8);
         }
-        if (!subs.isEmpty()) b.setSubtitleConfigurations(subs);
         // 2.9.3: release the current decoder before opening a new item. Replacing a mid-title
         // 4K direct-play stream in place (the old captions-Off path) crashed the phone player.
         if (player.getMediaItemCount() > 0) {
@@ -686,28 +699,78 @@ public class PlayerActivity extends Activity {
         bumpChrome();
     }
 
-    private List<MediaItem.SubtitleConfiguration> textSubs() {
-        List<MediaItem.SubtitleConfiguration> out = new ArrayList<>();
-        // 2.9.3: when captions are Off, do not attach any sidecar. A MediaItem that still
-        // listed every VTT let ExoPlayer auto-select one, so Off was ticked and the cues stayed.
-        if (subKey == null || subKey.isEmpty()) return out;
-        JSONObject p = pb();
-        if (p == null) return out;
-        JSONArray subs = p.optJSONArray("subtitles");
-        for (int i = 0; subs != null && i < subs.length(); i++) {
-            JSONObject s = subs.optJSONObject(i);
-            if (s == null) continue;
-            if (s.optBoolean("burn") || "image".equals(s.optString("kind"))) continue;
-            String key = s.optString("key");
-            MediaItem.SubtitleConfiguration.Builder sb = new MediaItem.SubtitleConfiguration.Builder(
-                Uri.parse(api.base + "/api/items/" + itemId + "/subs/" + key + ".vtt?t=" + timing.shiftMs(clock.baseMs())))
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(s.isNull("lang") ? null : s.optString("lang"))
-                .setLabel(s.optString("label", key));
-            if (key.equals(subKey)) sb.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
-            out.add(sb.build());
+    // ---- 2.9.6: text captions ----
+
+    /** Load (or drop) the caption file for the current choice. Safe to call again and again. */
+    private void syncCaptionSource(boolean reload) {
+        boolean text = subKey != null && !subKey.isEmpty() && !subBurns();
+        String want = text ? itemId + "/" + subKey : "";
+        if (!reload && want.equals(captionSource)) return;
+        captionSource = want;
+        final int gen = ++captionGen;
+        captionCues = null;
+        showCaption("");
+        if (!text) return;
+        final long id = itemId;
+        final String key = subKey;
+        IO.execute(() -> fetchCaptions(id, key, gen));
+    }
+
+    /**
+     * The server answers 202 with an empty file while it is still extracting an embedded track.
+     * Keep asking (it says how long to wait) instead of showing nothing for the whole session.
+     */
+    private void fetchCaptions(long id, String key, int gen) {
+        String path = "/api/items/" + id + "/subs/" + key + ".vtt";
+        boolean told = false;
+        try {
+            for (int tries = 0; tries < 100; tries++) {
+                if (gen != captionGen) return;
+                ServerApi.Vtt v = api.getVtt(path);
+                if (!v.pending()) {
+                    final CaptionCues cues = CaptionCues.parse(v.body);
+                    main.post(() -> {
+                        if (gen != captionGen) return;
+                        captionCues = cues;
+                        if (cues.isEmpty())
+                            Toast.makeText(this, "This subtitle track has no text", Toast.LENGTH_LONG).show();
+                        drawCaption();
+                    });
+                    return;
+                }
+                if (!told) {
+                    told = true;
+                    main.post(() -> {
+                        if (gen == captionGen)
+                            Toast.makeText(this, "Preparing subtitles\u2026 they will appear in a moment", Toast.LENGTH_LONG).show();
+                    });
+                }
+                Thread.sleep(v.retryAfterS * 1000L);
+            }
+            throw new Exception("still preparing");
+        } catch (Exception e) {
+            main.post(() -> {
+                if (gen != captionGen) return;
+                captionSource = "";      // so picking the track again retries
+                Toast.makeText(this, "Couldn't load these subtitles. Pick the track again to retry.", Toast.LENGTH_LONG).show();
+            });
         }
-        return out;
+    }
+
+    /** Draw the cue for the current title time. A positive delay shows captions later. */
+    private void drawCaption() {
+        CaptionCues cues = captionCues;
+        if (cues == null || player == null || subKey == null || subKey.isEmpty()) { showCaption(""); return; }
+        showCaption(cues.textAt(clock.absMs(player.getCurrentPosition()) - timing.delayMs()));
+    }
+
+    private void showCaption(String text) {
+        if (subtitleView == null) return;
+        if (text == null) text = "";
+        if (text.equals(captionShown)) return;
+        captionShown = text;
+        if (text.isEmpty()) subtitleView.setCues(Collections.emptyList());
+        else subtitleView.setCues(Collections.singletonList(new Cue.Builder().setText(text).build()));
     }
 
     private String describeError(PlaybackException e) {
@@ -764,21 +827,17 @@ public class PlayerActivity extends Activity {
         finish();
     }
 
-    /** 2.9.1: only enable text captions when the user (or the intent) chose a track.
-     *  2.9.3: also prefer that track's language so a text-to-text switch can stay in place,
-     *  and clear the custom SubtitleView so the last cue does not stay on screen. */
+    /**
+     * 2.9.6: ExoPlayer's own text renderer stays off (it would draw a direct-play file's embedded
+     * track on top of ours). The chosen text track is loaded and drawn by the app.
+     */
     private void applyTextTrack() {
-        boolean off = subKey == null || subKey.isEmpty();
         if (tracks != null) {
-            DefaultTrackSelector.Parameters.Builder b = tracks.buildUponParameters()
-                .setRendererDisabled(C.TRACK_TYPE_TEXT, off)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, off)
-                .setSelectUndeterminedTextLanguage(false);
-            String lang = CaptionSwitch.langOf(pb(), subKey);
-            if (!off && lang != null && !lang.isEmpty()) b.setPreferredTextLanguage(lang);
-            tracks.setParameters(b);
+            tracks.setParameters(tracks.buildUponParameters()
+                .setRendererDisabled(C.TRACK_TYPE_TEXT, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true));
         }
-        if (off && subtitleView != null) subtitleView.setCues(java.util.Collections.emptyList());
+        syncCaptionSource(false);
     }
 
     private String label(String m) {
@@ -954,10 +1013,8 @@ public class PlayerActivity extends Activity {
     // ---- menus ----
     private static final int MENU_SETTINGS = 1;
     private static final int MENU_CAPTIONS = 2;
+    private static final int MENU_QUALITY = 3;      // opened from its own button: no "Settings" back row
     private static final int ROW_BACK = -2;
-    private static final int ROW_DELAY = -3;
-    private static final int ROW_TIMING = -4;
-    private static final int ROW_SYNC = -5;
 
     private void openCaptionPicker() {
         menuKind = MENU_CAPTIONS;
@@ -1022,35 +1079,6 @@ public class PlayerActivity extends Activity {
         return rows;
     }
 
-    private void alignSidecar() {
-        if (subKey == null || subKey.isEmpty()) return;
-        setWait(true, "Aligning captions…");
-        final String key = subKey;
-        IO.execute(() -> {
-            try {
-                JSONObject r = api.postJson("/api/items/" + itemId + "/subs/" + key + "/sync", new JSONObject(), 120_000);
-                long off = r != null ? r.optLong("offset_ms", 0) : 0;
-                main.post(() -> {
-                    setWait(false, null);
-                    if (r != null && r.optBoolean("ok")) {
-                        Toast.makeText(this, off == 0
-                            ? "These captions already line up"
-                            : ("Aligned by " + CaptionTiming.label(off)), Toast.LENGTH_LONG).show();
-                        startAt = titleNowS();
-                        startStream(mode, startAt);
-                    } else {
-                        Toast.makeText(this, "Couldn't align these captions automatically. Try the timing buttons.", Toast.LENGTH_LONG).show();
-                    }
-                });
-            } catch (Exception e) {
-                main.post(() -> {
-                    setWait(false, null);
-                    Toast.makeText(this, "Couldn't align these captions automatically. Try the timing buttons.", Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-    }
-
     private void openAudioMenu() {
         JSONObject p = pb();
         JSONArray a = p == null ? null : p.optJSONArray("audio_streams");
@@ -1085,7 +1113,8 @@ public class PlayerActivity extends Activity {
         List<Row> rows = new ArrayList<>();
         if (fromSettings) rows.add(new Row("\u2190  Settings", ROW_BACK, false));
         rows.add(new Row("Off", -1, subKey.isEmpty()));
-        for (int i = 0; s != null && i < s.length(); i++) {
+        // 2.9.7: English tracks only (a 4K rip can carry 40 languages).
+        for (int i : CaptionSwitch.menuTracks(s, subKey)) {
             JSONObject t = s.optJSONObject(i);
             if (t == null) continue;
             String lab = t.optString("label");
@@ -1096,39 +1125,9 @@ public class PlayerActivity extends Activity {
             final String key = t.optString("key");
             rows.add(new Row(lab, i, key.equals(subKey), key));
         }
-        boolean textOn = !subKey.isEmpty() && !subBurns();
-        if (textOn) {
-            rows.add(new Row(timing.delayMs() == 0 ? "Timing  0.0 s" : "Reset timing  (" + CaptionTiming.label(timing.delayMs()) + ")", ROW_TIMING, false, "timing"));
-            rows.add(new Row("−1 s", ROW_DELAY, false, String.valueOf(-CaptionTiming.STEP_COARSE_MS)));
-            rows.add(new Row("−0.1 s", ROW_DELAY, false, String.valueOf(-CaptionTiming.STEP_FINE_MS)));
-            rows.add(new Row("+0.1 s", ROW_DELAY, false, String.valueOf(CaptionTiming.STEP_FINE_MS)));
-            rows.add(new Row("+1 s", ROW_DELAY, false, String.valueOf(CaptionTiming.STEP_COARSE_MS)));
-            rows.add(new Row("Align to the soundtrack", ROW_SYNC, false, "sync"));
-        }
+        // 2.9.6: the timing rows (Timing, \u00b11 s, \u00b10.1 s, Align) were removed from this sheet.
         showMenu("Subtitles", rows, r -> {
             if (r.value == ROW_BACK) { openSettingsMenu(); return; }
-            if (r.value == ROW_DELAY) {
-                long d = 0;
-                try { d = Long.parseLong(r.key); } catch (Exception ignored) { }
-                Prefs.setSubDelayMs(this, itemId, timing.bump(d));
-                startAt = titleNowS();
-                startStream(mode, startAt);
-                openSubMenu();
-                return;
-            }
-            if (r.value == ROW_TIMING) {
-                Prefs.setSubDelayMs(this, itemId, 0);
-                timing.setDelayMs(0);
-                startAt = titleNowS();
-                startStream(mode, startAt);
-                openSubMenu();
-                return;
-            }
-            if (r.value == ROW_SYNC) {
-                hideMenu();
-                alignSidecar();
-                return;
-            }
             // 2.9.3: Off / text-to-text stay on the current video. Only image/PGS burn changes restart.
             CaptionSwitch.Decision d = CaptionSwitch.decide(subKey, r.key, mode, pb(), firstTranscode(pb()), streamBurned);
             subKey = d.subKey;
@@ -1177,7 +1176,7 @@ public class PlayerActivity extends Activity {
         sheet.setVisibility(View.VISIBLE);
         showChrome();
         sheet.post(this::constrainOpenSheets);
-        Button first = null, sel = null;
+        Button first = null, sel = null, keep = null;
         for (Row r : rows) {
             Button b = new Button(this);
             b.setText((r.selected ? "●  " : "    ") + r.label);
@@ -1199,8 +1198,10 @@ public class PlayerActivity extends Activity {
             list.addView(b);
             if (first == null) first = b;
             if (r.selected) sel = b;
+            if (menuFocusKey != null && menuFocusKey.equals(r.key)) keep = b;
         }
-        Button focus = sel != null ? sel : first;
+        menuFocusKey = null;
+        Button focus = keep != null ? keep : sel != null ? sel : first;
         // 2.9.5: on television, requestFocus before the sheet is laid out often fails, so
         // DPAD_CENTER never fires onClick and captions / quality rows appear to do nothing.
         if (focus != null) {
@@ -1214,6 +1215,7 @@ public class PlayerActivity extends Activity {
         if (menu != null) menu.setVisibility(View.GONE);
         if (captionsMenu != null) captionsMenu.setVisibility(View.GONE);
         menuKind = 0;
+        if (chromeOn && btnPlay != null && isTelevision()) btnPlay.requestFocus();
         bumpChrome();
     }
 
@@ -1321,6 +1323,28 @@ public class PlayerActivity extends Activity {
             == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
     }
 
+    /** 2.9.6: every remote key keeps the controls up and makes sure a real control has focus. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN && chromeOn) {
+            bumpChrome();
+            ensureFocus();
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private void ensureFocus() {
+        View f = getCurrentFocus();
+        if (f != null && f.getId() != R.id.root && f.isShown()) return;
+        View target = btnPlay;
+        if (captionsMenu != null && captionsMenu.getVisibility() == View.VISIBLE && captionsMenuList != null
+            && captionsMenuList.getChildCount() > 0) target = captionsMenuList.getChildAt(0);
+        else if (menu != null && menu.getVisibility() == View.VISIBLE && menuList != null
+            && menuList.getChildCount() > 0) target = menuList.getChildAt(0);
+        else if (upNext != null && upNext.getVisibility() == View.VISIBLE) target = btnPlayNow;
+        if (target != null && target.isShown()) target.requestFocus();
+    }
+
     @Override
     public boolean onKeyDown(int key, KeyEvent e) {
         boolean introOn = btnIntro != null && btnIntro.getVisibility() == View.VISIBLE;
@@ -1404,6 +1428,8 @@ public class PlayerActivity extends Activity {
         else { immersive(); showChrome(); }
     }
 
+    @Override protected void onStart() { super.onStart(); main.removeCallbacks(captionTick); main.post(captionTick); }
+    @Override protected void onStop() { main.removeCallbacks(captionTick); super.onStop(); }
     @Override protected void onResume() { super.onResume(); immersive(); main.post(tick); main.postDelayed(save, 10000); }
     @Override protected void onPause() {
         super.onPause();
@@ -1418,6 +1444,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        captionGen++;
         saveProgress(ended);
         if (player != null) { player.release(); player = null; }
         for (Bitmap bm : sheets.values()) { if (bm != null && !bm.isRecycled()) bm.recycle(); }
@@ -1454,7 +1481,10 @@ public class PlayerActivity extends Activity {
         boolean waiting = wait != null && wait.getVisibility() == View.VISIBLE;
         int vis = chromeOn && !waiting ? View.VISIBLE : View.INVISIBLE;
         if (transport != null) {
+            boolean was = transport.getVisibility() == View.VISIBLE;
             transport.setVisibility(vis);
+            // Play could not take focus while the spinner had the transport hidden.
+            if (!was && vis == View.VISIBLE && isTelevision() && !menuOpen()) ensureFocus();
             return;
         }
         if (btnPlay == null) return;

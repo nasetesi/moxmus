@@ -81,8 +81,11 @@ public class PlayerLayoutTest {
         assertNext(xml, "btn_play", "left", "btn_back10");
         assertNext(xml, "btn_play", "right", "btn_fwd10");
         assertNext(xml, "btn_fwd10", "left", "btn_play");
-        assertNext(xml, "btn_captions", "right", "btn_gear");
-        assertNext(xml, "btn_gear", "left", "btn_captions");
+        assertNext(xml, "btn_captions", "right", "btn_quality_icon");
+        assertNext(xml, "btn_quality_icon", "right", "btn_gear");
+        assertNext(xml, "btn_quality_icon", "left", "btn_captions");
+        assertNext(xml, "btn_quality_icon", "down", "seek");
+        assertNext(xml, "btn_gear", "left", "btn_quality_icon");
         assertNext(xml, "btn_captions", "down", "seek");
         assertNext(xml, "btn_gear", "down", "seek");
         assertNext(xml, "seek", "up", "btn_captions");

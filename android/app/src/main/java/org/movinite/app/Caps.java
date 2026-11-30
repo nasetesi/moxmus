@@ -235,7 +235,7 @@ final class Caps {
             // 4K (Philips / Funai: wm size 1920×1080, sys.display-size 3840×2160). On TV only,
             // take the larger of the Display mode and sys.display-size. Phones are unchanged.
             if (maxh < 720) maxh = 1080;
-            int[] panel = televisionPanel(maxw, maxh, television, sysDisplaySize());
+            int[] panel = televisionPanel(maxw, maxh, television, panelSize(c));
             maxw = panel[0];
             maxh = panel[1];
             o.put("maxw", maxw);
@@ -301,15 +301,42 @@ final class Caps {
         return new int[]{w, h};
     }
 
-    /** {@code sys.display-size}, e.g. 3840x2160 on a 4K Android TV whose UI is 1080p. */
+    /**
+     * The physical panel size a television publishes, e.g. 3840x2160 on a 4K set whose UI is 1080p.
+     * {@code sys.display-size} up to Android 8 (Philips), {@code vendor.display-size} from Android 9
+     * (2.9.7: the Sony BRAVIA only has this one, so 2.9.5 still saw it as a 1080p panel).
+     */
     static String sysDisplaySize() {
+        return firstPanelSize(prop("sys.display-size"), prop("vendor.display-size"));
+    }
+
+    /** The first value that parses as WxH, else "". */
+    static String firstPanelSize(String... values) {
+        if (values == null) return "";
+        for (String v : values) if (parseWxH(v) != null) return v.trim();
+        return "";
+    }
+
+    private static String prop(String name) {
         try {
             Class<?> c = Class.forName("android.os.SystemProperties");
-            Object v = c.getMethod("get", String.class).invoke(null, "sys.display-size");
+            Object v = c.getMethod("get", String.class).invoke(null, name);
             return v == null ? "" : v.toString();
         } catch (Exception ignored) {
             return "";
         }
+    }
+
+    /** Sony 4K sets that publish no size property still declare this feature. */
+    static String panelSize(Context c) {
+        String s = sysDisplaySize();
+        if (!s.isEmpty()) return s;
+        try {
+            if ("Sony".equalsIgnoreCase(Build.MANUFACTURER) && Build.MODEL != null && Build.MODEL.startsWith("BRAVIA")
+                && c.getPackageManager().hasSystemFeature("com.sony.dtv.hardware.panel.qfhd"))
+                return "3840x2160";
+        } catch (Exception ignored) { }
+        return "";
     }
 
     /** Query string the item-detail and HLS endpoints understand (no leading ?). */

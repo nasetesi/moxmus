@@ -99,7 +99,30 @@ final class ServerApi {
         } finally { conn.disconnect(); }
     }
 
-        Bitmap getBitmap(String pathAndQuery) throws Exception {
+    /** 2.9.6: a caption file with its status. 202 means the server is still preparing the track. */
+    static final class Vtt {
+        final int code;
+        final String body;
+        final int retryAfterS;
+        Vtt(int code, String body, int retryAfterS) { this.code = code; this.body = body; this.retryAfterS = retryAfterS; }
+        boolean pending() { return code == 202; }
+    }
+
+    Vtt getVtt(String pathAndQuery) throws Exception {
+        HttpURLConnection conn = open(pathAndQuery);
+        conn.setUseCaches(false);
+        try {
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = read(in);
+            if (code >= 400) throw new ApiException(code, body);
+            int retry = 3;
+            try { retry = Integer.parseInt(conn.getHeaderField("Retry-After")); } catch (Exception ignored) { }
+            return new Vtt(code, body, Math.max(1, Math.min(retry, 15)));
+        } finally { conn.disconnect(); }
+    }
+
+    Bitmap getBitmap(String pathAndQuery) throws Exception {
         HttpURLConnection conn = open(pathAndQuery);
         try (InputStream in = conn.getInputStream()) {
             return BitmapFactory.decodeStream(in);

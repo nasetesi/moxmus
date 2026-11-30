@@ -56,6 +56,46 @@ final class CaptionSwitch {
         return false;
     }
 
+    private static final java.util.regex.Pattern EN_WORD =
+        java.util.regex.Pattern.compile("(^|[^a-z])(en|eng)([^a-z]|$)");
+
+    /**
+     * 2.9.7: an English subtitle track. The language code is checked first; a track with no code
+     * is judged by its label ("English", "English SDH", "eng", "Movie.en"). A sidecar file the
+     * server could not name at all (label "External", no language) is kept: it is the file the
+     * owner put next to the movie. SDH and forced English variants count.
+     */
+    static boolean isEnglish(JSONObject t) {
+        if (t == null) return false;
+        String lang = t.isNull("lang") ? "" : t.optString("lang").trim().toLowerCase(java.util.Locale.US);
+        if (!lang.isEmpty())
+            return lang.equals("en") || lang.equals("eng") || lang.equals("english") || lang.startsWith("en-")
+                || lang.startsWith("en_");
+        String label = t.optString("label").trim().toLowerCase(java.util.Locale.US);
+        if (label.contains("english") || EN_WORD.matcher(label).find()) return true;
+        return t.optString("key").startsWith("e") && (label.isEmpty() || label.equals("external"));
+    }
+
+    /**
+     * Indices of the tracks the Subtitles sheet lists: English only. The track that is on now is
+     * always listed so it can be seen and turned off. A title with no English track lists them all
+     * (as the Roku channel does) rather than showing an empty sheet.
+     */
+    static java.util.List<Integer> menuTracks(JSONArray subs, String currentKey) {
+        java.util.List<Integer> en = new java.util.ArrayList<>(), all = new java.util.ArrayList<>();
+        String cur = normalizeKey(currentKey);
+        boolean anyEnglish = false;
+        for (int i = 0; subs != null && i < subs.length(); i++) {
+            JSONObject t = subs.optJSONObject(i);
+            if (t == null) continue;
+            all.add(i);
+            boolean e = isEnglish(t);
+            anyEnglish |= e;
+            if (e || (!cur.isEmpty() && cur.equals(t.optString("key")))) en.add(i);
+        }
+        return anyEnglish ? en : all;
+    }
+
     static String langOf(JSONObject playback, String key) {
         String k = normalizeKey(key);
         if (k.isEmpty() || playback == null) return "";
