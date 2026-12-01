@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.8 -- 2026-12-01
+Web app styling only (`server/app/static/style.css`): on film, show and album pages in the browser and on the phone, the action buttons and the "Another way to watch" list are see-through glass (a light tint over a blur of the artwork behind them), matching the TV layout from 2.9.7. Resume / Play is a shade brighter instead of solid purple there. Buttons elsewhere are unchanged. No schema change (stays 16). Tests: `server/tests/test_v298.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.7 -- 2026-12-01
 TV layout only (`server/app/static/tv-plex.css`): on the film page the action buttons stay on one row, with the "..." button as a small square at the end instead of wrapping under Resume, and the buttons are see-through glass (a light tint over a blur of the artwork behind them), so their colour follows the film's backdrop. The focused button is still solid white. No schema change (stays 16). Tests: `server/tests/test_v297.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

@@ -1856,3 +1856,44 @@ html.tv-mode .samenet{display:none}
 /* 2.9.6: other ways to watch as buttons (TV layout) */
 .ways-row{margin:10px 0 2px;align-items:center}
 .ways-row .ways-lab,.ways-row .ways-now{font-size:.95em}
+
+/* 2.9.8: film page buttons are see-through in the browser and on the phone too, like the TV layout (2.9.7): a
+   light dark tint over a blur of the artwork behind them, so their colour follows the film. The TV layout has
+   its own rules in tv-plex.css and is left alone here. */
+html:not(.tv-mode) .detail .actions .btn,
+html:not(.tv-mode) .detail .actions .btn.big,
+html:not(.tv-mode) .detail .actions .btn.ghost,
+html:not(.tv-mode) .detail .vers select{
+  background:rgba(18,20,26,.30);
+  -webkit-backdrop-filter:blur(14px) saturate(1.5);
+  backdrop-filter:blur(14px) saturate(1.5);
+  border:1px solid rgba(255,255,255,.22);
+  color:#fff;
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
+}
+html:not(.tv-mode) .detail .actions #resume,
+html:not(.tv-mode) .detail .actions .btn.big:not(.ghost){
+  background:rgba(255,255,255,.22);
+}
+html:not(.tv-mode) .detail .actions .btn:hover,
+html:not(.tv-mode) .detail .vers select:hover{
+  background:rgba(255,255,255,.30);
+  border-color:rgba(255,255,255,.45);
+}
+html:not(.tv-mode) .detail .actions .btn:focus-visible,
+html:not(.tv-mode) .detail .vers select:focus-visible{
+  outline:2px solid #fff;
+  outline-offset:2px;
+}
+html:not(.tv-mode) .detail .actions .more-btn[aria-expanded="true"]{
+  background:rgba(255,255,255,.30);
+  border-color:rgba(255,255,255,.55);
+}
+html:not(.tv-mode) .detail .actions .btn[disabled]{
+  opacity:.45;
+}
+html:not(.tv-mode) .detail .vers select option{
+  background:#1f232c;
+  color:#e8e9ec;
+  text-shadow:none;
+}

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.9.8 -- 2026-12-01
+**Film page buttons are see-through in the browser and on the phone too, like on the TV.** Web app styling only (`app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed; the phone app shows this page, so it gets the new look from the server.
+
+Asked for on 2026-12-01 after the TV got see-through buttons in 2.9.7: "Lets make the buttons on the UI transparent like the app".
+
+- **Which buttons.** On a film, show or album page: Resume / Play, Play from start, Mark watched, Download, Next, the "..." button, and the "Another way to watch" list. They are a light dark tint over a blur of the artwork behind them, with a thin light edge and white text with a soft shadow. Resume / Play is a shade brighter than the rest; it is no longer solid purple on these pages.
+- **Hover and keyboard.** A button brightens under the pointer, and keyboard focus draws a white outline around it.
+- **Not changed:** buttons everywhere else (Settings, dialogs, the library pages, the player), which sit on a plain background where see-through would not show anything; the TV layout, which keeps its own rules from 2.9.7.
+- On a browser without the blur the buttons are simply see-through without it.
+- Tests: new `tests/test_v298.py`. Looked at in a desktop browser before it was written into the stylesheet; not yet on a phone.
+
 ## 2.9.7 -- 2026-12-01
 **TV film page: the buttons stay on one row and are see-through.** TV layout only (`app/static/tv-plex.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
 
