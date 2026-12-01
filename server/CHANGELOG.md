@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.8.7 -- 2026-12-01
+**Phone mini player: the title is readable, and the controls are on their own row.** The in-app music bar (web UI in the Android WebView) used to put cover art, title, previous, play, next, mute, the volume popover and close all on one row, so the title shrank to a letter or two on a phone. Phones and small tablets (max-width 820px) now use three rows: art, title/artist and close; elapsed time, seek bar and duration; then previous, play and next, evenly centred, with the volume popover on the right. Mute, the equalizer, add-to-playlist and the visualizer stay in the full now-playing screen. Desktop and TV layouts are unchanged. Next stays enabled when the queue has a following track. **No schema change (stays 16).** No new Android or Roku build is needed; a server update is enough for the phone app. Tests: `tests/test_v287.py`.
+
 ## 2.8.6 -- 2026-11-30
 **Web player: English-only Subtitles menu, and Play from start really starts at the beginning.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed.
 
