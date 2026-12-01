@@ -4996,7 +4996,10 @@ function startStream(mode, at) {
   P.mode = mode;
   P.netDead = false; P.netWait = false;
   SLOW.mark();
-  P.subBase = (mode === "direct") ? 0 : (at || 0);
+  // 2.9.1: local HLS playlists are asked for with full=1 and list the whole film, so the element's clock is
+  // the film's clock. Shared-server titles still get a list that starts at the playhead (clock from 0).
+  const fullList = it.id > 0;
+  P.subBase = (mode === "direct" || fullList) ? 0 : (at || 0);
   P._fragsLoaded = 0;
   P._fragsNeeded = START_SEGS_NEED;
   P._startReady = 0;
@@ -5018,7 +5021,7 @@ function startStream(mode, at) {
     showWait(mode === "remux" ? "Starting remux" : ("Starting transcode · " + qualName(mode)));
     setStatus(modeLabel(mode));
     const seg = (it.playback && it.playback.seg) || 2;
-    const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
+    const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}${fullList ? "&full=1" : ""}`;
     if (window.Hls && Hls.isSupported()) {
       const h = hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
       hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));

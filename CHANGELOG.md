@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.1 -- 2026-12-01
+Web player: seeking back no longer shows a network error and drops the quality, and Resume or a restarted stream no longer lands in the wrong place. The web player now asks for a playlist of the whole film (`full=1`), so its clock is the film's clock; on such a stream the server restarts ffmpeg at an earlier segment instead of refusing it. Playlists for the Android player and the Roku are unchanged. No schema change (stays 16). Tests: `server/tests/test_v291.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.0 -- 2026-12-01
 Search forgives word endings, word order and small typos: "Isolated" finds "The Isolate Thief", "matrx" finds The Matrix, "braking bad" finds Breaking Bad. The exact search runs first as before; when it finds fewer than 5 results in a section (movies, shows, albums) the closest titles are added after them. New `server/app/fuzzy.py`; `/api/search` gains a `closest` field. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v290.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

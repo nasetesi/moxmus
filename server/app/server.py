@@ -3032,7 +3032,7 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
                  hevc_el: str = "", mkv: str = "", ac3: str = "", eac3: str = "", hlsjs: str = "",
                  disp: int = 0, dec: int = 0, nocap: int = 0, surr: int = 0, burn: int = 0,
                  native: int = 0, acopy: int = 0, dts: str = "", truehd: str = "", hevc10: str = "",
-                 soft: int = 0, hsm: int = 1, u=Depends(auth.require_user)):
+                 soft: int = 0, hsm: int = 1, full: int = 0, u=Depends(auth.require_user)):
     if item_id < 0:
         rit = fed.local_item(-item_id, u)
         if rit:
@@ -3110,12 +3110,19 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
     if profile != "audio":
         try:
             s = transcode.get_session(it, profile, max(0, audio), u["id"], player, surr=surr, burn=burn, acopy=acopy)
+            if full:
+                s.full_list = True
             transcode.kickoff(s, play_start)
             # A playlist reload often arrives with start=0; kickoff keeps the
             # playhead, and the playlist must list from that run's first segment.
             play_start = max(0, int(getattr(s, "start_seg", play_start) or 0))
         except ValueError:
             pass
+    # 2.9.1: full=1 (the web player) lists every segment from 0, so the player's clock is the film's clock:
+    # the seek bar, the saved position and seeking back all work as in direct play. ffmpeg still starts at
+    # `start`. Without it (the Android player, Roku) the list starts at the playhead, as since 2.6.9.
+    if full:
+        play_start = 0
     return PlainTextResponse(transcode.playlist(it, _player_query(audio, player, surr=surr, burn=burn, acopy=acopy, session=sess), bounds, init, start=play_start), media_type="application/vnd.apple.mpegurl",
                              headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 

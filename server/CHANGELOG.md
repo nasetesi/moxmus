@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.9.1 -- 2026-12-01
+**Web player: seeking back works at once, and a stream that restarts mid-film lands in the right place.** Server (`app/server.py`, `app/transcode.py`) and the web app (`app/static/app.js`). **No schema change (stays 16).** No new Android or Roku build is needed, and nothing changes for them.
+
+Reported on 2026-12-01: skipping forward worked; going back showed a network error first and was slower.
+
+- **What was wrong.** Since 2.6.9 the playlist of a stream that starts mid-film lists segments from the playhead on (the Android player needs that). The web player was still written for a list of the whole film. Two things followed:
+  - **Seeking back** asked for a segment before the point ffmpeg was running from. The server treats that as a stray request (the 2.6.7 rule) and refused it. The player showed a network error, retried, and only got a picture back by starting a new stream at a lower quality (at once from 4K; after 15 seconds of retries from 1080p since 2.8.8).
+  - **That new stream, and every Resume, started in the wrong place.** The player's clock began at 0 at the playhead while it asked to start at the film position, so it jumped ahead by the same amount again, or to the end of the film. The seek bar and the saved position were measured from the playhead too.
+- **Now.** The web player asks for the playlist with `full=1`; the server then lists every segment from the beginning while ffmpeg still starts at the playhead. The player's clock is the film's clock again, as in direct play: Resume, the seek bar, the saved position and subtitles all use it. On such a stream the server treats a request for an earlier segment as what it is, a seek back, and restarts ffmpeg there.
+- **Unchanged:** playlists without `full=1` (Android player, Roku, shared-server streams) still start at the playhead and still ignore stray earlier requests. Titles from a shared server in the web player are not changed by this release and can still restart in the wrong place.
+- A position saved by the web player while this was wrong can be off; it corrects itself the next time the title is played and saved.
+- Tests: new `tests/test_v291.py` (22 checks: the refused segment from the server log, seeks back and forward on both kinds of playlist, the playlist text, the wiring). Not tried in a browser yet.
+
 ## 2.9.0 -- 2026-12-01
 **Search forgives word endings, word order and small typos.** Server (`app/server.py`, new `app/fuzzy.py`) and one line in the web app. **No schema change (stays 16).** No new Android or Roku build is needed: the apps use the same `/api/search`.
 
