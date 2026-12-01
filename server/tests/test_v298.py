@@ -24,8 +24,9 @@ check(tuple(int(x) for x in version.__version__.split(".")) >= (2, 9, 8), "versi
 
 css = (ROOT / "app/static/style.css").read_text()
 i = css.index("/* 2.9.8: film page buttons")
-blk = css[i:]
-rules = [(m.group(1), m.group(2)) for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", blk.split("*/", 1)[1])]
+j = css.find("\n/* 2.9.9", i)                 # later versions add their own blocks after this one
+blk = css[i:j] if j > 0 else css[i:]
+rules =[(m.group(1), m.group(2)) for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", blk.split("*/", 1)[1])]
 
 
 def rule(part):
@@ -63,7 +64,7 @@ tv = (ROOT / "app/static/tv-plex.css").read_text()
 check("/* 2.9.7: film page buttons" in tv and "html:not(.tv-mode)" not in tv[tv.index("/* 2.9.7: film page buttons"):],
       "the TV layout keeps its own 2.9.7 rules")
 js = (ROOT / "app/static/app.js").read_text()
-check('<div class="actions main-actions">' in js and '<div class="vers"><label for="ver-sel">' in js,
+check('<div class="actions main-actions">' in js and '<label for="ver-sel">Version</label><select id="ver-sel">' in js,
       "the page markup the rules target is what the page writes")
 check(re.search(r'class="detail[" ]', js) is not None or "detail" in js, "film pages carry the `detail` class")
 

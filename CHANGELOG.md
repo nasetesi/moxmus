@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.9 -- 2026-12-01
+TV layout only (`server/app/static/app.js`): the film page no longer shows the Download button or the "..." menu, leaving Resume, Play from start and Mark watched. The menu held admin upkeep (Fix match, Home rows, tags, Artwork settings, Download file, TMDB link, File info), which stays available in a browser and on the phone. In the browser and on the phone the "Another way to watch" list is now the site's own themed menu (`server/app/static/style.css`) instead of the browser's drop-down. No schema change (stays 16). Tests: `server/tests/test_v299.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.8 -- 2026-12-01
 Web app styling only (`server/app/static/style.css`): on film, show and album pages in the browser and on the phone, the action buttons and the "Another way to watch" list are see-through glass (a light tint over a blur of the artwork behind them), matching the TV layout from 2.9.7. Resume / Play is a shade brighter instead of solid purple there. Buttons elsewhere are unchanged. No schema change (stays 16). Tests: `server/tests/test_v298.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

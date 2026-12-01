@@ -1897,3 +1897,34 @@ html:not(.tv-mode) .detail .vers select option{
   color:#e8e9ec;
   text-shadow:none;
 }
+
+/* 2.9.9: the "Another way to watch" menu. The button is see-through like the other film page buttons (2.9.8); the
+   list is the shared frosted panel (.more-menu), not the browser's own drop-down. */
+.ways-pick .ways-lab{font-size:13px;color:var(--muted)}
+.ways-wrap{max-width:100%}
+.ways-btn{display:inline-flex;align-items:center;gap:10px;max-width:100%;text-align:left}
+.ways-btn .ways-cur{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ways-btn .ways-caret{flex:0 0 auto;font-size:11px;opacity:.8}
+.ways-menu{min-width:100%;width:max-content;max-width:min(680px,92vw)}
+.ways-menu .mi{justify-content:space-between;gap:14px}
+.ways-menu .mi.cur{font-weight:600}
+.ways-menu .mi[disabled]{opacity:.45;cursor:default}
+.ways-menu .mi[disabled]:hover{background:none}
+.ways-menu .ways-check{flex:0 0 auto;color:var(--acc-text)}
+html:not(.tv-mode) .detail .vers .ways-btn{
+  background:rgba(18,20,26,.30);
+  -webkit-backdrop-filter:blur(14px) saturate(1.5);
+  backdrop-filter:blur(14px) saturate(1.5);
+  border:1px solid rgba(255,255,255,.22);
+  color:#fff;
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
+}
+html:not(.tv-mode) .detail .vers .ways-btn:hover,
+html:not(.tv-mode) .detail .vers .ways-btn[aria-expanded="true"]{
+  background:rgba(255,255,255,.30);
+  border-color:rgba(255,255,255,.45);
+}
+html:not(.tv-mode) .detail .vers .ways-btn:focus-visible{
+  outline:2px solid #fff;
+  outline-offset:2px;
+}

@@ -95,7 +95,7 @@ def test_exclusive_open_kept():
     check('closeSiblingPops("sys")' in sys, "opening server status closes the other menus")
     mob = JS.split("function open(v)")[1].split("function setup()")[0]
     check('closeSiblingPops("acct")' in mob, "opening the profile menu closes the other menus")
-    check('closeSiblingPops("more")' in JS, "the details More menu joins the exclusive-open set")
+    check('closeSiblingPops("more")' in JS or ('bindPopMenu("more", "more-menu", "more")' in JS and "closeSiblingPops(name)" in JS), "the details More menu joins the exclusive-open set")   # 2.9.9: through bindPopMenu
     check('closeSiblingPops("ml")' in JS, "the library More menu joins the exclusive-open set")
 
 

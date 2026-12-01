@@ -120,7 +120,7 @@ else:
         check('data-way="7320"' in o["tvOther"] and "— fastest" in o["tvOther"] and "Now: Primary Server" in o["tvOther"],
               "TV, opened on the slower copy: the faster one is a button marked fastest")
         check(o["tv1"] == "", "TV: a title with one copy shows nothing extra")
-        check('<select id="ver-sel">' in o["desk"] and "way-btn" not in o["desk"] and o["desk"].count("<option") == 3,
+        check('id="ways-menu"' in o["desk"] and "way-btn" not in o["desk"] and o["desk"].count('role="menuitemradio"') == 3,
               "desktop and phone keep the list")
 check('$$("#view [data-way]").forEach(b => { b.onclick = () => { location.hash = "#/item/" + b.dataset.way; }; });' in js,
       "pressing a button opens that copy")

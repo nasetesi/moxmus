@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.9.9 -- 2026-12-01
+**TV film page: no Download button and no "..." menu. Browser and phone: the "Another way to watch" list matches the theme.** Web app (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Asked for on the Sony TV on 2026-12-01: "On the TV app I don't think we need the download and 3 dots menu."
+
+- On the TV layout a film page now has Resume, Play from start, Mark watched (and Next for an episode), with "Another way to watch" above them when there is another copy. The Download button and the "..." button are not drawn there.
+- **What was in "...", so it is clear what the TV no longer offers:** for admins only, Fix match, Accept suggestion, Match looks right, Home rows, + Tag, Artwork settings, Download file, a link to TMDB, and File info. None of these had another route with the remote. All of them are still there in a browser and on the phone.
+- Browser and phone keep both buttons.
+- **"Another way to watch" in the browser and on the phone** (asked for the same afternoon: "fix the other way to watch dropdown back ground to match the theme"). It was the browser's own drop-down, whose opened list is drawn by the browser and ignores the site's look. It is now the site's own menu: a see-through button naming the copy that is open, and the same frosted panel as the "..." menu and the profile menu, with one row per copy and a tick on the open one. Click or Enter opens it; the arrow keys move; Esc or a click elsewhere closes it; a copy on a share that is offline is shown dimmed and cannot be chosen. On a phone it opens as a sheet at the bottom, like the "..." menu.
+- Tests: new `tests/test_v299.py`; `test_v293.py`, `test_v296.py` and `test_v298.py` follow the new control. Not yet looked at on a TV or a phone.
+
 ## 2.9.8 -- 2026-12-01
 **Film page buttons are see-through in the browser and on the phone too, like on the TV.** Web app styling only (`app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed; the phone app shows this page, so it gets the new look from the server.
 
