@@ -27,7 +27,7 @@ check(".tabbar a.on{color:var(--acc-text)}" in mq, "active tab in MOXMUS purple"
 check("html.pl-open .tabbar{display:none}" in mq and 'classList.add("pl-open")' in js and 'classList.remove("pl-open")' in js, "tab bar hidden while the player is open")
 check("html.pl-open:has(#player.pip-min) .tabbar{display:grid}" in mq, "tab bar back while the player is minimised (PiP)")
 check(".audiobar{bottom:calc(62px" in mq and ".pip-chip{bottom:calc(" in mq and ".toast{bottom:calc(" in mq, "audio bar, PiP chip and toasts sit above the tab bar")
-check("#view{padding:calc(8px + var(--top-h,64px)) 14px calc(100px + var(--abar-space, 0px) + env(safe-area-inset-bottom))}" in mq and "html.ab-open{--abar-space:116px}" in mq, "page leaves room for the tab bar, and for the mini player when it is open")
+check("#view{padding:calc(8px + var(--top-h,64px)) 14px calc(100px + var(--abar-space, 0px) + env(safe-area-inset-bottom))}" in mq and "html.ab-open{--abar-space:156px}" in mq, "page leaves room for the tab bar, and for the mini player when it is open")
 # top bar
 check('id="m-search"' in html and '$("#m-search").onclick' in js, "top bar search icon opens the Search tab")
 check("#menubtn" in mq and ".top #search" in mq and ".top .snd-btn" in mq and "display:none!important" in mq, "menu button, search field and speaker hidden on phones")

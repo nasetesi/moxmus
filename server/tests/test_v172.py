@@ -46,7 +46,7 @@ def main():
     check('document.documentElement.classList.add("ab-open")' in js
           and 'document.documentElement.classList.remove("ab-open")' in js,
           "html.ab-open is set while the mini player is open and cleared when it closes")
-    check("var(--abar-space" in css and "html.ab-open{--abar-space:116px}" in css,
+    check("var(--abar-space" in css and "html.ab-open{--abar-space:156px}" in css,
           "phone #view padding grows by the mini-player height when music is playing")
     check("#view{padding:calc(8px + var(--top-h,64px)) 14px calc(100px + var(--abar-space, 0px) + env(safe-area-inset-bottom))}" in css,
           "every phone page (#view) uses the same bottom padding, not just Libraries")
@@ -54,8 +54,8 @@ def main():
     print("phone mini-player progress bar")
     mq = css[css.index("1.5.1: phone layout"):]
     mq = mq[mq.index("@media (max-width:820px)"):]
-    check("grid-template-columns:44px minmax(0,1fr) auto auto" in mq and "grid-template-rows:auto auto" in mq,
-          "phone mini player is a two-row grid (title/controls, then seek)")
+    check("grid-template-columns:48px minmax(0,1fr) 40px" in mq and "grid-template-rows:auto auto auto" in mq,
+          "phone mini player is a three-row grid (title, seek, then controls)")
     check(".ab-seek{grid-column:1/-1;grid-row:2;min-width:0;width:100%" in mq,
           "seek row spans the full width of the mini player")
     check("#ab-cur,#ab-dur{flex:none;white-space:nowrap}" in mq,

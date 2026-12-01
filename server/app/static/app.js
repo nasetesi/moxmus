@@ -4398,6 +4398,26 @@ function itemCapQuery() {
   if (isPhoneClass()) q.push("soft=" + softLevel());
   return q.length ? "?" + q.join("&") : "";
 }
+// 2.8.6: the Subtitles menu lists English tracks only (a 4K rip can carry 40 languages), the same rule as the
+// Android player 2.9.7 and the Roku channel 1.0.20. The language code decides; a track with no code is judged by its
+// label ("English", "English SDH", "eng", "Movie.en"). A sidecar file with no name at all is kept: it is the file the
+// owner put beside the movie. SDH and forced English variants count.
+function subIsEnglish(s) {
+  if (!s) return false;
+  const lang = String(s.lang == null ? "" : s.lang).trim().toLowerCase();
+  if (lang) return lang === "en" || lang === "eng" || lang === "english" || lang.indexOf("en-") === 0 || lang.indexOf("en_") === 0;
+  const label = String(s.label == null ? "" : s.label).trim().toLowerCase();
+  if (label.indexOf("english") >= 0 || /(^|[^a-z])(en|eng)([^a-z]|$)/.test(label)) return true;
+  return String(s.key || "").charAt(0) === "e" && (!label || label === "external");
+}
+// Keys the menu shows. The track that is on now is always listed so it can be seen and turned off; a title with no
+// English track lists every track rather than an empty menu.
+function subMenuKeys(subs, currentKey) {
+  const all = (subs || []).filter(s => s && s.key);
+  const en = all.filter(s => subIsEnglish(s));
+  if (!en.length) return all.map(s => s.key);
+  return all.filter(s => subIsEnglish(s) || (currentKey && s.key === currentKey)).map(s => s.key);
+}
 function subByKey(key) {
   if (!P || !P.it || !P.it.playback || !key) return null;
   return (P.it.playback.subtitles || []).find(s => s.key === key) || null;
@@ -4676,6 +4696,17 @@ async function playItem(id, startAt, opts) {
       if (!r || r.ok !== false) return;
     } catch (e) { /* fall through to the in-page player (and to the 2.0.2 app, which has no playNative) */ }
   }
+  // 2.8.6: Play from start must not land in the middle. A transcode or remux for this title that is still alive on
+  // the server for this player (its stop never arrived: a closed tab, a dropped connection) is reused, and the server
+  // keeps its late playhead when asked for start=0. End it first, so the request below is a new stream at 0.
+  if (opts.fromStart && it.id > 0) {
+    try {
+      await Promise.race([
+        api(`/api/items/${it.id}/stop?player=${encodeURIComponent(playerId())}`, { method: "POST" }),
+        new Promise(r => setTimeout(r, 1500))
+      ]);
+    } catch (e) {}
+  }
   stopAudio();
   if (P) { saveProgress(); PIP.leave(); teardownVideo(true); }   // 1.4.12: another film picked while one plays in picture-in-picture
   P = { it, start: startAt || 0, mode: null, audio: 0, lastSave: 0, triedDirect: false };
@@ -4737,7 +4768,11 @@ async function playItem(id, startAt, opts) {
     const want = localStorage.getItem("pl-subs");
     if (want && [...sb.options].some(o => o.value === want)) sb.value = want;
   } catch (e) {}
-  if (pb.subtitles.length) prefetchSubs(pb.subtitles.filter(s => !s.burn && s.kind !== "image").map(s => s.key));
+  if (pb.subtitles.length) {
+    // 2.8.6: warm the tracks the menu lists (English, and the one that is on), not whichever two come first in the file
+    const listed = subMenuKeys(pb.subtitles, sb.value);
+    prefetchSubs(pb.subtitles.filter(s => !s.burn && s.kind !== "image" && listed.includes(s.key)).map(s => s.key));
+  }
   $("#pl-next").classList.toggle("hidden", !it.next);
   video.controls = false;          // 1.4.13: our own bar replaces the browser's controls
   BAR.closePop();
@@ -5559,7 +5594,10 @@ const BAR = (() => {
     } else if (kind === "cc") {
       h("Subtitles");
       if (subs.options.length < 2) { const n = document.createElement("div"); n.className = "muted"; n.style.cssText = "padding:8px 12px 12px;font-size:14px"; n.textContent = "No subtitles found for this film."; pop.appendChild(n); }
-      else [...subs.options].forEach(o => pop.appendChild(item(o.value ? langName(o.textContent) : "Off", o.value === subs.value, () => { pick(subs, o.value); closePop(); })));
+      else {
+        const listed = subMenuKeys(P && P.it && P.it.playback && P.it.playback.subtitles, subs.value);   // 2.8.6: English only
+        [...subs.options].filter(o => !o.value || listed.includes(o.value)).forEach(o => pop.appendChild(item(o.value ? langName(o.textContent) : "Off", o.value === subs.value, () => { pick(subs, o.value); closePop(); })));
+      }
     } else if (kind === "aud") {
       h("Audio");
       [...aud.options].forEach(o => pop.appendChild(item(o.textContent, o.value === aud.value, () => { pick(aud, o.value); closePop(); })));
