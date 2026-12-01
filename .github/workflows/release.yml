@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["server-v*"]     # a release is named after the server version (docs/releasing.md)
   workflow_dispatch: {}
 
 permissions:
@@ -13,6 +13,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Versions in this release
+        id: ver
+        run: |
+          server="$(sed -n 's/^__version__ *= *"\(.*\)"/\1/p' server/app/version.py)"
+          player="$(sed -n "s/^ *versionName *['\"]\(.*\)['\"].*/\1/p" android/app/build.gradle | head -1)"
+          roku="$(awk -F= '/^major_version=/{a=$2} /^minor_version=/{b=$2} /^build_version=/{c=$2+0} END{print a"."b"."c}' roku/manifest)"
+          [ -n "$server" ] || { echo "::error::server version not found"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "server-v$server" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match server/app/version.py ($server); expected server-v$server"; exit 1
+          fi
+          echo "server=$server" >> "$GITHUB_OUTPUT"; echo "player=$player" >> "$GITHUB_OUTPUT"; echo "roku=$roku" >> "$GITHUB_OUTPUT"
+          echo "Server $server, Android player $player, Roku channel $roku"
 
       - name: Server tests (static and unit)
         run: |
@@ -53,7 +66,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: movinite-${{ github.ref_name }}
+          name: moxmus-server-${{ steps.ver.outputs.server }}
           path: dist/*
 
       - name: Draft GitHub Release
@@ -61,5 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/* --draft --title "Movinite ${{ github.ref_name }}" \
-            --notes "See CHANGELOG.md and server/CHANGELOG.md. Verify downloads with the .sha256 files."
+          gh release create "${{ github.ref_name }}" dist/* --draft --title "MOXMUS Server ${{ steps.ver.outputs.server }}" \
+            --notes "**Contains:** server ${{ steps.ver.outputs.server }}, Android player ${{ steps.ver.outputs.player }}, Roku channel ${{ steps.ver.outputs.roku }} (source in roku/). The three are numbered separately; the release is named after the server.
+
+          See CHANGELOG.md and server/CHANGELOG.md. Verify downloads with the .sha256 files."
