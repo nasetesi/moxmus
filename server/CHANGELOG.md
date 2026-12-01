@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.9.2 -- 2026-12-01
+**Direct Play is no longer slowed by the server's own background check, and that check now shows in the UI.** Server (`app/preload.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Reported on 2026-12-01 from the Sony TV: a 4K film opened in Direct Play and spun for about 3.5 minutes, and nothing in the UI showed that the server was busy. The share was slow to answer at that moment; the server's HDR check of 4K films (which reads frames of one film after another off the same share) kept running through all of it.
+
+- **An open Direct Play request holds background work.** Direct Play used to hold it for 20 seconds, renewed as video data flowed. A request still waiting for the share sends no data, so the hold ran out and the HDR check went back to the share. The hold now lasts for as long as the request is open (and has made progress in the last 5 minutes), and ends the moment the response has been read or the viewer leaves.
+- **The HDR check waits for a quiet server.** It only runs when nobody has streamed for 3 minutes (a restart counts as activity), and checks one film every 10 seconds instead of going again 0.6 seconds after the last.
+- **It shows in the UI.** `/api/activity` has a new `background` list. Admins see "Checking 4K films for HDR — 1,191 / 1,345" in the top indicator when nothing else is running, with "paused while something is playing" or "resumes in 2 min" when it is not running, and Settings > Scans has a Background check panel. It never makes the page poll faster.
+- **Not in this release:** why the share stalled and what held the server's worker threads during it (not established), failing fast on a share already marked as not responding, and a review of how many 4K films the check classifies as SDR.
+- Tests: new `tests/test_v292.py` (42 checks: the hold with a request that sends nothing for two minutes, the file route end to end with a real file, the quiet and pacing rules, the activity answer, the UI text under node).
+
 ## 2.9.1 -- 2026-12-01
 **Web player: seeking back works at once, and a stream that restarts mid-film lands in the right place.** Server (`app/server.py`, `app/transcode.py`) and the web app (`app/static/app.js`). **No schema change (stays 16).** No new Android or Roku build is needed, and nothing changes for them.
 

@@ -57,6 +57,14 @@ function artText(a, withName) {
   if (a.state === "queued") return `Saving artwork queued${withName ? " &middot; " + esc(a.name) : ""}`;
   return `Saving artwork${withName ? " &middot; " + esc(a.name) : ""} ${a.total ? nf(a.done) + " / " + nf(a.total) : "&hellip;"}${a.written ? " &middot; " + nf(a.written) + " files" : ""}`;
 }
+// 2.9.2: slow background checks that are not a scan (the HDR check of 4K films)
+function bgText(b) {
+  if (!b || b.kind !== "hdr") return "";
+  const n = `${nf(b.done)} / ${nf(b.total)}`;
+  if (b.state === "paused") return `Checking 4K films for HDR &mdash; ${n} &middot; paused while something is playing`;
+  if (b.state === "waiting") return `Checking 4K films for HDR &mdash; ${n} &middot; resumes ${b.resumes_in_s > 60 ? "in " + fmtEta(b.resumes_in_s) : "in a moment"}`;
+  return `Checking 4K films for HDR &mdash; ${n}`;
+}
 // ---- live activity: one small request every 1.5 s while something runs, every 8 s otherwise
 const ACT = { d: null, prev: {}, timer: null, lastLive: 0, wasActive: false };
 async function pollActivity() {
@@ -103,7 +111,17 @@ function renderActivityPill(d) {
   const scans = d.scans.filter(s => s.state === "scanning" || s.state === "queued").sort((a, b) => (a.state === "scanning" ? -1 : 1));
   const metas = d.metadata.filter(m => m.state === "running" || m.state === "queued");
   const arts = (d.artwork || []).filter(a => a.state === "running" || a.state === "queued");
-  if (!scans.length && !metas.length && !arts.length) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  // 2.9.2: with nothing else going on, admins see the background check (it had no sign in the UI at all)
+  const bg = (ME && ME.is_admin && (d.background || [])[0]) || null;
+  if (!scans.length && !metas.length && !arts.length) {
+    if (!bg) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+    const p = bg.total ? 100 * bg.done / bg.total : null;
+    el.innerHTML = `${bg.state === "running" ? `<span class="spin"></span>` : ""}<span class="act-main">${bgText(bg)}</span>
+    <span class="act-bar ${p == null ? "indet" : ""}" style="${p == null ? "" : `width:${p}%`}"></span>`;
+    el.title = "Background check -- click for details";
+    el.classList.remove("hidden");
+    return;
+  }
   let main, pct = null, sub = "";
   if (scans.length) {
     const st = scans[0]; main = scanText(st, true); pct = scanPct(st);
@@ -3501,7 +3519,11 @@ async function viewSettings(tab) {
       const logsArr = await Promise.all(libs.map(l => api(`/api/libraries/${l.id}/scan/log?n=40`).catch(() => [])));
       if (tok !== route._token || !$("#scans-panel")) return;
       const stuck = {}; $$(".scanlog").forEach(el => { stuck[el.dataset.lib] = el.scrollHeight - el.scrollTop - el.clientHeight > 30 ? el.scrollTop : null; });
-      $("#scans-panel").innerHTML = libs.length ? libs.map((l, i) => {
+      const bgs = (act.background || []).filter(b => bgText(b));
+      const bgHtml = bgs.map(b => `<div class="panel"><div class="row-head"><h3 style="margin:0">Background check <span class="chip ${b.state === "running" ? "warn" : ""}">${b.state === "running" ? "running" : b.state === "paused" ? "paused" : "waiting"}</span></h3></div>
+          <div style="margin:12px 0 4px">${bgText(b)}</div><div class="prog wide"><div style="width:${b.total ? Math.min(100, 100 * b.done / b.total) : 0}%"></div></div>
+          <div class="help" style="margin-top:8px">Reads a few frames of each 4K film to tell real HDR from SDR. It only runs when nothing has been playing for a few minutes, and stops as soon as something plays.</div></div>`).join("");
+      $("#scans-panel").innerHTML = bgHtml + (libs.length ? libs.map((l, i) => {
         const st = l.scan || {}, busy = st.state === "scanning" || st.state === "queued";
         const m = act.metadata.find(x => x.library_id === l.id) || l.meta;
         const pct = scanPct(st);
@@ -3526,7 +3548,7 @@ async function viewSettings(tab) {
             return `<div class="help" style="margin-top:6px">Artwork to folders: ${run ? artText(aw, false) + ` <button class="btn danger small" data-awstop="${l.id}">Stop</button>` : aw.state === "error" ? `<span style="color:var(--bad)">${esc(aw.error || "error")}</span>` : aw.state + ` &middot; ${nf(aw.written)} files written, ${nf(aw.skipped)} skipped${aw.errors ? ", " + nf(aw.errors) + " errors" : ""}`}${aw.last_error ? ` <span style="color:var(--bad)">(${esc(aw.last_error)})</span>` : ""}</div>`; })()}
           ${lines.length ? `<details ${busy || stuck[l.id] !== undefined ? "open" : ""}><summary class="help" style="cursor:pointer;margin-top:10px">Recent log (${lines.length})</summary>
             <div class="scanlog" data-lib="${l.id}">${lines.map(x => `<div class="ll ${x.level}"><span>${new Date(x.t * 1000).toLocaleTimeString()}</span> ${esc(x.msg)}</div>`).join("")}</div></details>` : ""}
-        </div>`; }).join("") : `<div class="empty">No libraries yet.</div>`;
+        </div>`; }).join("") : `<div class="empty">No libraries yet.</div>`);
       $$(".scanlog").forEach(el => { const k = stuck[el.dataset.lib]; el.scrollTop = k == null ? el.scrollHeight : k; });
       $$("[data-awstop]").forEach(b => b.onclick = async () => { b.disabled = true; await api(`/api/libraries/${b.dataset.awstop}/artwork/cancel`, { method: "POST" }); toast("Stopping..."); });
       $$("[data-cancel]").forEach(b => b.onclick = async () => { if (!confirm("Stop this scan? Items found so far are kept.")) return; b.disabled = true; try { await api(`/api/libraries/${b.dataset.cancel}/scan/cancel`, { method: "POST" }); toast("Cancelling..."); } catch (e) { toast(e.message, true); } draw(); });

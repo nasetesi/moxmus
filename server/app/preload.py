@@ -86,6 +86,54 @@ def note_direct_play():
         _direct_until = time.time() + DIRECT_BUSY_S
 
 
+# 2.9.2: note_direct_play() holds background work for 20 s and is renewed as data flows. A Direct Play
+# request that waits on a slow share (getsize / open / the first read) sends no data, so the hold ran out
+# and the HDR check went back to probing the same share (2026-12-01: 3.5 minutes of spinner on the Sony TV).
+# An open request now holds background work for as long as it is open and has made progress in the last
+# DIRECT_OPEN_S; a request that was never read to the end ages out the same way.
+DIRECT_OPEN_S = 300.0
+_direct_open = {}
+_direct_seq = [0]
+
+
+def direct_begin():
+    """A Direct Play request is about to touch the share. Returns a token for direct_touch / direct_end."""
+    with _lock:
+        _direct_seq[0] += 1
+        tok = _direct_seq[0]
+        _direct_open[tok] = time.time()
+        if len(_direct_open) > 64:            # requests that were never read to the end
+            now = time.time()
+            for k in [k for k, t in _direct_open.items() if now - t >= DIRECT_OPEN_S]:
+                _direct_open.pop(k, None)
+    return tok
+
+
+def direct_touch(tok):
+    with _lock:
+        if tok in _direct_open:
+            _direct_open[tok] = time.time()
+
+
+def direct_end(tok):
+    with _lock:
+        _direct_open.pop(tok, None)
+
+
+def direct_open_count(now=None):
+    now = time.time() if now is None else now
+    with _lock:
+        return sum(1 for t in _direct_open.values() if now - t < DIRECT_OPEN_S)
+
+
+_last_busy = [time.time()]      # 2.9.2: when a viewer was last seen (start-up counts, so a restart waits too)
+
+
+def quiet_for(now=None):
+    """Seconds since anybody was streaming."""
+    return max(0.0, (time.time() if now is None else now) - _last_busy[0])
+
+
 def busy():
     """True when a viewer is actively using a transcode/remux session, or Direct Play recently.
 
@@ -96,13 +144,15 @@ def busy():
     pauses a running download job.
     """
     now = time.time()
-    if now < _direct_until:
+    if now < _direct_until or direct_open_count(now):
+        _last_busy[0] = now
         return True
     window = session_busy_s()
     for s in list(transcode._sessions.values()):
         if getattr(s, "destroyed", False):
             continue
         if now - (s.last_access or 0) < window:
+            _last_busy[0] = now
             return True
     return False
 
@@ -706,13 +756,16 @@ def _do_one_hdr():
     2.6.1 also re-checks stored hdr10-mistagged titles so leftover-SEI SDR files
     (Heart of the Beast) are flipped to sdr without waiting for the next play."""
     from . import hdr as hdrmod
+    # 2.9.2: this reads frames of a 4K file off the share. Only after nobody has streamed for a while, and
+    # not more often than every HDR_EVERY_S (it used to go again 0.6 s after the last one).
+    now = time.time()
+    if quiet_for(now) < HDR_QUIET_S or now < _hdr_next[0]:
+        return False
     try:
         rows = db.rows(
             "SELECT id, path, pix_fmt, width, height, color_transfer, color_primaries, color_space, hdr_type "
-            "FROM items WHERE media_type='video' AND probed=1 "
+            "FROM items WHERE " + _HDR_WHERE + " "
             "AND (hdr_type IS NULL OR hdr_type='hdr10-mistagged') "
-            "AND (pix_fmt LIKE '%10%' OR pix_fmt LIKE '%12%' OR pix_fmt LIKE '%p010%') "
-            "AND (COALESCE(width,0) >= 3840 OR COALESCE(height,0) >= 2160) "
             "ORDER BY CASE WHEN hdr_type='hdr10-mistagged' THEN 0 ELSE 1 END, added_at DESC LIMIT 20")
     except Exception:
         # Column missing on a pre-migrate process; migrate() adds it on startup.
@@ -734,8 +787,43 @@ def _do_one_hdr():
             continue
         hdrmod.store(row["id"], result)
         log.info("hdr backfill item %s -> %s (%s)", row["id"], result.get("kind"), result.get("reason"))
+        _hdr_next[0] = time.time() + HDR_EVERY_S
+        _hdr_count["t"] = 0
         return True
     return False
+
+
+HDR_QUIET_S = 180.0          # 2.9.2: nobody streaming for this long before the HDR check reads the share
+HDR_EVERY_S = 10.0           # and at most one film per this long
+_hdr_next = [0.0]
+_hdr_count = {"t": 0.0, "v": None}
+_HDR_WHERE = ("media_type='video' AND probed=1 "
+              "AND (pix_fmt LIKE '%10%' OR pix_fmt LIKE '%12%' OR pix_fmt LIKE '%p010%') "
+              "AND (COALESCE(width,0) >= 3840 OR COALESCE(height,0) >= 2160)")
+
+
+def hdr_status(now=None):
+    """2.9.2: the HDR check of 4K films, for /api/activity. None when there is nothing left to check."""
+    now = time.time() if now is None else now
+    if _hdr_count["v"] is None or now - _hdr_count["t"] > 5:
+        try:
+            r = db.row("SELECT COUNT(*) total, SUM(CASE WHEN hdr_type IS NULL OR hdr_type='hdr10-mistagged' THEN 1 ELSE 0 END) todo "
+                       "FROM items WHERE " + _HDR_WHERE)
+            _hdr_count["v"] = (int(r["total"] or 0), int(r["todo"] or 0))
+        except Exception:
+            _hdr_count["v"] = (0, 0)
+        _hdr_count["t"] = now
+    total, left = _hdr_count["v"]
+    if left <= 0:
+        return None
+    if busy():
+        state = "paused"
+    elif quiet_for(now) < HDR_QUIET_S:
+        state = "waiting"
+    else:
+        state = "running"
+    return {"kind": "hdr", "state": state, "done": total - left, "total": total, "left": left,
+            "resumes_in_s": int(max(0, HDR_QUIET_S - quiet_for(now))) if state == "waiting" else 0}
 
 
 # ---------------------------------------------------------------------------
