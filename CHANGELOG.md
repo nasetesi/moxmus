@@ -1,5 +1,14 @@
 # Changelog
 
+## Server 2.9.1 -- 2026-12-01
+Web player: seeking back no longer shows a network error and drops the quality, and Resume or a restarted stream no longer lands in the wrong place. The web player now asks for a playlist of the whole film (`full=1`), so its clock is the film's clock; on such a stream the server restarts ffmpeg at an earlier segment instead of refusing it. Playlists for the Android player and the Roku are unchanged. No schema change (stays 16). Tests: `server/tests/test_v291.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.9.0 -- 2026-12-01
+Search forgives word endings, word order and small typos: "Isolated" finds "The Isolate Thief", "matrx" finds The Matrix, "braking bad" finds Breaking Bad. The exact search runs first as before; when it finds fewer than 5 results in a section (movies, shows, albums) the closest titles are added after them. New `server/app/fuzzy.py`; `/api/search` gains a `closest` field. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v290.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.8.10 -- 2026-12-01
+Web player only (`server/app/static/app.js`). When the connection cannot keep up with the quality (three stalls, or 8 seconds of stalling, in a minute) the player moves to a lower quality at the same position by itself, picking the best one the measured download speed can carry. A quality picked by hand is left alone, the step is not saved as the setting, and it does not step back up. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v2810.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.8.9 -- 2026-12-01
 Server only (`server/app/transcode.py`). Seeking three times in a minute (or two seeks, then close and Resume) used to trip the restart rate limit and block the stream for 45 seconds; only repeated starts on the same spot count now. The GPU stall watchdog no longer fires while restarts are blocked, which used to drop a stream from full GPU to CPU in one step and keep it there for 30 minutes. No schema change (stays 16). Tests: `server/tests/test_v289.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

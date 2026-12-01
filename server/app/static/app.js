@@ -2303,6 +2303,7 @@ async function viewSearch(q) {
   const d = await api("/api/search?q=" + enc(q));
   if (mq.value.trim() && mq.value.trim() !== q && document.activeElement === mq) return;   // a newer search is on its way
   let html = `<h2>Results for "${esc(q)}"</h2>`;
+  if (d.closest) html += `<p class="muted s-closest">Includes the closest titles to what you typed.</p>`;   // 2.9.0
   if (d.items.length) html += `<h3>Movies &amp; videos</h3><div class="grid">${d.items.map(i => cardItem(i)).join("")}</div>`;
   if (d.shows.length) html += `<h3>Shows</h3><div class="grid">${d.shows.map(s => cardShow(s.library_id, s)).join("")}</div>`;
   if (d.episodes.length) html += `<h3>Episodes</h3><div class="grid">${d.episodes.map(i => cardItem(i)).join("")}</div>`;
@@ -4994,7 +4995,11 @@ function startStream(mode, at) {
   teardownVideo(false);
   P.mode = mode;
   P.netDead = false; P.netWait = false;
-  P.subBase = (mode === "direct") ? 0 : (at || 0);
+  SLOW.mark();
+  // 2.9.1: local HLS playlists are asked for with full=1 and list the whole film, so the element's clock is
+  // the film's clock. Shared-server titles still get a list that starts at the playhead (clock from 0).
+  const fullList = it.id > 0;
+  P.subBase = (mode === "direct" || fullList) ? 0 : (at || 0);
   P._fragsLoaded = 0;
   P._fragsNeeded = START_SEGS_NEED;
   P._startReady = 0;
@@ -5016,7 +5021,7 @@ function startStream(mode, at) {
     showWait(mode === "remux" ? "Starting remux" : ("Starting transcode · " + qualName(mode)));
     setStatus(modeLabel(mode));
     const seg = (it.playback && it.playback.seg) || 2;
-    const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
+    const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}${fullList ? "&full=1" : ""}`;
     if (window.Hls && Hls.isSupported()) {
       const h = hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
       hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));
@@ -5046,6 +5051,65 @@ function startStream(mode, at) {
   video.play().catch(() => {});
   armStartWatch();
 }
+
+// 2.8.10: a connection too slow for the quality used to buffer for ever (only errors stepped down). Three
+// stalls, or 8 s of stalling, inside a minute of play now move to a lower quality at the same position:
+// the best one the measured download speed can carry (70% of it), or the next one down when there is no
+// measurement yet. Stalls in the first 8 s after a start or a seek do not count. A quality picked by hand
+// during this playback is left alone, the step is not saved as the user's choice, and it never steps up.
+const SLOW_RULE = { windowMs: 60000, stalls: 3, stallMs: 8000, settleMs: 8000, coolMs: 20000, headroom: 0.7, minFrags: 5 };
+const SLOW_KBPS = { "1080p": 8200, "720p": 4160, "480p": 1630, "360p": 900 };   // video + audio of transcode.PROFILES
+function slowLadder(pb) {
+  const hk = (pb && pb.hires_kbps) || {};
+  const hi = ((pb && pb.hires) || []).map(p => ({ id: p, kbps: (hk[p] && (hk[p].h264 || hk[p].hevc)) || (p === "2160p" ? 25000 : 12000), hires: true }));
+  const lo = ((pb && pb.profiles) || []).map(p => ({ id: p, kbps: SLOW_KBPS[p] || 4000 }));
+  return hi.concat(lo).sort((a, b) => parseInt(b.id, 10) - parseInt(a.id, 10));
+}
+function slowPick(st) {
+  const R = SLOW_RULE;
+  if (st.userPicked || st.now - (st.lastSwitch || 0) < R.coolMs) return "";
+  const from = (st.since || 0) + R.settleMs;
+  const rec = (st.stalls || []).filter(s => s.t >= from && st.now - s.t <= R.windowMs);
+  const ms = rec.reduce((a, s) => a + (s.ms != null ? s.ms : st.now - s.t), 0);
+  if (rec.length < R.stalls && ms < R.stallMs) return "";
+  const base = String(st.mode).split(".")[0];
+  const i = st.ladder.findIndex(r => r.id === base);
+  const below = i >= 0 ? st.ladder.slice(i + 1) : st.ladder.filter(r => !r.hires);   // direct / remux: any transcode
+  if (!below.length) return "";
+  if (st.kbps > 0) return (below.find(r => r.kbps <= st.kbps * R.headroom) || below[below.length - 1]).id;
+  return below[0].id;
+}
+const SLOW = {
+  mark() { if (P) P.slowSince = Date.now(); },                    // a new stream or a seek: start counting again
+  stop() { if (P) { clearTimeout(P.slowTimer); P.slowTimer = 0; P.slowOpen = null; } },
+  begin() {
+    if (!P || P.slowOpen) return;
+    P.slowStalls = (P.slowStalls || []).slice(-19);
+    P.slowOpen = { t: Date.now(), ms: null }; P.slowStalls.push(P.slowOpen);
+    clearTimeout(P.slowTimer); P.slowTimer = setTimeout(() => SLOW.check(), SLOW_RULE.stallMs + 200);
+  },
+  end() {
+    if (!P || !P.slowOpen) return;
+    P.slowOpen.ms = Date.now() - P.slowOpen.t; P.slowOpen = null;
+    clearTimeout(P.slowTimer); P.slowTimer = 0;
+    SLOW.check();
+  },
+  check() {
+    if (!P) return;
+    if (P.slowOpen) { clearTimeout(P.slowTimer); P.slowTimer = setTimeout(() => SLOW.check(), 3000); }   // still stalled: look again
+    if (P.netDead || P.netWait || video.seeking || video.paused) return;
+    const s = PST.s || {};
+    const kbps = s.frags >= SLOW_RULE.minFrags && s.fragMs > 0 ? (s.bytes * 8) / s.fragMs : 0;
+    const to = slowPick({ now: Date.now(), since: P.slowSince, lastSwitch: P.slowLast, stalls: P.slowStalls, userPicked: !!P.userPicked,
+                          mode: P.mode, ladder: slowLadder(P.it.playback), kbps });
+    if (!to) return;
+    const mode = /^(2160p|1440p)$/.test(to) ? hiresMode(to) : to;
+    const at = video.currentTime || P.start;
+    P.slowLast = Date.now(); P.slowStalls = [];
+    toast(`Slow connection, switching to ${qualName(mode)}`);
+    startStream(mode, at);
+  }
+};
 
 // 2.8.8: a fatal network error used to call hls.startLoad() at once, every time, for ever, and never tried a
 // lighter stream. Now: wait and retry (1, 2, 4, 8 s; a loaded segment resets the count), then start one new
@@ -5121,13 +5185,15 @@ video.addEventListener("error", () => {
   else if (P) setStatus("Playback error");
 });
 ["playing", "seeked"].forEach(ev => video.addEventListener(ev, () => PST.waitEnd()));
+video.addEventListener("seeked", () => SLOW.mark());
+["playing", "seeked"].forEach(ev => video.addEventListener(ev, () => SLOW.end()));
 ["playing", "canplay", "loadeddata", "progress"].forEach(ev => video.addEventListener(ev, () => {
   tickLoadProgress();
   if (video.videoWidth > 0) hideWait();
 }));
 video.addEventListener("waiting", () => {
   if (!P || video.seeking) return;
-  if (video.currentTime > 0.2) PST.waitStart();
+  if (video.currentTime > 0.2) { PST.waitStart(); SLOW.begin(); }
   if (video.currentTime > 0.2) showWait("");   // mid-play: ring only, no "Buffering…"
   else {
     showWait($("#pl-wait-t") && $("#pl-wait-t").textContent ? $("#pl-wait-t").textContent : "Starting…");
@@ -5254,6 +5320,7 @@ $("#pl-subs").onchange = () => {
 };
 $("#pl-quality").onchange = () => {
   let m = $("#pl-quality").value; localStorage.setItem("quality", m === "direct" ? "auto" : m);
+  if (P) P.userPicked = true;   // 2.8.10: a quality chosen by hand is not changed automatically
   if (isBurnSub($("#pl-subs").value) && (m === "direct" || m === "remux")) {
     const pb = P.it.playback;
     const hi = (pb.hires || []).map(p => hiresMode(p));
@@ -5286,6 +5353,7 @@ video.addEventListener("playing", () => { if (P) { P.played = true; setStatus(mo
 function teardownVideo(stopServer) {
   clearStartWatch();
   if (P && P.netTimer) { clearTimeout(P.netTimer); P.netTimer = 0; }
+  SLOW.stop();
   try { PST.flush("close"); PST.reset(); } catch (e) {}
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute("src"); $$("track", video).forEach(t => t.remove()); video.load();

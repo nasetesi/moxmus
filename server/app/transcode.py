@@ -921,6 +921,11 @@ class Session:
         while the viewer is an hour in. Restarting there kills the playhead
         encode and the player falls over.
         """
+        # 2.9.1: the web player's playlist lists the whole film (full=1), so an earlier segment is the viewer
+        # seeking back, not a stray request for the first URI. It was refused, the player showed a network
+        # error, and it only got its picture back by starting a new stream at a lower quality.
+        if getattr(self, "full_list", False):
+            return False
         seg = max(0, int(seg or 0))
         # Compare to start_seg, not last_req: a playlist reload with the
         # original start=2021 must not look like a rewind just because the
@@ -1018,6 +1023,8 @@ class Session:
                 # Do not relaunch the same failing GPU stage in a loop (that flipped the badge).
                 # 2.6.7: if ffmpeg died mid-watch, restart at the playhead, not at a stray 0.
                 self._handle_not_running(self._clamp_start(n))
+            elif n < self.start_seg and getattr(self, "full_list", False):
+                self.start(n)          # 2.9.1: a real seek back (see _should_ignore_backward)
             elif n < self.start_seg:
                 # A live encode already started later; do not rewind for seg0.
                 pass

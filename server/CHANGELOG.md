@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.9.1 -- 2026-12-01
+**Web player: seeking back works at once, and a stream that restarts mid-film lands in the right place.** Server (`app/server.py`, `app/transcode.py`) and the web app (`app/static/app.js`). **No schema change (stays 16).** No new Android or Roku build is needed, and nothing changes for them.
+
+Reported on 2026-12-01: skipping forward worked; going back showed a network error first and was slower.
+
+- **What was wrong.** Since 2.6.9 the playlist of a stream that starts mid-film lists segments from the playhead on (the Android player needs that). The web player was still written for a list of the whole film. Two things followed:
+  - **Seeking back** asked for a segment before the point ffmpeg was running from. The server treats that as a stray request (the 2.6.7 rule) and refused it. The player showed a network error, retried, and only got a picture back by starting a new stream at a lower quality (at once from 4K; after 15 seconds of retries from 1080p since 2.8.8).
+  - **That new stream, and every Resume, started in the wrong place.** The player's clock began at 0 at the playhead while it asked to start at the film position, so it jumped ahead by the same amount again, or to the end of the film. The seek bar and the saved position were measured from the playhead too.
+- **Now.** The web player asks for the playlist with `full=1`; the server then lists every segment from the beginning while ffmpeg still starts at the playhead. The player's clock is the film's clock again, as in direct play: Resume, the seek bar, the saved position and subtitles all use it. On such a stream the server treats a request for an earlier segment as what it is, a seek back, and restarts ffmpeg there.
+- **Unchanged:** playlists without `full=1` (Android player, Roku, shared-server streams) still start at the playhead and still ignore stray earlier requests. Titles from a shared server in the web player are not changed by this release and can still restart in the wrong place.
+- A position saved by the web player while this was wrong can be off; it corrects itself the next time the title is played and saved.
+- Tests: new `tests/test_v291.py` (22 checks: the refused segment from the server log, seeks back and forward on both kinds of playlist, the playlist text, the wiring). Not tried in a browser yet.
+
+## 2.9.0 -- 2026-12-01
+**Search forgives word endings, word order and small typos.** Server (`app/server.py`, new `app/fuzzy.py`) and one line in the web app. **No schema change (stays 16).** No new Android or Roku build is needed: the apps use the same `/api/search`.
+
+Reported on 2026-12-01: typing "Isolated" found nothing, the film is "The Isolate Thief". Search only matched the exact text typed, anywhere in a title.
+
+- **What still happens first:** the exact search, unchanged, with the same order.
+- **What is new:** when a section (movies and videos, shows, albums) has fewer than 5 exact results and at least 3 letters were typed, the closest titles are added after them, up to 20 per section. Every word typed must match some word of the title:
+  - another ending of the same word: *isolated* / *isolate*, *thieves* / *thief*, *mandalorians*
+  - words in another order, or with words missing: *thief isolate*
+  - a small typo, in words of 4 letters or more: *theif*, *matrx*, *braking bad*, *abby road*
+  - accents, apostrophes and punctuation: *amelie*, *schindlers*, *spiderman*, *walle*
+  - "the", "a", "of" and the like in what you typed never decide a match.
+- The search page says "Includes the closest titles to what you typed." when any were added. `/api/search` has a new `closest` field (true / false); everything else in the answer is as before.
+- A title on two shares or in 4K and 1080p is still one result, and libraries a user cannot see are still left out.
+- Not covered: episode titles and music tracks (exact search only, as before), titles on a shared server, and search inside a single library page.
+- Speed: about 0.1 s for 8,000 titles on the development machine; it only runs when the exact search finds little.
+- Tests: new `tests/test_v290.py` (41 checks: the scoring, and `/api/search` on a small library).
+
+## 2.8.10 -- 2026-12-01
+**Web player: a connection too slow for the quality now steps down by itself.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed. 2.8.10 is the last 2.8.x release; the next server version is 2.9.0.
+
+Seen on 2026-12-01: a 4K title played through the public address (about 5 Mbps on that path, the stream needs about 25) buffered in and out for as long as it played. The player only stepped down on errors, never on a link that was merely slow.
+
+- **The rule.** Three stalls, or 8 seconds of stalling, inside a minute of play move the stream to a lower quality at the same position, with a short "Slow connection, switching to …" note.
+- **Which quality.** The best one the measured download speed can carry, using 70% of it (at 5 Mbps: 480p; 720p needs about 6). With no measurement yet (fewer than 5 segments), one step down. Direct play and remux move to a standard transcode by the same rule.
+- **What does not count.** Stalls in the first 8 seconds after a start or a seek, buffering caused by seeking, a paused player, and anything while the 2.8.8 network recovery is waiting. No second switch within 20 seconds.
+- **Your choice wins.** A quality picked by hand during a playback is not changed for the rest of it. An automatic step is not saved as the quality setting, so the next title starts at your usual quality.
+- **Not in this release:** stepping back up when the connection improves, and any change to the Android player or the Roku channel.
+- Tests: new `tests/test_v2810.py` (47 checks; runs the rule on 22 cases and the whole stall, switch, cool-down, second step sequence under node with a fake player). Not tried in a browser on a slow link yet.
+
 ## 2.8.9 -- 2026-12-01
 **Seeking no longer blocks a stream for 45 seconds, and a blocked restart no longer pushes a GPU stream onto the CPU.** Server only (`app/transcode.py`). **No schema change (stays 16).** No web, Android or Roku change.
 
