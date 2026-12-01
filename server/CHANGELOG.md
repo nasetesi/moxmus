@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.4 -- 2026-12-01
+**A switch for "play from the faster share", and playback no longer waits on a share that has stopped answering.** Server (`app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+- **Settings > Libraries: Play from the faster share.** The 2.9.3 rule now has its switch (on by default), shown when the server has more than one share. Next to it are the measured speeds, for example "Secondary Server: 260 MB/s · fast · Primary Server: 44 MB/s · medium". Turned off, the order of the libraries decides again. API: `GET` / `PUT /api/settings/playback-source` (admins).
+- **A share that has stopped answering is refused at once.** When the health check has marked a library's share as not answering, a request to play a title on it (Direct Play or a transcode) now gets a 503 with "The share that holds this title is not answering right now. Try again in a minute." straight away. Before, the request went on to look for the file on that share and could wait for minutes, each one holding one of the server's worker threads; on 2026-12-01 32 threads were waiting like that. Shares that are online, slow or offline behave as before.
+- **Fixed a test, not the product:** `tests/test_v20.py` expected the offline-download job to be encoded on the CPU, so it failed on every machine with a working GPU encoder (and passed in CI, which has none). It accepts any of the encoders now. The same run shows offline downloads encoding with NVENC on a real NVIDIA card, which had not been recorded as tried.
+- Not in this release: the web player still reports a 503 like any other network error (it retries, then says it cannot reach the server) instead of showing the reason; nothing switches to the copy on the other share by itself when one share stops answering mid-play.
+- Tests: new `tests/test_v294.py` (25 checks). With the fix above the full suite passes on the development machine for the first time.
+
 ## 2.9.3 -- 2026-12-01
 **A title that is on two shares is shown and played from the faster share, and the other copies are listed as other ways to watch.** Server (`app/sharehealth.py`, `app/titles.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed for the first part.
 

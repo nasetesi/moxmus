@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.4 -- 2026-12-01
+Settings > Libraries has a switch for "Play from the faster share" (the 2.9.3 rule, on by default) with the measured speed of each share. A request to play a title on a share that the health check has marked as not answering is now refused at once with a 503 and a reason, instead of waiting on the share and holding a worker thread. `tests/test_v20.py` no longer assumes the machine has no GPU encoder. No schema change (stays 16). Tests: `server/tests/test_v294.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.3 -- 2026-12-01
 A title that is on two shares is now shown and played from the faster share: the server measures each share's read speed (16 MB every 30 minutes, only while nobody is streaming) and ranks copies by share up, share speed, the admin's library order, then file quality. The details page lists every copy as another way to watch, with its share and whether it is the fastest. `prefer_fast_share = 0` turns the speed rule off. No schema change (stays 16). Tests: `server/tests/test_v293.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

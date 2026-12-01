@@ -981,6 +981,41 @@ def put_network(body: dict = Body(...), u=Depends(auth.require_admin)):
     return {"ok": True, "trusted_proxies": spec}
 
 
+# ---- 2.9.4: Settings > Libraries: play from the faster share (the 2.9.3 rule) and the measured speeds
+@app.get("/api/settings/playback-source")
+def get_playback_source(u=Depends(auth.require_admin)):
+    out = []
+    for sh in db.rows("SELECT id, name FROM shares WHERE id IN (SELECT share_id FROM libraries WHERE share_id IS NOT NULL) ORDER BY name COLLATE NOCASE"):
+        sp = sharehealth.speed(sh["id"])
+        t = sharehealth.tier(sh["id"])
+        out.append({"id": sh["id"], "name": sh["name"], "mbps": sp["mbps"] if sp else None, "measured_at": sp["at"] if sp else None,
+                    "speed": ("fast" if t == 0 else "slow" if t >= 2 else "medium") if sp else None})
+    return {"prefer_fast_share": titles.prefer_fast(), "shares": out}
+
+
+@app.put("/api/settings/playback-source")
+def put_playback_source(body: dict = Body(...), u=Depends(auth.require_admin)):
+    on = bool(body.get("prefer_fast_share"))
+    settings.put("prefer_fast_share", "1" if on else "0")
+    useractivity.record("settings_changed", user=u, detail={"keys": ["prefer_fast_share"]})
+    return {"ok": True, "prefer_fast_share": on}
+
+
+# 2.9.4 (MS-96): a share that has stopped answering must not hold a worker thread. sharehealth marks a library
+# "stuck" when its folder did not answer a listing within 3 s; os.path.exists / getsize / open on such a
+# share can block for minutes, and on 2026-12-01 32 of the server's threads were waiting like that. Playback
+# requests for a title on a stuck share are refused at once instead (503), with something the player can show.
+def _refuse_if_share_stuck(it):
+    try:
+        lib = db.row("SELECT id, share_id FROM libraries WHERE id=?", (it.get("library_id"),))
+        st = (sharehealth.get(dict(lib)) or {}).get("state") if lib and lib["share_id"] else None
+    except Exception:
+        return
+    if st == "stuck":
+        raise HTTPException(503, "The share that holds this title is not answering right now. Try again in a minute.",
+                            headers={"Retry-After": "30"})
+
+
 # ---------------------------------------------------------------------------
 # libraries + shares
 # ---------------------------------------------------------------------------
@@ -3013,6 +3048,7 @@ def direct_file(item_id: int, request: Request, download: int = 0, u=Depends(aut
         it = _get_item(item_id)
         if download and not u["is_admin"]:    # 1.4.9: downloading is in the admin-only "..." menu; playback (no download=1) is unchanged
             raise HTTPException(403, "Only admins can download files")
+        _refuse_if_share_stuck(it)
         ext = Path(it["path"]).suffix.lower()
         resp = _range_response(it["path"], request, MIME.get(ext) or mimetypes.guess_type(it["path"])[0]
                                or "application/octet-stream", direct_tok=tok)
@@ -3116,6 +3152,7 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
         return PlainTextResponse(body, media_type="application/vnd.apple.mpegurl",
                                  headers={"Cache-Control": "private, no-store"})
     it = _get_item(item_id)
+    _refuse_if_share_stuck(it)
     if not os.path.exists(it["path"]):
         raise HTTPException(404, "File is not reachable (share offline?)")
     dpx, kpx, no_cap = transcode.parse_cap_args(disp, dec, nocap)
