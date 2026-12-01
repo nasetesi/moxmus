@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.9 -- 2026-12-01
+**Seeking no longer blocks a stream for 45 seconds, and a blocked restart no longer pushes a GPU stream onto the CPU.** Server only (`app/transcode.py`). **No schema change (stays 16).** No web, Android or Roku change.
+
+Found on the GPU server on 2026-12-01 while testing 2.8.8: a 4K title was seeked twice, closed and reopened inside a minute. The reopen waited about 80 seconds and then played on the CPU instead of the Arc.
+
+- **The restart rate limit counted seeks.** Since 2.6.5, three ffmpeg starts with no segment yet inside 60 seconds block further starts for 45 seconds; it is there to stop a loop on a file that cannot be converted. But every start has no segment at the moment it is made, so three seeks in a minute, or two seeks then close and Resume, tripped it. Now only starts on the same spot count: a start more than 5 segments (10 seconds) away from the last one is a seek and begins a new count. A real loop restarts on the same spot and is caught as before, across close and reopen too.
+- **The GPU stall watchdog ran while restarts were blocked.** After 20 seconds with no output it moves the stream to the next stage and restarts ffmpeg. With restarts blocked nothing was restarted, the clock was not reset, and the next pass blamed the next stage as well: full GPU to CPU decode + GPU encode to CPU in the same millisecond, kept for that stream for 30 minutes. The watchdog now waits until restarts are allowed again.
+- Not changed: the limits themselves (3 starts, 60 s window, 45 s cool-down, 20 s stall), the 30-minute memory of a stage that failed, and the 2.6.7 rule that keeps a late playhead when a request asks for the beginning.
+- Not explained: why the GPU run that started at the beginning of that film made no segment in 20 seconds (its ffmpeg log was empty). With this release that start is replaced at once by the one at the resume position, so it no longer matters for this case.
+- Tests: new `tests/test_v289.py` (19 checks: the exact sequence from the server log, the same-spot loop, the 5-segment edge, close and reopen, ageing out, and the watchdog with and without a block).
+
 ## 2.8.8 -- 2026-12-01
 **Web player: a network error no longer retries for ever, and closing the tab keeps your place.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed.
 
