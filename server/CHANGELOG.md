@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.8 -- 2026-12-01
+**Web player: a network error no longer retries for ever, and closing the tab keeps your place.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+- **Network errors back off, then step down, then stop.** A fatal network error from the HLS player used to reload at once, every time, with no limit, and never tried a lighter stream (only 2K / 4K stepped down). Now the player waits 1, 2, 4 and 8 seconds between reloads; a segment that loads resets the count. If all four fail it starts one new stream a quality lower at the same position (the same quality again when there is none lower) and gives that stream its own four tries. If that fails too it stops loading, pauses and says "Cannot reach the server. Press play to try again." Play then starts a new stream where it stopped. The step down is not saved as your quality choice.
+- **Offline waits.** When the browser reports no connection the player does not count retries; it says so and carries on by itself when the connection is back.
+- **Closing the tab saves the position.** The save on leaving the page was a plain request, which browsers drop when the tab closes, so the last seconds (up to 10) were lost. It is now a keepalive request, sent on `beforeunload` and `pagehide`, and also when the page is hidden (phones often fire neither of the first two).
+- **Closing the tab stops the transcode.** `pagehide` also tells the server to stop this browser's stream of the title, so ffmpeg does not run on until the 90-second idle timeout. A page kept in the back/forward cache is left alone.
+- Not changed: remux and direct play fall back as before, 2K / 4K step down as before, Safari's built-in HLS has no retry rule of its own, and media (decode) errors still call `recoverMediaError`.
+- Tests: new `tests/test_v288.py` (46 checks; runs the retry rule and the whole retry / step down / stop / play again sequence under node with a fake player). Not tried in a browser against a real network failure yet.
+
 ## 2.8.7 -- 2026-12-01
 **Phone mini player: the title is readable, and the controls are on their own row.** The in-app music bar (web UI in the Android WebView) used to put cover art, title, previous, play, next, mute, the volume popover and close all on one row, so the title shrank to a letter or two on a phone. Phones and small tablets (max-width 820px) now use three rows: art, title/artist and close; elapsed time, seek bar and duration; then previous, play and next, evenly centred, with the volume popover on the right. Mute, the equalizer, add-to-playlist and the visualizer stay in the full now-playing screen. Desktop and TV layouts are unchanged. Next stays enabled when the queue has a following track. **No schema change (stays 16).** No new Android or Roku build is needed; a server update is enough for the phone app. Tests: `tests/test_v287.py`.
 

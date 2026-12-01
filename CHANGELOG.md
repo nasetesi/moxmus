@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.8.8 -- 2026-12-01
+Web player only (`server/app/static/app.js`). A fatal network error no longer reloads at once for ever: the player waits 1, 2, 4 and 8 seconds between tries, then starts one new stream a quality lower, then stops and asks you to press play. With no connection it waits and resumes by itself. Closing the tab now saves the position (the request used to be dropped by the browser) and tells the server to stop the stream. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v288.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.8.7 -- 2026-12-01
 Phone layout of the in-app music bar only (`server/app/static/style.css`). On a phone the mini player is now three rows: cover art, title and close; elapsed time, seek bar and duration; previous, play and next centred, with the volume control on the right. The title used to be squeezed to a letter or two and the bar ran 10px past the edge of the screen. Mute, the equalizer, add-to-playlist and the visualizer stay in the full now-playing screen. Desktop and TV are unchanged. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v287.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

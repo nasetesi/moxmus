@@ -12,6 +12,7 @@ async function api(path, opts) {
   opts = opts || {};
   const init = { method: opts.method || "GET", headers: {}, credentials: "same-origin" };
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
+  if (opts.keepalive) init.keepalive = true;   // 2.8.8: the request outlives a closing tab
   const r = await fetch(path, init);
   if (r.status === 401 && !opts.noAuthRedirect) { showLogin(); throw new Error("Not signed in"); }
   let data = null;
@@ -4992,6 +4993,7 @@ function startStream(mode, at) {
   const it = P.it;
   teardownVideo(false);
   P.mode = mode;
+  P.netDead = false; P.netWait = false;
   P.subBase = (mode === "direct") ? 0 : (at || 0);
   P._fragsLoaded = 0;
   P._fragsNeeded = START_SEGS_NEED;
@@ -5016,14 +5018,14 @@ function startStream(mode, at) {
     const seg = (it.playback && it.playback.seg) || 2;
     const url = `/api/items/${it.id}/hls/${mode}/index.m3u8?audio=${P.audio}&${capQuery()}&start=${Math.floor((at || 0) / seg)}`;
     if (window.Hls && Hls.isSupported()) {
-      hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
+      const h = hls = new Hls({ startPosition: at || 0, maxBufferLength: 30, maxMaxBufferLength: 120, startFragPrefetch: true, fragLoadingTimeOut: 90000, fragLoadingMaxRetry: 4, manifestLoadingTimeOut: 30000, xhrSetup: hlsXhrSetup });
       hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));
       hls.on(Hls.Events.ERROR, (ev, data) => {
         PST.err(data);
         if (data.fatal) {
           if (P && P.mode === "remux") { fallback("remux failed: " + data.details); return; }
           if (P && /^(2160p|1440p)/.test(P.mode)) { const d = data.details; if (!P.downing) { P.downing = true; setTimeout(() => { if (P) { P.downing = false; hiresDown(d); } }, 0); } return; }   // 1.5.3: step down (after hls.js finishes this event)
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { setStatus("Network error, retrying..."); hls.startLoad(); }
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { netRecover(h); }
           else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); }
           else { setStatus("Playback error: " + data.details); }
         }
@@ -5032,7 +5034,7 @@ function startStream(mode, at) {
       const reUp = () => { if (P && $("#pl-subs").value) addSubTrack($("#pl-subs").value, { keep: true }); };
       hls.on(Hls.Events.MEDIA_ATTACHED, reUp);
       hls.on(Hls.Events.MANIFEST_PARSED, reUp);
-      hls.on(Hls.Events.FRAG_LOADED, () => { if (P) { P._fragsLoaded = (P._fragsLoaded || 0) + 1; tickLoadProgress(); } });
+      hls.on(Hls.Events.FRAG_LOADED, () => { if (P) { P._fragsLoaded = (P._fragsLoaded || 0) + 1; P.netTries = 0; tickLoadProgress(); } });
       hls.on(Hls.Events.FRAG_BUFFERED, () => tickLoadProgress());
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = url;  // Safari native HLS
@@ -5044,6 +5046,53 @@ function startStream(mode, at) {
   video.play().catch(() => {});
   armStartWatch();
 }
+
+// 2.8.8: a fatal network error used to call hls.startLoad() at once, every time, for ever, and never tried a
+// lighter stream. Now: wait and retry (1, 2, 4, 8 s; a loaded segment resets the count), then start one new
+// stream a quality lower (the same quality when there is none lower), then stop and say so. With no
+// connection at all it waits for the browser's "online" event instead of counting retries.
+const NET_RETRY_MS = [1000, 2000, 4000, 8000];
+function netPlan(st) {
+  if (!st.online) return { act: "offline" };
+  if (st.tries < NET_RETRY_MS.length) return { act: "retry", delay: NET_RETRY_MS[st.tries] };
+  if (st.dropped) return { act: "stop" };
+  const list = st.profiles || [], i = list.indexOf(String(st.mode).split(".")[0]);
+  if (i >= 0 && i + 1 < list.length) return { act: "lower", mode: list[i + 1] };
+  return { act: "restart", mode: st.mode };
+}
+function netRecover(h) {
+  if (!P || h !== hls) return;
+  clearTimeout(P.netTimer); P.netTimer = 0;
+  const plan = netPlan({ online: navigator.onLine !== false, tries: P.netTries || 0, dropped: !!P.netDropped, mode: P.mode, profiles: P.it.playback.profiles });
+  if (plan.act === "offline") { P.netWait = true; setStatus("You are offline. Playback continues when the connection is back."); return; }
+  if (plan.act === "retry") {
+    P.netTries = (P.netTries || 0) + 1;
+    setStatus("Network error, retrying...");
+    P.netTimer = setTimeout(() => { if (P && h === hls) { P.netTimer = 0; h.startLoad(); } }, plan.delay);
+    return;
+  }
+  const at = video.currentTime || P.start;
+  if (plan.act === "stop") {
+    try { h.stopLoad(); } catch (e) {}
+    hideWait(true); video.pause();
+    P.netDead = true; P.netAt = at;
+    setStatus("Cannot reach the server. Press play to try again.");
+    toast("Cannot reach the server. Press play to try again.", true);
+    return;
+  }
+  P.netDropped = true; P.netTries = 0;
+  if (plan.act === "lower") toast(`Connection trouble, switching to ${qualName(plan.mode)}`, true);
+  startStream(plan.mode, at);
+}
+// play pressed after the player gave up, or the connection came back
+function netResume() {
+  if (!P) return false;
+  if (P.netDead) { const at = P.netAt || video.currentTime || P.start; P.netTries = 0; P.netDropped = false; startStream(P.mode, at); return true; }
+  if (P.netWait) { P.netWait = false; P.netTries = 0; setStatus(modeLabel(P.mode)); if (hls) hls.startLoad(); return true; }
+  return false;
+}
+video.addEventListener("play", () => { if (P && P.netDead) netResume(); });
+window.addEventListener("online", () => { netResume(); });
 
 // 1.5.3: a 2K / 4K stream that fails: HEVC -> H.264 at the same size -> the usual best transcode
 function hiresDown(reason) {
@@ -5221,11 +5270,11 @@ $("#pl-audio").onchange = () => {
   startStream(m, video.currentTime || P.start);
 };
 
-function saveProgress(ended) {
+function saveProgress(ended, leaving) {
   if (!P || !video.duration) return;
   if (!P.played && !ended) return;   // 1.4.1: a stream that never started must not wipe the saved resume point
   const pos = video.currentTime; const dur = isFinite(video.duration) ? video.duration : P.it.duration;
-  api(`/api/items/${P.it.id}/progress`, { method: "POST", body: { position: pos, duration: dur, ended: !!ended } }).catch(() => {});
+  api(`/api/items/${P.it.id}/progress`, { method: "POST", body: { position: pos, duration: dur, ended: !!ended }, keepalive: !!leaving, noAuthRedirect: !!leaving }).catch(() => {});
 }
 video.addEventListener("timeupdate", () => { if (P && Date.now() - P.lastSave > 10000) { P.lastSave = Date.now(); saveProgress(); } });
 video.addEventListener("pause", () => saveProgress());
@@ -5236,6 +5285,7 @@ video.addEventListener("playing", () => { if (P) { P.played = true; setStatus(mo
 
 function teardownVideo(stopServer) {
   clearStartWatch();
+  if (P && P.netTimer) { clearTimeout(P.netTimer); P.netTimer = 0; }
   try { PST.flush("close"); PST.reset(); } catch (e) {}
   if (hls) { hls.destroy(); hls = null; }
   video.removeAttribute("src"); $$("track", video).forEach(t => t.remove()); video.load();
@@ -5700,7 +5750,19 @@ const PIP = (() => {
   setup();
   return { setup, toggle, leave, active, minimized: () => pl.classList.contains("pip-min"), mode, tell };
 })();
-window.addEventListener("beforeunload", () => saveProgress());
+// 2.8.8: a plain fetch is dropped when the tab closes, so the last seconds of progress were lost and the
+// transcode ran on until the idle timeout. keepalive lets both requests finish after the page is gone.
+// beforeunload can still be cancelled, so it only saves; pagehide (the page really is leaving) also stops
+// the stream, unless the page goes into the back/forward cache. Phones often fire neither, so a hidden
+// page saves too.
+window.addEventListener("beforeunload", () => saveProgress(false, true));
+window.addEventListener("pagehide", (e) => {
+  if (!P) return;
+  saveProgress(false, true);
+  if (e.persisted) return;
+  api(`/api/items/${P.it.id}/stop?player=${encodeURIComponent(playerId())}`, { method: "POST", keepalive: true, noAuthRedirect: true }).catch(() => {});
+});
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveProgress(false, true); });
 
 // ---------------------------------------------------------------- audio player
 const audio = $("#audio");
