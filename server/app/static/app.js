@@ -2165,7 +2165,18 @@ async function viewItem(id) {
   // 1.7: other files of this title in the library (best first); a copy on another share when this one is offline
   const vers = it.versions || [];
   const fmtMbps = (b) => b ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " Mbps" : "";
-  const verHtml = vers.length > 1 ? `<div class="vers"><label for="ver-sel">Version</label><select id="ver-sel">${vers.map((v, n) => `<option value="${v.id}"${v.id === it.id ? " selected" : ""}>${[v.res + (n === 0 ? " (best)" : ""), (v.vcodec || "").toUpperCase(), fmtMbps(v.bitrate), v.size ? fmtSize(v.size) : ""].filter(Boolean).join(" · ")}</option>`).join("")}</select><span class="help">${vers.length} files of this ${it.kind === "episode" ? "episode" : "film"} -- highest resolution first</span></div>` : "";
+  // 2.9.3: every copy of the title, the preferred one first (a share that is up, the faster share, then the better
+  // file). The title opens on the preferred copy; the others are here as other ways to watch.
+  const ways = it.ways || [];
+  const wayText = (w) => [w.res, (w.vcodec || "").toUpperCase(), fmtMbps(w.bitrate), w.size ? fmtSize(w.size) : ""].filter(Boolean).join(" · ")
+    + " — " + (w.source || w.library || "") + (w.source && w.library && ways.filter(x => x.source === w.source).length > 1 ? " (" + w.library + ")" : "")
+    + (!w.online ? " — offline" : w.preferred ? (w.speed === "fast" ? " — fastest" : " — recommended") : w.speed === "slow" ? " — slower connection" : "");
+  const waySources = new Set(ways.map(w => w.source)).size;
+  const wayNow = ways.find(w => w.current);
+  const wayNote = ways.length > 1 && wayNow && waySources > 1 ? (wayNow.preferred ? `Playing from <b>${esc(wayNow.source)}</b>${wayNow.speed === "fast" ? ", the faster connection" : ""}.`
+    : `Playing from <b>${esc(wayNow.source)}</b>. <a href="#/item/${ways[0].id}">Switch to ${esc(ways[0].source)}</a>${ways[0].speed === "fast" ? ", the faster connection" : ""}.`) : "";
+  const verHtml = ways.length > 1 ? `<div class="vers"><label for="ver-sel">${ways.length > 2 ? "Other ways to watch" : "Another way to watch"}</label><select id="ver-sel">${ways.map(w => `<option value="${w.id}"${w.current ? " selected" : ""}${w.online ? "" : " disabled"}>${esc(wayText(w))}</option>`).join("")}</select>${wayNote ? `<span class="muted ways-note">${wayNote}</span>` : ""}</div>`
+    : vers.length > 1 ? `<div class="vers"><label for="ver-sel">Version</label><select id="ver-sel">${vers.map((v, n) => `<option value="${v.id}"${v.id === it.id ? " selected" : ""}>${[v.res + (n === 0 ? " (best)" : ""), (v.vcodec || "").toUpperCase(), fmtMbps(v.bitrate), v.size ? fmtSize(v.size) : ""].filter(Boolean).join(" · ")}</option>`).join("")}</select><span class="help">${vers.length} files of this ${it.kind === "episode" ? "episode" : "film"} -- highest resolution first</span></div>` : "";
   const offHtml = it.unavailable || (it.is_remote && it.online === false) ? `<div class="vers off"><span class="ldot off"></span> ${esc(it.peer_name || it.source_name || "That shared server")} is not reachable right now. This title stays in Continue watching and will play again when the server is back.</div>` :
     it.offline ? `<div class="vers off"><span class="ldot off"></span> ${it.fallback ? `This library's share is offline -- Play uses the copy in <b>${esc(it.fallback_library || "another library")}</b>.` : "This library's share is offline, and no other library has this title."}</div>` : "";
   const playChip = pb.direct ? `<span class="chip ok">Direct play</span>` : pb.direct_maybe ? `<span class="chip warn">Direct play if your browser supports it, else ${pb.remux ? "remux" : "transcode"}</span>`

@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.3 -- 2026-12-01
+A title that is on two shares is now shown and played from the faster share: the server measures each share's read speed (16 MB every 30 minutes, only while nobody is streaming) and ranks copies by share up, share speed, the admin's library order, then file quality. The details page lists every copy as another way to watch, with its share and whether it is the fastest. `prefer_fast_share = 0` turns the speed rule off. No schema change (stays 16). Tests: `server/tests/test_v293.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.2 -- 2026-12-01
 An open Direct Play request now holds the server's background work for as long as it is open (it was 20 seconds, so a request waiting on a slow share lost the hold). The HDR check of 4K films waits until nobody has streamed for 3 minutes and checks one film every 10 seconds. `/api/activity` reports it in a new `background` list, and the web app shows "Checking 4K films for HDR — n / m" to admins. No schema change (stays 16). Tests: `server/tests/test_v292.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

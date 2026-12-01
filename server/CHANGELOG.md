@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.9.3 -- 2026-12-01
+**A title that is on two shares is shown and played from the faster share, and the other copies are listed as other ways to watch.** Server (`app/sharehealth.py`, `app/titles.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed for the first part.
+
+Seen on 2026-12-01: 1,987 of 1,989 films were on both shares at the same quality, and every one played from the share listed first in Settings, which was the slow one (about 38 MB/s through a router, against about 490 MB/s for the other).
+
+- **The server measures each share.** Every 30 minutes, and only while nobody is streaming, it reads 16 MB from the middle of one large film on each share and times it. The figure is smoothed and remembered across restarts. Fast is 100 MB/s or more (a local folder counts as fast), slow is under 20 MB/s, anything else or not yet measured is in between; a share that is answering slowly right now drops one step.
+- **The faster share wins.** Wherever one entry is picked for a title that is in several libraries (Home, library pages, search, Continue watching, the fallback when a share is offline), the order is now: a share that is up, then the faster share, then the admin's library order, then the better file. Two shares in the same speed step are still decided by the library order, so nothing flips on a small difference. The same rule picks which of two mirrored libraries leads on Home.
+- **Other ways to watch.** The details page lists every copy of the title: resolution, codec, bitrate, size, which share and library it is on, and "fastest" / "slower connection" / "offline". Choosing one opens that copy. When you are on a copy that is not the preferred one, there is a link to switch. The item answer has a new `ways` list; `versions` and `copies` are unchanged.
+- **To turn it off:** set `prefer_fast_share` to `0` (settings table); the admin's library order alone decides again. There is no switch for it in Settings yet.
+- **Not in this release:** the Android player and the Roku channel pick up the new default copy (they ask the server for lists) but do not show the list of other copies; copies on a shared server are not in the list; a 4K copy on the slower share does not beat a 1080p copy on the faster one (it is listed as another way to watch).
+- Tests: new `tests/test_v293.py` (43 checks: speed steps, smoothing and persistence, a real file read, the probe's quiet / due / offline rules, the ranking in seven situations, the `ways` list, the page text under node).
+
 ## 2.9.2 -- 2026-12-01
 **Direct Play is no longer slowed by the server's own background check, and that check now shows in the UI.** Server (`app/preload.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
 

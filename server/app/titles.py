@@ -127,9 +127,30 @@ def lib_down():
     return out
 
 
+def prefer_fast():
+    """2.9.3: on by default; Settings key prefer_fast_share = 0 goes back to the admin's library order alone."""
+    try:
+        from . import settings
+        return str(settings.get("prefer_fast_share", "1")).strip().lower() not in ("0", "false", "off", "no")
+    except Exception:
+        return True
+
+
 def lib_rank():
+    """Which library wins when a title is in several: lower is better.
+
+    2.9.3: the faster share first (sharehealth.tier: fast / medium or unknown / slow), then the admin's
+    library order as before.  Two shares in the same speed tier are still decided by the admin's order."""
     from . import liborder
-    return {r["id"]: n for n, r in enumerate(db.rows("SELECT id FROM libraries " + liborder.ORDER_SQL))}
+    rows = db.rows("SELECT id, share_id FROM libraries " + liborder.ORDER_SQL)
+    if not prefer_fast():
+        return {r["id"]: n for n, r in enumerate(rows)}
+    keyed = []
+    for n, r in enumerate(rows):
+        st = (sharehealth.get(dict(r)) or {}).get("state") if r["share_id"] else None
+        keyed.append((sharehealth.tier(r["share_id"], st), n, r["id"]))
+    keyed.sort()
+    return {lid: n for n, (_t, _o, lid) in enumerate(keyed)}
 
 
 def version_sort_key(it):

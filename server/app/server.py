@@ -2680,7 +2680,7 @@ def _versions(it, cap=None, client=None):
     "fallback": id of a copy on a share that is up (only when this item's share is down)}."""
     ids = titles.same_title_ids(it["id"]) if it["kind"] in ("movie", "episode") else [it["id"]]
     down = titles.lib_down()
-    out = {"versions": [], "copies": 0, "offline": bool(down.get(it["library_id"])), "fallback": None}
+    out = {"versions": [], "copies": 0, "offline": bool(down.get(it["library_id"])), "fallback": None, "ways": []}
     if len(ids) <= 1:
         return out
     rows = db.rows("SELECT * FROM items WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)
@@ -2695,6 +2695,30 @@ def _versions(it, cap=None, client=None):
                 "bitrate": r["bitrate"], "size": r["size"], "container": r["container"],
                 "playback": {"direct": pb["direct"], "direct_maybe": pb["direct_maybe"], "remux": pb["remux"],
                              "mime": pb["mime"], "hires": pb["hires"]}})
+    # 2.9.3: every way to watch this title -- its files in every library, the preferred one first (a share that
+    # is up, the faster share, the admin's library order, then the better file). The page lists them so a
+    # viewer can pick another copy; `versions` above is unchanged for older apps.
+    try:
+        order = titles.lib_rank()
+        lrows = {r["id"]: r for r in db.rows("SELECT l.id, l.name, l.share_id, s.name share FROM libraries l LEFT JOIN shares s ON s.id=l.share_id")}
+        ranked = sorted(rows, key=lambda r: (1 if down.get(r["library_id"]) else 0, order.get(r["library_id"], 999)) + titles.version_sort_key(r))
+        ways = []
+        for n, r in enumerate(ranked):
+            l = lrows.get(r["library_id"]) or {}
+            sp = sharehealth.speed(l.get("share_id")) if l.get("share_id") else None
+            t = sharehealth.tier(l.get("share_id"))
+            ways.append({
+                "id": r["id"], "current": r["id"] == it["id"], "preferred": n == 0,
+                "res": titles.RES_LABEL[titles.res_rank(r["width"], r["height"])],
+                "width": r["width"], "height": r["height"], "vcodec": r["vcodec"], "bitrate": r["bitrate"], "size": r["size"],
+                "library_id": r["library_id"], "library": l.get("name"), "source": l.get("share") or "This server",
+                "online": not down.get(r["library_id"]),
+                "speed": ("fast" if t == 0 else "slow" if t >= 2 else "medium") if (sp or not l.get("share_id")) else None,
+                "mbps": sp["mbps"] if sp else None})
+        out["ways"] = ways if len(ways) > 1 else []
+    except Exception:
+        log.exception("ways to watch")
+        out["ways"] = []
     if out["offline"]:
         out["fallback"] = titles.online_twin(it["id"])
         if out["fallback"]:
