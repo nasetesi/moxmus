@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.6 -- 2026-12-01
+**On a TV the other copies of a film can be chosen with the remote, and a TV on another part of the network is recognised as being on the server's network.** Web app (`app/static/app.js`) and server (`app/samenet.py`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Both were reported from the Sony TV on 2026-12-01, an hour after 2.9.3 and 2.9.5 went in.
+
+- **"Another way to watch" could be seen but not selected.** The list was a drop-down, and the remote's focus on a film page moves between rows of buttons; a drop-down is in none of them. Up from Resume left the film page and showed Home instead. On the TV layout the other copies are now buttons in a row of their own directly above Resume / Play: one per copy, saying what it is and where ("4K · HEVC · 6.4 Mbps · 4.3 GB — Primary Server"), with the one that is open named next to them. Up from Resume reaches the row, OK opens that copy, and a copy on a share that is offline is shown but cannot be chosen. Desktop and phone keep the drop-down.
+- **The same-network check only knew one VLAN.** It compared the first 64 bits of an IPv6 address, which is one VLAN. The TV sits on another VLAN behind the same router, so it has another /64 of the same prefix, and the server answered "not on my network": the app's LAN route (player 2.9.10) never engaged, and a browser there would not have got the hint. The check now compares the /56, the usual size of the prefix a router is given. `same_network_v6_prefix` (48 to 64) changes it; 64 is the old behaviour. IPv4 is unchanged (the same address).
+- Not changed: the server still knows only the public address it was itself seen from, so a device that arrives over IPv4 while the server was seen over IPv6 (or the other way round) is not recognised.
+- Tests: new `tests/test_v296.py` (31 checks: the prefix rule and its setting; the TV row and the unchanged desktop list, run under node; the focus zone it relies on). Not tried on a TV yet.
+
 ## 2.9.5 -- 2026-12-01
 **On the server's own network but connected the long way round? The page now says so and offers the direct address.** Server (new `app/samenet.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
 

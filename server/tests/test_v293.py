@@ -177,6 +177,7 @@ else:
     pre = """const esc = (s) => String(s == null ? "" : s);
 const fmtMbps = (b) => b ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " Mbps" : "";
 const fmtSize = (b) => (b / 1024 ** 3).toFixed(1) + " GB";
+const isTvMode = () => false;   // 2.9.6: the block asks; the TV row has its own tests in test_v296.py
 function render(it) { const vers = it.versions || [];
 """ + js[a:b] + "\n return verHtml; }\n"
     ways_json = json.dumps(ways)

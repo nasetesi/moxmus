@@ -2198,7 +2198,11 @@ async function viewItem(id) {
   const wayNow = ways.find(w => w.current);
   const wayNote = ways.length > 1 && wayNow && waySources > 1 ? (wayNow.preferred ? `Playing from <b>${esc(wayNow.source)}</b>${wayNow.speed === "fast" ? ", the faster connection" : ""}.`
     : `Playing from <b>${esc(wayNow.source)}</b>. <a href="#/item/${ways[0].id}">Switch to ${esc(ways[0].source)}</a>${ways[0].speed === "fast" ? ", the faster connection" : ""}.`) : "";
-  const verHtml = ways.length > 1 ? `<div class="vers"><label for="ver-sel">${ways.length > 2 ? "Other ways to watch" : "Another way to watch"}</label><select id="ver-sel">${ways.map(w => `<option value="${w.id}"${w.current ? " selected" : ""}${w.online ? "" : " disabled"}>${esc(wayText(w))}</option>`).join("")}</select>${wayNote ? `<span class="muted ways-note">${wayNote}</span>` : ""}</div>`
+  // 2.9.6: on a TV the native select cannot be reached or worked with the remote (the focus zones of the film page are
+  // rows of buttons), so the other copies are buttons in a row of their own, above Resume / Play.
+  const tvWays = isTvMode() && ways.length > 1;
+  const waysRow = tvWays ? `<div class="actions ways-row" role="group" aria-label="Other ways to watch"><span class="muted ways-lab">${ways.filter(w => !w.current).length > 1 ? "Other ways to watch" : "Another way to watch"}</span>${ways.filter(w => !w.current).map(w => `<button class="btn ghost way-btn" type="button" data-way="${w.id}"${w.online ? "" : " disabled"}>${esc(wayText(w))}</button>`).join("")}${wayNow ? `<span class="muted ways-now">Now: ${esc(wayNow.source || "")}${wayNow.preferred && wayNow.speed === "fast" ? " (fastest)" : ""}</span>` : ""}</div>` : "";
+  const verHtml = tvWays ? waysRow : ways.length > 1 ? `<div class="vers"><label for="ver-sel">${ways.length > 2 ? "Other ways to watch" : "Another way to watch"}</label><select id="ver-sel">${ways.map(w => `<option value="${w.id}"${w.current ? " selected" : ""}${w.online ? "" : " disabled"}>${esc(wayText(w))}</option>`).join("")}</select>${wayNote ? `<span class="muted ways-note">${wayNote}</span>` : ""}</div>`
     : vers.length > 1 ? `<div class="vers"><label for="ver-sel">Version</label><select id="ver-sel">${vers.map((v, n) => `<option value="${v.id}"${v.id === it.id ? " selected" : ""}>${[v.res + (n === 0 ? " (best)" : ""), (v.vcodec || "").toUpperCase(), fmtMbps(v.bitrate), v.size ? fmtSize(v.size) : ""].filter(Boolean).join(" · ")}</option>`).join("")}</select><span class="help">${vers.length} files of this ${it.kind === "episode" ? "episode" : "film"} -- highest resolution first</span></div>` : "";
   const offHtml = it.unavailable || (it.is_remote && it.online === false) ? `<div class="vers off"><span class="ldot off"></span> ${esc(it.peer_name || it.source_name || "That shared server")} is not reachable right now. This title stays in Continue watching and will play again when the server is back.</div>` :
     it.offline ? `<div class="vers off"><span class="ldot off"></span> ${it.fallback ? `This library's share is offline -- Play uses the copy in <b>${esc(it.fallback_library || "another library")}</b>.` : "This library's share is offline, and no other library has this title."}</div>` : "";
@@ -2288,6 +2292,7 @@ async function viewItem(id) {
   const exact = vers.length > 1 && vers[0].id !== it.id;
   $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it, fromStart: true }); };
   if ($("#ver-sel")) $("#ver-sel").onchange = (e) => { location.hash = "#/item/" + e.target.value; };
+  $$("#view [data-way]").forEach(b => { b.onclick = () => { location.hash = "#/item/" + b.dataset.way; }; });   // 2.9.6: TV
   bindMoreMenu();
   if ($("#fileinfo")) $("#fileinfo").onclick = fileInfoDlg;
   if ($("#fixmatch")) $("#fixmatch").onclick = () => {
