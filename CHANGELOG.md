@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.7 -- 2026-12-01
+TV layout only (`server/app/static/tv-plex.css`): on the film page the action buttons stay on one row, with the "..." button as a small square at the end instead of wrapping under Resume, and the buttons are see-through glass (a light tint over a blur of the artwork behind them), so their colour follows the film's backdrop. The focused button is still solid white. No schema change (stays 16). Tests: `server/tests/test_v297.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.6 -- 2026-12-01
 On the TV layout the other copies of a film ("Another way to watch") are now a row of buttons above Resume / Play that the remote can reach; the drop-down could be seen but not selected, and Up from Resume left the page. The same-network check compares the IPv6 /56 instead of the /64, so a TV or browser on another VLAN behind the same router is recognised. No schema change (stays 16). Tests: `server/tests/test_v296.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

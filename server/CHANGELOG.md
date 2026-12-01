@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.9.7 -- 2026-12-01
+**TV film page: the buttons stay on one row and are see-through.** TV layout only (`app/static/tv-plex.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Asked for on the Sony TV on 2026-12-01: "can we make the 3 dots button fit it with the buttons on the same row. I would also like the buttons to be more transparent depending on the movie background but still transparents".
+
+- **One row.** Resume, Play from start, Mark watched, Download and the "..." button are on a single line. The "..." button used to drop to a second line under Resume because every button had the same minimum width; it is a small square now, the row no longer wraps, and with five buttons the longest label shortens with an ellipsis rather than pushing one off the row.
+- **See-through buttons.** Each button is a light dark tint over a blur of the artwork behind it, with a thin light edge and white text with a soft shadow, so its colour follows the film's backdrop. Resume is a shade brighter than the others. The "Another way to watch" buttons get the same look.
+- **Focus is unchanged:** the focused button is still solid white with dark text, so it stays the clearest thing on the page.
+- The "Another way to watch" label and "Now: ..." are larger (they were hard to read from a sofa).
+- On a TV whose browser part does not support the blur, the buttons are simply see-through without it.
+- Tests: new `tests/test_v297.py`. Looked at in a desktop browser switched to the TV layout; not yet on a TV.
+
 ## 2.9.6 -- 2026-12-01
 **On a TV the other copies of a film can be chosen with the remote, and a TV on another part of the network is recognised as being on the server's network.** Web app (`app/static/app.js`) and server (`app/samenet.py`). **No schema change (stays 16).** No new Android or Roku build is needed.
 
