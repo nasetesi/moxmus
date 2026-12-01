@@ -195,6 +195,9 @@ On servers with a supported video card, transcoding can run on the GPU.
 
 ## Quick install
 
+Releases are named after the server version (`MOXMUS Server X.Y.Z`); the Android player and the Roku channel have
+their own version numbers, listed in each release.
+
 Download `media-server-verX.Y.Z.tar.gz` (and its `.sha256`) from the [Releases](../../releases) page onto the server, then run:
 
 ```bash
