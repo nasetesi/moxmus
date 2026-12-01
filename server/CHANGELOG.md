@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.9.0 -- 2026-12-01
+**Search forgives word endings, word order and small typos.** Server (`app/server.py`, new `app/fuzzy.py`) and one line in the web app. **No schema change (stays 16).** No new Android or Roku build is needed: the apps use the same `/api/search`.
+
+Reported on 2026-12-01: typing "Isolated" found nothing, the film is "The Isolate Thief". Search only matched the exact text typed, anywhere in a title.
+
+- **What still happens first:** the exact search, unchanged, with the same order.
+- **What is new:** when a section (movies and videos, shows, albums) has fewer than 5 exact results and at least 3 letters were typed, the closest titles are added after them, up to 20 per section. Every word typed must match some word of the title:
+  - another ending of the same word: *isolated* / *isolate*, *thieves* / *thief*, *mandalorians*
+  - words in another order, or with words missing: *thief isolate*
+  - a small typo, in words of 4 letters or more: *theif*, *matrx*, *braking bad*, *abby road*
+  - accents, apostrophes and punctuation: *amelie*, *schindlers*, *spiderman*, *walle*
+  - "the", "a", "of" and the like in what you typed never decide a match.
+- The search page says "Includes the closest titles to what you typed." when any were added. `/api/search` has a new `closest` field (true / false); everything else in the answer is as before.
+- A title on two shares or in 4K and 1080p is still one result, and libraries a user cannot see are still left out.
+- Not covered: episode titles and music tracks (exact search only, as before), titles on a shared server, and search inside a single library page.
+- Speed: about 0.1 s for 8,000 titles on the development machine; it only runs when the exact search finds little.
+- Tests: new `tests/test_v290.py` (41 checks: the scoring, and `/api/search` on a small library).
+
 ## 2.8.10 -- 2026-12-01
 **Web player: a connection too slow for the quality now steps down by itself.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed. 2.8.10 is the last 2.8.x release; the next server version is 2.9.0.
 

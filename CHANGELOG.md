@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.0 -- 2026-12-01
+Search forgives word endings, word order and small typos: "Isolated" finds "The Isolate Thief", "matrx" finds The Matrix, "braking bad" finds Breaking Bad. The exact search runs first as before; when it finds fewer than 5 results in a section (movies, shows, albums) the closest titles are added after them. New `server/app/fuzzy.py`; `/api/search` gains a `closest` field. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v290.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.8.10 -- 2026-12-01
 Web player only (`server/app/static/app.js`). When the connection cannot keep up with the quality (three stalls, or 8 seconds of stalling, in a minute) the player moves to a lower quality at the same position by itself, picking the best one the measured download speed can carry. A quality picked by hand is left alone, the step is not saved as the setting, and it does not step back up. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v2810.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

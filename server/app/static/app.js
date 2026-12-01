@@ -2303,6 +2303,7 @@ async function viewSearch(q) {
   const d = await api("/api/search?q=" + enc(q));
   if (mq.value.trim() && mq.value.trim() !== q && document.activeElement === mq) return;   // a newer search is on its way
   let html = `<h2>Results for "${esc(q)}"</h2>`;
+  if (d.closest) html += `<p class="muted s-closest">Includes the closest titles to what you typed.</p>`;   // 2.9.0
   if (d.items.length) html += `<h3>Movies &amp; videos</h3><div class="grid">${d.items.map(i => cardItem(i)).join("")}</div>`;
   if (d.shows.length) html += `<h3>Shows</h3><div class="grid">${d.shows.map(s => cardShow(s.library_id, s)).join("")}</div>`;
   if (d.episodes.length) html += `<h3>Episodes</h3><div class="grid">${d.episodes.map(i => cardItem(i)).join("")}</div>`;

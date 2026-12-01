@@ -2279,8 +2279,77 @@ def search(q: str, u=Depends(auth.require_user)):
         items = list(items) + fed.search_items(q, u)
     except Exception:
         log.exception("search remotes")
+    # 2.9.0: when the exact search finds little, add the closest titles (another word ending, another word
+    # order, a small typo): "Isolated" finds "The Isolate Thief".
+    closest = False
+    try:
+        if len(q) >= 3 and len(items) < SEARCH_FUZZY_BELOW:
+            more = _search_closest_items(q, items)
+            closest = closest or bool(more)
+            items = list(items) + more
+        if len(q) >= 3 and len(shows) < SEARCH_FUZZY_BELOW:
+            more = _search_closest_shows(q, shows)
+            closest = closest or bool(more)
+            shows = list(shows) + more
+        if len(q) >= 3 and len(albums) < SEARCH_FUZZY_BELOW:
+            more = _search_closest_albums(q, albums)
+            closest = closest or bool(more)
+            albums = list(albums) + more
+    except Exception:
+        log.exception("search closest")
     return {"items": _with_progress(items, u["id"]), "episodes": _with_progress(eps, u["id"]), "shows": shows,
-            "albums": albums, "tracks": tracks}
+            "albums": albums, "tracks": tracks, "closest": closest}
+
+
+SEARCH_FUZZY_BELOW = 5       # fewer exact results than this in a section: look for close titles too
+SEARCH_FUZZY_MAX = 20
+
+
+def _search_closest_items(q, have):
+    from . import fuzzy
+    cand = db.rows("SELECT i.id, i.title, m.title mt, m.original_title mo FROM items i LEFT JOIN metadata m "
+                   "ON m.kind='movie' AND m.tmdb_id=i.tmdb_id WHERE i.kind IN ('movie','video')")
+    seen = {i["id"] for i in have if i.get("id")}
+    seen_t = {(i.get("title") or "").lower() for i in have}
+    cand = [c for c in cand if c["id"] not in seen]
+    top = fuzzy.rank(q, cand, lambda r: (r["title"], r["mt"], r["mo"]), limit=SEARCH_FUZZY_MAX * 4)
+    if not top:
+        return []
+    ids = [r["id"] for r in top]
+    rows = {r["id"]: r for r in db.rows("SELECT " + ITEM_COLS + " FROM items WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)}
+    out = [o for o in _dedupe([rows[i] for i in ids if i in rows]) if (o.get("title") or "").lower() not in seen_t]
+    return out[:SEARCH_FUZZY_MAX]
+
+
+def _search_closest_shows(q, have):
+    from . import fuzzy
+    cand = db.rows("SELECT i.library_id, i.show, COUNT(*) episodes, MAX(i.poster) poster, MIN(i.year) year, MAX(m.title) mt FROM items i "
+                   "LEFT JOIN show_matches sm ON sm.library_id=i.library_id AND sm.show=i.show "
+                   "LEFT JOIN metadata m ON m.kind='tv' AND m.tmdb_id=sm.tmdb_id "
+                   "WHERE i.kind='episode' AND i.show IS NOT NULL GROUP BY i.library_id, i.show ORDER BY i.show")
+    seen = {(s.get("show") or "").lower() for s in have}
+    cand = [c for c in cand if (c["show"] or "").lower() not in seen]
+    top = fuzzy.rank(q, cand, lambda r: (r["show"], r["mt"]), limit=SEARCH_FUZZY_MAX * 2)
+    for r in top:
+        r.pop("mt", None)
+    out = _dedupe_shows(top)[:SEARCH_FUZZY_MAX]
+    _enrich_shows(None, out)
+    return out
+
+
+def _search_closest_albums(q, have):
+    from . import fuzzy
+    cand = db.rows("SELECT library_id, COALESCE(album_artist, artist, 'Unknown artist') artist, "
+                   "COALESCE(album,'Unknown album') album, MAX(poster) poster, MAX(year) year, COUNT(*) tracks FROM items "
+                   "WHERE media_type='audio' GROUP BY 1,2,3 ORDER BY 2,3")
+    seen = {(a["artist"].lower(), a["album"].lower()) for a in have}
+    out = []
+    for a in fuzzy.rank(q, cand, lambda r: (r["album"], r["artist"]), limit=SEARCH_FUZZY_MAX * 2):
+        k = (a["artist"].lower(), a["album"].lower())
+        if k not in seen:
+            seen.add(k)
+            out.append(a)
+    return out[:SEARCH_FUZZY_MAX]
 
 
 def _dedupe_shows(shows):
