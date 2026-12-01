@@ -76,8 +76,31 @@ async function pollActivity() {
   ACT.timer = setTimeout(pollActivity, document.hidden ? 10000 : (d && d.active ? 1500 : 8000));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ME) pollActivity(); });
+// 2.9.5: on the server's own network but reached through the public name? Offer the LAN address once.
+// (A page loaded over https cannot test or move to an http LAN address by itself, so it is a link.)
+const SAMENET = { asked: false, KEY: "samenet-hide-until" };
+async function checkSameNetwork() {
+  if (SAMENET.asked || !ME) return;
+  SAMENET.asked = true;
+  try {
+    if (location.protocol !== "https:" || isAndroidWebView() || isTvMode()) return;
+    if (+(localStorage.getItem(SAMENET.KEY) || 0) > Date.now()) return;
+    const d = await api("/api/same-network", { noAuthRedirect: true });
+    if (!d || !d.same || !d.url || $("#samenet")) return;
+    const bar = document.createElement("div");
+    bar.id = "samenet"; bar.className = "samenet"; bar.setAttribute("role", "status");
+    bar.innerHTML = `<span class="sn-t"><b>You are on the same network as this server.</b> Opening it directly is faster and avoids buffering on 4K. You sign in once more there.</span>
+      <a class="btn small" id="sn-go" href="${esc(d.url)}" target="_blank" rel="noopener">Open ${esc(d.url.replace(/^http:\/\//, ""))}</a>
+      <button class="btn ghost small" id="sn-no" type="button">Not now</button>`;
+    document.body.appendChild(bar);
+    const hide = (days) => { try { localStorage.setItem(SAMENET.KEY, String(Date.now() + days * 86400000)); } catch (e) {} bar.remove(); };
+    $("#sn-no").onclick = () => hide(30);
+    $("#sn-go").addEventListener("click", () => hide(1));
+  } catch (e) { /* no hint is fine */ }
+}
 function handleActivity(d) {
   ACT.d = d;
+  checkSameNetwork();
   for (const st of d.scans) {
     const was = ACT.prev[st.library_id];
     if ((was === "scanning" || was === "queued") && ["done", "error", "cancelled"].includes(st.state)) {
@@ -3455,7 +3478,20 @@ async function viewSettings(tab) {
           <span class="sep"></span>${l.share ? `<button class="btn ghost small" data-remount="${l.share.id}">Remount</button><button class="btn ghost small" data-editshare="${l.share.id}">Credentials</button>` : ""}
           ${l.kind === "movies" || l.kind === "tv" ? `<button class="btn ghost small" data-artwork="${l.id}" title="Save posters / fanart / .nfo into the ${l.kind === "tv" ? "show" : "movie"} folders">Artwork${l.art_write ? " &#10003;" : ""}</button>` : ""}
           <button class="btn ghost small" data-editlib="${l.id}">Edit</button><button class="btn danger small" data-dellib="${l.id}">Remove</button></div>` : ""}</td></tr>`; }).join(""); }).join("")}</table></div>${libsGrouped() ? `<div class="help" style="margin-top:8px">Libraries are grouped by the share they are on. Use the arrows on a share's heading to move the whole group; a library moves within its group.</div>` : ""}` : `<div class="empty">No libraries yet.</div>`}</div>`;
+    // 2.9.4: the 2.9.3 rule (a title on two shares plays from the faster one) gets its switch, with the measured speeds
+    let pf = null;
+    if (ME.is_admin) { try { pf = await api("/api/settings/playback-source"); } catch (e) { pf = null; } }
+    if (pf && pf.shares.length > 1) {
+      const spd = (x) => x.mbps == null ? "not measured yet" : `${nf(Math.round(x.mbps))} MB/s &middot; ${x.speed === "fast" ? "fast" : x.speed === "slow" ? "slow" : "medium"}`;
+      html = html.replace(`<div class="panel"><div class="row-head"><h3 style="margin:0">Libraries</h3>`, `<div class="panel"><label class="aw-row" for="pf-on"><span class="sw"><input type="checkbox" id="pf-on" ${pf.prefer_fast_share ? "checked" : ""}><i></i></span><span class="aw-txt"><b>Play from the faster share</b><span class="aw-hint">When a title is on more than one share, show and play the copy on the faster one. The other copies stay available on the title's page. Turned off, the order of the libraries below decides.</span></span></label>
+        <div class="help" style="margin-top:8px">${pf.shares.map(x => `${esc(x.name)}: ${spd(x)}`).join(" &nbsp;&middot;&nbsp; ")}</div></div>
+      <div class="panel"><div class="row-head"><h3 style="margin:0">Libraries</h3>`);
+    }
     v.innerHTML = html;
+    if ($("#pf-on")) $("#pf-on").onchange = async (e) => {
+      try { await api("/api/settings/playback-source", { method: "PUT", body: { prefer_fast_share: e.target.checked } }); toast(e.target.checked ? "Titles now play from the faster share" : "The library order decides again"); }
+      catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
+    };
     if ($("#addlib")) $("#addlib").onclick = () => addLibraryDialog();
     $$("[data-scan]").forEach(b => b.onclick = async () => { await api(`/api/libraries/${b.dataset.scan}/scan`, { method: "POST" }); toast("Scan queued"); pollActivity(); route._keepScroll = true; route(); });
     $$("[data-full]").forEach(b => b.onclick = async () => { await api(`/api/libraries/${b.dataset.full}/scan?full=true`, { method: "POST" }); toast("Full rescan queued"); pollActivity(); route._keepScroll = true; route(); });

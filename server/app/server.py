@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
+from . import samenet
 from .version import __version__
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -58,6 +59,7 @@ def _startup():
     preload.start_loop(lambda: _stop)          # 1.7.9: subtitle / remux / opening-clip caches
     threading.Thread(target=offline.loop, args=(lambda: _stop,), daemon=True, name="offline-jobs").start()   # 2.0
     threading.Thread(target=lambda: discover.start(lambda: _stop), daemon=True, name="mdns").start()          # 2.0.2
+    threading.Thread(target=samenet.loop, args=(lambda: _stop,), daemon=True, name="same-network").start()    # 2.9.5
     try:
         fed.repair_peers()                          # 2.7.1: puts right rows that 2.7.0's stop/leave bugs left behind
     except Exception:
@@ -241,6 +243,21 @@ def logout(request: Request, response: Response):
         auth.end_session(tok)
     response.delete_cookie(auth.COOKIE, path="/")
     return {"ok": True}
+
+
+# ---- 2.9.5: a viewer on the server's own network who came in through the public name is offered the LAN address
+@app.get("/api/whoami-ip")
+def whoami_ip(request: Request, n: str = ""):
+    """Answers only the server's own self check (a one-time code): the address the request appears to come from."""
+    if not samenet.nonce_ok(n):
+        raise HTTPException(404, "Not found")
+    return JSONResponse({"ip": netutil.client_ip(request)}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/same-network")
+def same_network(request: Request, u=Depends(auth.require_user)):
+    peer = request.client.host if request.client else ""
+    return samenet.hint(peer, {k.lower(): v for k, v in request.headers.items()})
 
 
 @app.get("/api/me")
@@ -979,6 +996,41 @@ def put_network(body: dict = Body(...), u=Depends(auth.require_admin)):
     netutil.last_proxy_hint.clear()
     useractivity.record("settings_changed", user=u, detail={"keys": ["trusted_proxies"]})
     return {"ok": True, "trusted_proxies": spec}
+
+
+# ---- 2.9.4: Settings > Libraries: play from the faster share (the 2.9.3 rule) and the measured speeds
+@app.get("/api/settings/playback-source")
+def get_playback_source(u=Depends(auth.require_admin)):
+    out = []
+    for sh in db.rows("SELECT id, name FROM shares WHERE id IN (SELECT share_id FROM libraries WHERE share_id IS NOT NULL) ORDER BY name COLLATE NOCASE"):
+        sp = sharehealth.speed(sh["id"])
+        t = sharehealth.tier(sh["id"])
+        out.append({"id": sh["id"], "name": sh["name"], "mbps": sp["mbps"] if sp else None, "measured_at": sp["at"] if sp else None,
+                    "speed": ("fast" if t == 0 else "slow" if t >= 2 else "medium") if sp else None})
+    return {"prefer_fast_share": titles.prefer_fast(), "shares": out}
+
+
+@app.put("/api/settings/playback-source")
+def put_playback_source(body: dict = Body(...), u=Depends(auth.require_admin)):
+    on = bool(body.get("prefer_fast_share"))
+    settings.put("prefer_fast_share", "1" if on else "0")
+    useractivity.record("settings_changed", user=u, detail={"keys": ["prefer_fast_share"]})
+    return {"ok": True, "prefer_fast_share": on}
+
+
+# 2.9.4 (MS-96): a share that has stopped answering must not hold a worker thread. sharehealth marks a library
+# "stuck" when its folder did not answer a listing within 3 s; os.path.exists / getsize / open on such a
+# share can block for minutes, and on 2026-12-01 32 of the server's threads were waiting like that. Playback
+# requests for a title on a stuck share are refused at once instead (503), with something the player can show.
+def _refuse_if_share_stuck(it):
+    try:
+        lib = db.row("SELECT id, share_id FROM libraries WHERE id=?", (it.get("library_id"),))
+        st = (sharehealth.get(dict(lib)) or {}).get("state") if lib and lib["share_id"] else None
+    except Exception:
+        return
+    if st == "stuck":
+        raise HTTPException(503, "The share that holds this title is not answering right now. Try again in a minute.",
+                            headers={"Retry-After": "30"})
 
 
 # ---------------------------------------------------------------------------
@@ -3013,6 +3065,7 @@ def direct_file(item_id: int, request: Request, download: int = 0, u=Depends(aut
         it = _get_item(item_id)
         if download and not u["is_admin"]:    # 1.4.9: downloading is in the admin-only "..." menu; playback (no download=1) is unchanged
             raise HTTPException(403, "Only admins can download files")
+        _refuse_if_share_stuck(it)
         ext = Path(it["path"]).suffix.lower()
         resp = _range_response(it["path"], request, MIME.get(ext) or mimetypes.guess_type(it["path"])[0]
                                or "application/octet-stream", direct_tok=tok)
@@ -3116,6 +3169,7 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
         return PlainTextResponse(body, media_type="application/vnd.apple.mpegurl",
                                  headers={"Cache-Control": "private, no-store"})
     it = _get_item(item_id)
+    _refuse_if_share_stuck(it)
     if not os.path.exists(it["path"]):
         raise HTTPException(404, "File is not reachable (share offline?)")
     dpx, kpx, no_cap = transcode.parse_cap_args(disp, dec, nocap)

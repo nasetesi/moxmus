@@ -1,5 +1,11 @@
 # Changelog
 
+## Server 2.9.5 -- 2026-12-01
+A signed-in viewer who is on the server's own network but opened it through the public name now sees a small bar offering the server's LAN address ("faster, avoids buffering on 4K"). The server learns its network's public address by asking its own public name (a one-time code; no outside service), and compares it with the viewer's. `same_network_hint = 0` turns it off. New `server/app/samenet.py`; `GET /api/same-network`. No schema change (stays 16). Tests: `server/tests/test_v295.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.9.4 -- 2026-12-01
+Settings > Libraries has a switch for "Play from the faster share" (the 2.9.3 rule, on by default) with the measured speed of each share. A request to play a title on a share that the health check has marked as not answering is now refused at once with a 503 and a reason, instead of waiting on the share and holding a worker thread. `tests/test_v20.py` no longer assumes the machine has no GPU encoder. No schema change (stays 16). Tests: `server/tests/test_v294.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.3 -- 2026-12-01
 A title that is on two shares is now shown and played from the faster share: the server measures each share's read speed (16 MB every 30 minutes, only while nobody is streaming) and ranks copies by share up, share speed, the admin's library order, then file quality. The details page lists every copy as another way to watch, with its share and whether it is the fastest. `prefer_fast_share = 0` turns the speed rule off. No schema change (stays 16). Tests: `server/tests/test_v293.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

@@ -405,7 +405,9 @@ def main():
         s, r = dana.post("/api/offline/grants/%d/done" % gid2, {"sha256": ready["sha256"]}, dev=d2)
         check(s == 200 and r["state"] == "downloaded", "the right checksum marks it downloaded")
     j = db.row("SELECT * FROM offline_jobs WHERE item_id=6001 AND profile='720p'")
-    check(j and j["status"] == "ready" and j["encoder"] == "cpu" and (offline.OFFLINE_DIR / j["path"]).is_file(),
+    # 2.9.4: the encoder is whatever this machine has. The check asked for "cpu" and so failed on every
+    # machine with a working GPU encoder (it passed in CI, which has none).
+    check(j and j["status"] == "ready" and j["encoder"] in ("cpu", "nvenc", "vaapi", "qsv") and (offline.OFFLINE_DIR / j["path"]).is_file(),
           "the job is cached in data/offline (encoder recorded)")
     d3 = Device(name="Dora's phone")
     s, r = dora.post("/api/devices", {"pubkey": base64.b64encode(d3.der).decode(), "name": "Dora's phone"}, dev=d3)
