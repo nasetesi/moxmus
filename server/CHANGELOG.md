@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.8.10 -- 2026-12-01
+**Web player: a connection too slow for the quality now steps down by itself.** Web app only (`app/static/app.js`); no server-side change. **No schema change (stays 16).** No new Android or Roku build is needed. 2.8.10 is the last 2.8.x release; the next server version is 2.9.0.
+
+Seen on 2026-12-01: a 4K title played through the public address (about 5 Mbps on that path, the stream needs about 25) buffered in and out for as long as it played. The player only stepped down on errors, never on a link that was merely slow.
+
+- **The rule.** Three stalls, or 8 seconds of stalling, inside a minute of play move the stream to a lower quality at the same position, with a short "Slow connection, switching to …" note.
+- **Which quality.** The best one the measured download speed can carry, using 70% of it (at 5 Mbps: 480p; 720p needs about 6). With no measurement yet (fewer than 5 segments), one step down. Direct play and remux move to a standard transcode by the same rule.
+- **What does not count.** Stalls in the first 8 seconds after a start or a seek, buffering caused by seeking, a paused player, and anything while the 2.8.8 network recovery is waiting. No second switch within 20 seconds.
+- **Your choice wins.** A quality picked by hand during a playback is not changed for the rest of it. An automatic step is not saved as the quality setting, so the next title starts at your usual quality.
+- **Not in this release:** stepping back up when the connection improves, and any change to the Android player or the Roku channel.
+- Tests: new `tests/test_v2810.py` (47 checks; runs the rule on 22 cases and the whole stall, switch, cool-down, second step sequence under node with a fake player). Not tried in a browser on a slow link yet.
+
 ## 2.8.9 -- 2026-12-01
 **Seeking no longer blocks a stream for 45 seconds, and a blocked restart no longer pushes a GPU stream onto the CPU.** Server only (`app/transcode.py`). **No schema change (stays 16).** No web, Android or Roku change.
 
