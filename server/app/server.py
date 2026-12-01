@@ -1341,7 +1341,17 @@ def activity(u=Depends(auth.require_user)):
     active = any(s.get("state") in ("queued", "scanning") for s in scans) or \
         any(m.get("state") in ("queued", "running") for m in meta) or \
         any(a.get("state") in ("queued", "running") for a in arts)
-    return {"active": active, "scans": scans, "metadata": meta, "artwork": arts, "now": now}
+    # 2.9.2: slow background checks that are not a scan (today: the HDR check of 4K films). They do not make
+    # `active` true, so the page keeps its slow poll while one runs for hours.
+    background = []
+    try:
+        from . import preload
+        h = preload.hdr_status(now)
+        if h:
+            background.append(h)
+    except Exception:
+        log.exception("activity background")
+    return {"active": active, "scans": scans, "metadata": meta, "artwork": arts, "background": background, "now": now}
 
 
 @app.post("/api/shares/{share_id}/remount")
@@ -2670,7 +2680,7 @@ def _versions(it, cap=None, client=None):
     "fallback": id of a copy on a share that is up (only when this item's share is down)}."""
     ids = titles.same_title_ids(it["id"]) if it["kind"] in ("movie", "episode") else [it["id"]]
     down = titles.lib_down()
-    out = {"versions": [], "copies": 0, "offline": bool(down.get(it["library_id"])), "fallback": None}
+    out = {"versions": [], "copies": 0, "offline": bool(down.get(it["library_id"])), "fallback": None, "ways": []}
     if len(ids) <= 1:
         return out
     rows = db.rows("SELECT * FROM items WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)
@@ -2685,6 +2695,30 @@ def _versions(it, cap=None, client=None):
                 "bitrate": r["bitrate"], "size": r["size"], "container": r["container"],
                 "playback": {"direct": pb["direct"], "direct_maybe": pb["direct_maybe"], "remux": pb["remux"],
                              "mime": pb["mime"], "hires": pb["hires"]}})
+    # 2.9.3: every way to watch this title -- its files in every library, the preferred one first (a share that
+    # is up, the faster share, the admin's library order, then the better file). The page lists them so a
+    # viewer can pick another copy; `versions` above is unchanged for older apps.
+    try:
+        order = titles.lib_rank()
+        lrows = {r["id"]: r for r in db.rows("SELECT l.id, l.name, l.share_id, s.name share FROM libraries l LEFT JOIN shares s ON s.id=l.share_id")}
+        ranked = sorted(rows, key=lambda r: (1 if down.get(r["library_id"]) else 0, order.get(r["library_id"], 999)) + titles.version_sort_key(r))
+        ways = []
+        for n, r in enumerate(ranked):
+            l = lrows.get(r["library_id"]) or {}
+            sp = sharehealth.speed(l.get("share_id")) if l.get("share_id") else None
+            t = sharehealth.tier(l.get("share_id"))
+            ways.append({
+                "id": r["id"], "current": r["id"] == it["id"], "preferred": n == 0,
+                "res": titles.RES_LABEL[titles.res_rank(r["width"], r["height"])],
+                "width": r["width"], "height": r["height"], "vcodec": r["vcodec"], "bitrate": r["bitrate"], "size": r["size"],
+                "library_id": r["library_id"], "library": l.get("name"), "source": l.get("share") or "This server",
+                "online": not down.get(r["library_id"]),
+                "speed": ("fast" if t == 0 else "slow" if t >= 2 else "medium") if (sp or not l.get("share_id")) else None,
+                "mbps": sp["mbps"] if sp else None})
+        out["ways"] = ways if len(ways) > 1 else []
+    except Exception:
+        log.exception("ways to watch")
+        out["ways"] = []
     if out["offline"]:
         out["fallback"] = titles.online_twin(it["id"])
         if out["fallback"]:
@@ -2903,7 +2937,7 @@ def thumb(name: str, u=Depends(auth.require_user)):
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
-def _range_response(path, request: Request, mime):
+def _range_response(path, request: Request, mime, direct_tok=None):
     try:
         size = os.path.getsize(path)
     except OSError:
@@ -2928,23 +2962,33 @@ def _range_response(path, request: Request, mime):
 
     def gen():
         last_note = 0.0
-        with open(path, "rb") as f:
-            f.seek(start)
-            remaining = length
-            while remaining > 0:
-                chunk = f.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-                now = time.time()
-                if now - last_note >= 5:
-                    try:
-                        from . import preload
-                        preload.note_direct_play()
-                    except Exception:
-                        pass
-                    last_note = now
-                yield chunk
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    now = time.time()
+                    if now - last_note >= 5:
+                        try:
+                            from . import preload
+                            preload.note_direct_play()
+                            if direct_tok is not None:
+                                preload.direct_touch(direct_tok)
+                        except Exception:
+                            pass
+                        last_note = now
+                    yield chunk
+        finally:
+            if direct_tok is not None:      # 2.9.2: the request is over (read to the end, or the viewer left)
+                try:
+                    from . import preload
+                    preload.direct_end(direct_tok)
+                except Exception:
+                    pass
 
     headers = {"Accept-Ranges": "bytes", "Content-Length": str(length), "Cache-Control": "private, no-transform"}
     if status == 206:
@@ -2957,22 +3001,40 @@ def direct_file(item_id: int, request: Request, download: int = 0, u=Depends(aut
     # 2.6.2: stop background remux/subtitle work before we touch the share. Transcode
     # already calls yield_to_playback(); Direct Play did not, so a /file start could
     # sit on "Waiting for the first picture…" while ffprobe still held the NAS.
+    tok = None
     try:
         from . import preload
         preload.yield_to_playback(item_id=item_id)
         preload.note_direct_play()
+        tok = preload.direct_begin()       # 2.9.2: held until the response has been read, not for 20 s
     except Exception:
         pass
-    it = _get_item(item_id)
-    ext = Path(it["path"]).suffix.lower()
-    resp = _range_response(it["path"], request, MIME.get(ext) or mimetypes.guess_type(it["path"])[0]
-                           or "application/octet-stream")
-    if download:
-        if not u["is_admin"]:    # 1.4.9: downloading is in the admin-only "..." menu; playback (no download=1) is unchanged
+    try:
+        it = _get_item(item_id)
+        if download and not u["is_admin"]:    # 1.4.9: downloading is in the admin-only "..." menu; playback (no download=1) is unchanged
             raise HTTPException(403, "Only admins can download files")
+        ext = Path(it["path"]).suffix.lower()
+        resp = _range_response(it["path"], request, MIME.get(ext) or mimetypes.guess_type(it["path"])[0]
+                               or "application/octet-stream", direct_tok=tok)
+    except BaseException:
+        _direct_done(tok)
+        raise
+    if not isinstance(resp, StreamingResponse):      # a 416: nothing will be streamed
+        _direct_done(tok)
+    if download:
         fn = os.path.basename(it["path"]).replace('"', "")
         resp.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + __import__("urllib.parse").parse.quote(fn)
     return resp
+
+
+def _direct_done(tok):
+    if tok is None:
+        return
+    try:
+        from . import preload
+        preload.direct_end(tok)
+    except Exception:
+        pass
 
 
 def _profile_ok(profile):

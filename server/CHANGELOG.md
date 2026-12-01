@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.9.3 -- 2026-12-01
+**A title that is on two shares is shown and played from the faster share, and the other copies are listed as other ways to watch.** Server (`app/sharehealth.py`, `app/titles.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed for the first part.
+
+Seen on 2026-12-01: 1,987 of 1,989 films were on both shares at the same quality, and every one played from the share listed first in Settings, which was the slow one (about 38 MB/s through a router, against about 490 MB/s for the other).
+
+- **The server measures each share.** Every 30 minutes, and only while nobody is streaming, it reads 16 MB from the middle of one large film on each share and times it. The figure is smoothed and remembered across restarts. Fast is 100 MB/s or more (a local folder counts as fast), slow is under 20 MB/s, anything else or not yet measured is in between; a share that is answering slowly right now drops one step.
+- **The faster share wins.** Wherever one entry is picked for a title that is in several libraries (Home, library pages, search, Continue watching, the fallback when a share is offline), the order is now: a share that is up, then the faster share, then the admin's library order, then the better file. Two shares in the same speed step are still decided by the library order, so nothing flips on a small difference. The same rule picks which of two mirrored libraries leads on Home.
+- **Other ways to watch.** The details page lists every copy of the title: resolution, codec, bitrate, size, which share and library it is on, and "fastest" / "slower connection" / "offline". Choosing one opens that copy. When you are on a copy that is not the preferred one, there is a link to switch. The item answer has a new `ways` list; `versions` and `copies` are unchanged.
+- **To turn it off:** set `prefer_fast_share` to `0` (settings table); the admin's library order alone decides again. There is no switch for it in Settings yet.
+- **Not in this release:** the Android player and the Roku channel pick up the new default copy (they ask the server for lists) but do not show the list of other copies; copies on a shared server are not in the list; a 4K copy on the slower share does not beat a 1080p copy on the faster one (it is listed as another way to watch).
+- Tests: new `tests/test_v293.py` (43 checks: speed steps, smoothing and persistence, a real file read, the probe's quiet / due / offline rules, the ranking in seven situations, the `ways` list, the page text under node).
+
+## 2.9.2 -- 2026-12-01
+**Direct Play is no longer slowed by the server's own background check, and that check now shows in the UI.** Server (`app/preload.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Reported on 2026-12-01 from the Sony TV: a 4K film opened in Direct Play and spun for about 3.5 minutes, and nothing in the UI showed that the server was busy. The share was slow to answer at that moment; the server's HDR check of 4K films (which reads frames of one film after another off the same share) kept running through all of it.
+
+- **An open Direct Play request holds background work.** Direct Play used to hold it for 20 seconds, renewed as video data flowed. A request still waiting for the share sends no data, so the hold ran out and the HDR check went back to the share. The hold now lasts for as long as the request is open (and has made progress in the last 5 minutes), and ends the moment the response has been read or the viewer leaves.
+- **The HDR check waits for a quiet server.** It only runs when nobody has streamed for 3 minutes (a restart counts as activity), and checks one film every 10 seconds instead of going again 0.6 seconds after the last.
+- **It shows in the UI.** `/api/activity` has a new `background` list. Admins see "Checking 4K films for HDR — 1,191 / 1,345" in the top indicator when nothing else is running, with "paused while something is playing" or "resumes in 2 min" when it is not running, and Settings > Scans has a Background check panel. It never makes the page poll faster.
+- **Not in this release:** why the share stalled and what held the server's worker threads during it (not established), failing fast on a share already marked as not responding, and a review of how many 4K films the check classifies as SDR.
+- Tests: new `tests/test_v292.py` (42 checks: the hold with a request that sends nothing for two minutes, the file route end to end with a real file, the quiet and pacing rules, the activity answer, the UI text under node).
+
 ## 2.9.1 -- 2026-12-01
 **Web player: seeking back works at once, and a stream that restarts mid-film lands in the right place.** Server (`app/server.py`, `app/transcode.py`) and the web app (`app/static/app.js`). **No schema change (stays 16).** No new Android or Roku build is needed, and nothing changes for them.
 
