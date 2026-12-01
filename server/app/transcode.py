@@ -59,6 +59,9 @@ LOG_TAIL_N = 50           # ffmpeg stderr lines to copy into the journal on a no
 EMPTY_RESTART_MAX = 3
 EMPTY_RESTART_WINDOW_S = 60.0
 EMPTY_RESTART_COOLDOWN_S = 45.0
+# 2.8.9: the guard is for a loop on one spot. A start more than this many segments away from the last one
+# is a seek (or Resume after Play from start) and begins a new count.
+EMPTY_RESTART_SAME_SEGS = 5
 
 PROFILES = {
     # name: (max height, video kbps, audio kbps)
@@ -1040,10 +1043,13 @@ class Session:
                 if self.running():
                     deadline = max(deadline, time.time() + timeout)
                 continue
+            # 2.8.9: not while restarts are rate-limited. _fallback() restarts ffmpeg, a blocked restart leaves
+            # started_at as it was, and the next pass blamed the next stage too: full -> enc -> CPU in a millisecond.
             if (self.stage != "cpu" and self.profile != "remux" and time.time() - self.started_at > HW_STALL_S
-                    and not self._ready(self.start_seg)):
+                    and not self._ready(self.start_seg) and not restart_blocked(self)):
                 with self.lock:
-                    if self.stage != "cpu" and not self._ready(self.start_seg) and time.time() - self.started_at > HW_STALL_S:
+                    if (self.stage != "cpu" and not self._ready(self.start_seg) and time.time() - self.started_at > HW_STALL_S
+                            and not restart_blocked(self)):
                         self._fallback(n, "no output after %ds" % HW_STALL_S)
                 deadline = max(deadline, time.time() + timeout)
                 continue
@@ -1228,6 +1234,7 @@ def limit_4k(profile, user_id=None, player_id="", exclude_prefix=""):
 # so a client that closes and re-requests cannot tight-loop ffmpeg on one file.
 _sid_empty_starts = {}
 _sid_backoff_until = {}
+_sid_empty_seg = {}          # 2.8.9: where the last counted start was
 _restart_guard_lock = threading.Lock()
 
 
@@ -1260,11 +1267,18 @@ def note_empty_start(session, now=None):
     if has_out:
         return
     sid = getattr(session, "sid", "") or ""
+    seg = int(getattr(session, "start_seg", 0) or 0)
     rec = _trim_times(getattr(session, "_empty_starts", []) or [], now, EMPTY_RESTART_WINDOW_S)
-    rec.append(now)
-    session._empty_starts = rec
     with _restart_guard_lock:
         times = _trim_times(_sid_empty_starts.get(sid, []), now, EMPTY_RESTART_WINDOW_S)
+        # 2.8.9: every start is "empty" at the moment it is made, so three seeks in a minute (or a seek, a
+        # close and a Resume) used to block the stream for 45 s. Only starts on the same spot are a loop.
+        last = _sid_empty_seg.get(sid)
+        if last is not None and abs(seg - last) > EMPTY_RESTART_SAME_SEGS:
+            rec, times = [], []
+        _sid_empty_seg[sid] = seg
+        rec.append(now)
+        session._empty_starts = rec
         times.append(now)
         _sid_empty_starts[sid] = times
         if len(times) >= EMPTY_RESTART_MAX or len(rec) >= EMPTY_RESTART_MAX:
@@ -1281,9 +1295,11 @@ def clear_restart_guard(sid=None):
         if sid is None:
             _sid_empty_starts.clear()
             _sid_backoff_until.clear()
+            _sid_empty_seg.clear()
         else:
             _sid_empty_starts.pop(sid, None)
             _sid_backoff_until.pop(sid, None)
+            _sid_empty_seg.pop(sid, None)
 
 
 def is_runaway(session, now=None, item_id=None):

@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.8.9 -- 2026-12-01
+Server only (`server/app/transcode.py`). Seeking three times in a minute (or two seeks, then close and Resume) used to trip the restart rate limit and block the stream for 45 seconds; only repeated starts on the same spot count now. The GPU stall watchdog no longer fires while restarts are blocked, which used to drop a stream from full GPU to CPU in one step and keep it there for 30 minutes. No schema change (stays 16). Tests: `server/tests/test_v289.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.8.8 -- 2026-12-01
 Web player only (`server/app/static/app.js`). A fatal network error no longer reloads at once for ever: the player waits 1, 2, 4 and 8 seconds between tries, then starts one new stream a quality lower, then stops and asks you to press play. With no connection it waits and resumes by itself. Closing the tab now saves the position (the request used to be dropped by the browser) and tells the server to stop the stream. No schema change (stays 16). No new Android or Roku build is needed. Tests: `server/tests/test_v288.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 
