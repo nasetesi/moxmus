@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
+from . import samenet
 from .version import __version__
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -58,6 +59,7 @@ def _startup():
     preload.start_loop(lambda: _stop)          # 1.7.9: subtitle / remux / opening-clip caches
     threading.Thread(target=offline.loop, args=(lambda: _stop,), daemon=True, name="offline-jobs").start()   # 2.0
     threading.Thread(target=lambda: discover.start(lambda: _stop), daemon=True, name="mdns").start()          # 2.0.2
+    threading.Thread(target=samenet.loop, args=(lambda: _stop,), daemon=True, name="same-network").start()    # 2.9.5
     try:
         fed.repair_peers()                          # 2.7.1: puts right rows that 2.7.0's stop/leave bugs left behind
     except Exception:
@@ -241,6 +243,21 @@ def logout(request: Request, response: Response):
         auth.end_session(tok)
     response.delete_cookie(auth.COOKIE, path="/")
     return {"ok": True}
+
+
+# ---- 2.9.5: a viewer on the server's own network who came in through the public name is offered the LAN address
+@app.get("/api/whoami-ip")
+def whoami_ip(request: Request, n: str = ""):
+    """Answers only the server's own self check (a one-time code): the address the request appears to come from."""
+    if not samenet.nonce_ok(n):
+        raise HTTPException(404, "Not found")
+    return JSONResponse({"ip": netutil.client_ip(request)}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/same-network")
+def same_network(request: Request, u=Depends(auth.require_user)):
+    peer = request.client.host if request.client else ""
+    return samenet.hint(peer, {k.lower(): v for k, v in request.headers.items()})
 
 
 @app.get("/api/me")

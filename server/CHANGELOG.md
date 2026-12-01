@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.9.5 -- 2026-12-01
+**On the server's own network but connected the long way round? The page now says so and offers the direct address.** Server (new `app/samenet.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Seen on 2026-12-01: a 4K film buffered in a browser on the same network as the server, because the page had been opened through the public name. The video went out to the proxy service on the internet and back in at about 5 Mbps; the server's LAN address gave 57 MB/s.
+
+- **How the server knows.** Every 6 hours it asks its own public address which address it appears to come from (`/api/whoami-ip`, which answers only a one-time code the server itself made up, and 404 otherwise). That is the public address of the network the server is in. No outside "what is my address" service is used, and nothing is asked when no https public address is set.
+- **Who gets the hint.** A signed-in viewer who arrives through the trusted proxy from that same public address (IPv4: the same address; IPv6: the same /64). Someone connected straight to the server, or coming from anywhere else, gets nothing.
+- **What they see.** A small bar: "You are on the same network as this server. Opening it directly is faster and avoids buffering on 4K. You sign in once more there." with a button that opens the LAN address in a new tab, and "Not now", which hides it for 30 days in that browser. It is not shown in the Android app or in TV mode.
+- **Limits.** A page loaded over https cannot test the LAN address first, so on a network that is behind the same public address but cannot reach the server (a guest network, for example) the link will not load. The LAN address is plain http and has its own sign-in. A viewer on IPv6 when the server only saw its own IPv4 address (or the other way round) gets no hint.
+- **To turn it off:** set `same_network_hint` to `0` (settings table). API: `GET /api/same-network` → `{"same": true, "url": "http://…"}` or `{"same": false}`.
+- Tests: new `tests/test_v295.py` (44 checks: the self check and its one-time code, what is and is not recorded, IPv4 and IPv6 matching, every case of the hint, the routes, the page).
+
 ## 2.9.4 -- 2026-12-01
 **A switch for "play from the faster share", and playback no longer waits on a share that has stopped answering.** Server (`app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
 

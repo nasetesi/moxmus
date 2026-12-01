@@ -76,8 +76,31 @@ async function pollActivity() {
   ACT.timer = setTimeout(pollActivity, document.hidden ? 10000 : (d && d.active ? 1500 : 8000));
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ME) pollActivity(); });
+// 2.9.5: on the server's own network but reached through the public name? Offer the LAN address once.
+// (A page loaded over https cannot test or move to an http LAN address by itself, so it is a link.)
+const SAMENET = { asked: false, KEY: "samenet-hide-until" };
+async function checkSameNetwork() {
+  if (SAMENET.asked || !ME) return;
+  SAMENET.asked = true;
+  try {
+    if (location.protocol !== "https:" || isAndroidWebView() || isTvMode()) return;
+    if (+(localStorage.getItem(SAMENET.KEY) || 0) > Date.now()) return;
+    const d = await api("/api/same-network", { noAuthRedirect: true });
+    if (!d || !d.same || !d.url || $("#samenet")) return;
+    const bar = document.createElement("div");
+    bar.id = "samenet"; bar.className = "samenet"; bar.setAttribute("role", "status");
+    bar.innerHTML = `<span class="sn-t"><b>You are on the same network as this server.</b> Opening it directly is faster and avoids buffering on 4K. You sign in once more there.</span>
+      <a class="btn small" id="sn-go" href="${esc(d.url)}" target="_blank" rel="noopener">Open ${esc(d.url.replace(/^http:\/\//, ""))}</a>
+      <button class="btn ghost small" id="sn-no" type="button">Not now</button>`;
+    document.body.appendChild(bar);
+    const hide = (days) => { try { localStorage.setItem(SAMENET.KEY, String(Date.now() + days * 86400000)); } catch (e) {} bar.remove(); };
+    $("#sn-no").onclick = () => hide(30);
+    $("#sn-go").addEventListener("click", () => hide(1));
+  } catch (e) { /* no hint is fine */ }
+}
 function handleActivity(d) {
   ACT.d = d;
+  checkSameNetwork();
   for (const st of d.scans) {
     const was = ACT.prev[st.library_id];
     if ((was === "scanning" || was === "queued") && ["done", "error", "cancelled"].includes(st.state)) {
