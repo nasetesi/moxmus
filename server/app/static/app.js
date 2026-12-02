@@ -852,6 +852,10 @@ function closeSiblingPops(except) {
     const menu = document.getElementById("more-menu"), btn = document.getElementById("more");
     if (menu && !menu.hidden) { menu.hidden = true; if (btn) btn.setAttribute("aria-expanded", "false"); }
   }
+  if (except !== "ways") {
+    const menu = document.getElementById("ways-menu"), btn = document.getElementById("ways-btn");
+    if (menu && !menu.hidden) { menu.hidden = true; if (btn) btn.setAttribute("aria-expanded", "false"); }
+  }
   if (except !== "ml") {
     const m = document.getElementById("ml-menu"), btn = document.getElementById("ml-more");
     if (m) { m.remove(); if (btn) btn.setAttribute("aria-expanded", "false"); }
@@ -2152,10 +2156,14 @@ function bindPlaylistSheet() {
 // 1.4.5: resolution name from width as well as height (a 1920x800 scope film is 1080p, not 720p)
 function resName(w, h) { return w >= 3200 || h >= 2000 ? "4K" : w >= 2400 || h >= 1300 ? "2K" : w >= 1800 || h >= 1000 ? "1080p" : w >= 1200 || h >= 700 ? "720p" : h + "p"; }   // 1.7: + 2K
 // 1.4.5: the "..." menu on the details page (click / Enter opens; Esc, outside click or picking an item closes)
-function bindMoreMenu() {
-  const btn = $("#more"), menu = $("#more-menu"); if (!btn || !menu) return;
-  const items = () => $$("#more-menu .mi");
-  const open = (focusFirst) => { closeSiblingPops("more"); menu.hidden = false; btn.setAttribute("aria-expanded", "true"); if (focusFirst) (items()[0] || btn).focus(); };
+function bindMoreMenu() { bindPopMenu("more", "more-menu", "more"); }
+// 2.9.9: the same behaviour for the "Another way to watch" menu
+function bindWaysMenu() { bindPopMenu("ways-btn", "ways-menu", "ways"); }
+function bindPopMenu(btnId, menuId, name) {
+  const btn = $("#" + btnId), menu = $("#" + menuId); if (!btn || !menu) return;
+  const wrap = btn.closest(".more-wrap");
+  const items = () => $$("#" + menuId + " .mi:not([disabled])");
+  const open = (focusFirst) => { closeSiblingPops(name); menu.hidden = false; btn.setAttribute("aria-expanded", "true"); if (focusFirst) (items().find(x => x.classList.contains("cur")) || items()[0] || btn).focus(); };
   const close = (refocus) => { if (menu.hidden) return; menu.hidden = true; btn.setAttribute("aria-expanded", "false"); if (refocus) btn.focus(); };
   btn.onclick = (e) => { e.stopPropagation(); menu.hidden ? open(e.detail === 0) : close(false); };
   btn.onkeydown = (e) => { if (e.key === "ArrowDown") { e.preventDefault(); open(true); } else if (e.key === "Escape") close(true); };
@@ -2167,7 +2175,7 @@ function bindMoreMenu() {
     else if (e.key === "ArrowUp") { e.preventDefault(); l[(i - 1 + l.length) % l.length].focus(); }
     else if (e.key === "Tab") close(false);
   });
-  const outside = (e) => { if (!document.body.contains(menu)) { document.removeEventListener("click", outside); return; } if (!e.target.closest(".more-wrap")) close(false); };
+  const outside = (e) => { if (!document.body.contains(menu)) { document.removeEventListener("click", outside); return; } if (!wrap || !wrap.contains(e.target)) close(false); };
   document.addEventListener("click", outside);
 }
 
@@ -2198,7 +2206,14 @@ async function viewItem(id) {
   const wayNow = ways.find(w => w.current);
   const wayNote = ways.length > 1 && wayNow && waySources > 1 ? (wayNow.preferred ? `Playing from <b>${esc(wayNow.source)}</b>${wayNow.speed === "fast" ? ", the faster connection" : ""}.`
     : `Playing from <b>${esc(wayNow.source)}</b>. <a href="#/item/${ways[0].id}">Switch to ${esc(ways[0].source)}</a>${ways[0].speed === "fast" ? ", the faster connection" : ""}.`) : "";
-  const verHtml = ways.length > 1 ? `<div class="vers"><label for="ver-sel">${ways.length > 2 ? "Other ways to watch" : "Another way to watch"}</label><select id="ver-sel">${ways.map(w => `<option value="${w.id}"${w.current ? " selected" : ""}${w.online ? "" : " disabled"}>${esc(wayText(w))}</option>`).join("")}</select>${wayNote ? `<span class="muted ways-note">${wayNote}</span>` : ""}</div>`
+  // 2.9.6: on a TV the native select cannot be reached or worked with the remote (the focus zones of the film page are
+  // rows of buttons), so the other copies are buttons in a row of their own, above Resume / Play.
+  const tvWays = isTvMode() && ways.length > 1;
+  const waysRow = tvWays ? `<div class="actions ways-row" role="group" aria-label="Other ways to watch"><span class="muted ways-lab">${ways.filter(w => !w.current).length > 1 ? "Other ways to watch" : "Another way to watch"}</span>${ways.filter(w => !w.current).map(w => `<button class="btn ghost way-btn" type="button" data-way="${w.id}"${w.online ? "" : " disabled"}>${esc(wayText(w))}</button>`).join("")}${wayNow ? `<span class="muted ways-now">Now: ${esc(wayNow.source || "")}${wayNow.preferred && wayNow.speed === "fast" ? " (fastest)" : ""}</span>` : ""}</div>` : "";
+  // 2.9.9: the browser's own drop-down opened as a plain list that ignored the theme. It is the site's menu now (the
+  // same frosted panel as the "..." menu and the profile menu): a button naming the open copy, and one row per copy.
+  const verHtml = tvWays ? waysRow : ways.length > 1 ? `<div class="vers ways-pick"><span class="ways-lab" id="ways-lab">${ways.length > 2 ? "Other ways to watch" : "Another way to watch"}</span><div class="more-wrap ways-wrap"><button type="button" class="btn ghost ways-btn" id="ways-btn" aria-haspopup="menu" aria-expanded="false" aria-labelledby="ways-lab ways-btn"><span class="ways-cur">${esc(wayText(wayNow || ways[0]))}</span><span class="ways-caret" aria-hidden="true">&#9662;</span></button>
+      <div class="more-menu ways-menu" id="ways-menu" role="menu" hidden>${ways.map(w => `<button type="button" class="mi${w.current ? " cur" : ""}" role="menuitemradio" aria-checked="${w.current ? "true" : "false"}" data-way="${w.id}"${w.online ? "" : " disabled"}><span class="ways-t">${esc(wayText(w))}</span>${w.current ? `<span class="ways-check" aria-hidden="true">&#10003;</span>` : ""}</button>`).join("")}</div></div>${wayNote ? `<span class="muted ways-note">${wayNote}</span>` : ""}</div>`
     : vers.length > 1 ? `<div class="vers"><label for="ver-sel">Version</label><select id="ver-sel">${vers.map((v, n) => `<option value="${v.id}"${v.id === it.id ? " selected" : ""}>${[v.res + (n === 0 ? " (best)" : ""), (v.vcodec || "").toUpperCase(), fmtMbps(v.bitrate), v.size ? fmtSize(v.size) : ""].filter(Boolean).join(" · ")}</option>`).join("")}</select><span class="help">${vers.length} files of this ${it.kind === "episode" ? "episode" : "film"} -- highest resolution first</span></div>` : "";
   const offHtml = it.unavailable || (it.is_remote && it.online === false) ? `<div class="vers off"><span class="ldot off"></span> ${esc(it.peer_name || it.source_name || "That shared server")} is not reachable right now. This title stays in Continue watching and will play again when the server is back.</div>` :
     it.offline ? `<div class="vers off"><span class="ldot off"></span> ${it.fallback ? `This library's share is offline -- Play uses the copy in <b>${esc(it.fallback_library || "another library")}</b>.` : "This library's share is offline, and no other library has this title."}</div>` : "";
@@ -2238,7 +2253,9 @@ async function viewItem(id) {
     it.is_remote ? "" : mi("fileinfo", "File info")].filter(Boolean);
   // 1.4.9: the "..." menu (and File info / Download) is for admins only
   // 2.7.2: a shared title has no admin items and often no TMDB link; an empty "..." menu looked broken, so no button then
-  const moreMenu = (!ME.is_admin || !(adminItems.length || userItems.length)) ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
+  // 2.9.9: not on the TV layout. The menu is upkeep (fix a match, tags, file info, download the file) that is done in
+  // a browser or on the phone, and the Download button is for phones; on the TV both were one more stop for the remote.
+  const moreMenu = (isTvMode() || !ME.is_admin || !(adminItems.length || userItems.length)) ? "" : `<div class="more-wrap"><button type="button" class="btn ghost more-btn" id="more" aria-haspopup="menu" aria-expanded="false" aria-label="More options" title="More options">&#8943;</button>
     <div class="more-menu" id="more-menu" role="menu" hidden>${adminItems.length ? `<div class="mh">Admin</div>${adminItems.join("")}<div class="msep"></div>` : ""}${userItems.join("")}</div></div>`;
   const fileInfoDlg = () => modal(`<h2>File info</h2>
     <div style="margin:4px 0 6px">${playChip}${it.match_status === "unmatched" ? ` <span class="chip" title="Fix match -> Automatic to use TMDB again">TMDB off for this title</span>` : ""}</div>
@@ -2271,7 +2288,7 @@ async function viewItem(id) {
     <div class="actions main-actions">
       ${it.position > 30 ? `<button class="btn big" id="resume">&#9654; Resume from ${fmtDur(it.position)}</button><button class="btn ghost big" id="play">Play from start</button>` : `<button class="btn big" id="play">&#9654; Play</button>`}
       <button class="btn ghost" id="watched">${it.watched ? "Mark unwatched" : "Mark watched"}</button>
-      ${OFF.on() && it.media_type === "video" ? `<button class="btn ghost dl-btn" id="dl-btn" data-item="${it.id}">${dlBtnLabel(it.id)}</button>` : ""}
+      ${OFF.on() && !isTvMode() && it.media_type === "video" ? `<button class="btn ghost dl-btn" id="dl-btn" data-item="${it.id}">${dlBtnLabel(it.id)}</button>` : ""}
       ${it.next ? `<a class="btn ghost" href="#/item/${it.next.id}">Next: ${epCode(it.next)} &rsaquo;</a>` : ""}
       ${moreMenu}
     </div>
@@ -2288,7 +2305,9 @@ async function viewItem(id) {
   const exact = vers.length > 1 && vers[0].id !== it.id;
   $("#play").onclick = () => { SFX.play(); playItem(id, 0, { exact, item: it, fromStart: true }); };
   if ($("#ver-sel")) $("#ver-sel").onchange = (e) => { location.hash = "#/item/" + e.target.value; };
+  $$("#view [data-way]").forEach(b => { b.onclick = () => { location.hash = "#/item/" + b.dataset.way; }; });   // 2.9.6: TV
   bindMoreMenu();
+  bindWaysMenu();
   if ($("#fileinfo")) $("#fileinfo").onclick = fileInfoDlg;
   if ($("#fixmatch")) $("#fixmatch").onclick = () => {
     if (!it.tmdb_enabled) { toast("Add a TMDB API key in Settings -> Metadata first", true); return; }

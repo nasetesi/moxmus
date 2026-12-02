@@ -72,7 +72,7 @@ check(set(samenet.public_ips()) == {HOME4, HOME6}, "an IPv6 answer is kept next 
 
 # ---- who is on the same network
 check(samenet.same_network(HOME4) is True and samenet.same_network("93.184.216.35") is False, "IPv4: the same address only")
-check(samenet.same_network("2606:4700:aa:bb:ffff::9") is True and samenet.same_network("2606:4700:aa:bc::9") is False, "IPv6: the same /64")
+check(samenet.same_network("2606:4700:aa:bb:ffff::9") is True and samenet.same_network("2606:4700:ab:bb::9") is False, "IPv6: the same prefix (a /64 in 2.9.5, the /56 since 2.9.6)")
 check(samenet.same_network("192.0.2.30") is False and samenet.same_network("?") is False, "a private or unreadable address never matches")
 check(samenet.same_network(HOME4, now=time.time() + samenet.MAX_AGE_S + 5) is False, "an answer older than a week no longer counts")
 

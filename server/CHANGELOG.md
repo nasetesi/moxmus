@@ -1,5 +1,49 @@
 # Changelog
 
+## 2.9.9 -- 2026-12-01
+**TV film page: no Download button and no "..." menu. Browser and phone: the "Another way to watch" list matches the theme.** Web app (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Asked for on the Sony TV on 2026-12-01: "On the TV app I don't think we need the download and 3 dots menu."
+
+- On the TV layout a film page now has Resume, Play from start, Mark watched (and Next for an episode), with "Another way to watch" above them when there is another copy. The Download button and the "..." button are not drawn there.
+- **What was in "...", so it is clear what the TV no longer offers:** for admins only, Fix match, Accept suggestion, Match looks right, Home rows, + Tag, Artwork settings, Download file, a link to TMDB, and File info. None of these had another route with the remote. All of them are still there in a browser and on the phone.
+- Browser and phone keep both buttons.
+- **"Another way to watch" in the browser and on the phone** (asked for the same afternoon: "fix the other way to watch dropdown back ground to match the theme"). It was the browser's own drop-down, whose opened list is drawn by the browser and ignores the site's look. It is now the site's own menu: a see-through button naming the copy that is open, and the same frosted panel as the "..." menu and the profile menu, with one row per copy and a tick on the open one. Click or Enter opens it; the arrow keys move; Esc or a click elsewhere closes it; a copy on a share that is offline is shown dimmed and cannot be chosen. On a phone it opens as a sheet at the bottom, like the "..." menu.
+- Tests: new `tests/test_v299.py`; `test_v293.py`, `test_v296.py` and `test_v298.py` follow the new control. Not yet looked at on a TV or a phone.
+
+## 2.9.8 -- 2026-12-01
+**Film page buttons are see-through in the browser and on the phone too, like on the TV.** Web app styling only (`app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed; the phone app shows this page, so it gets the new look from the server.
+
+Asked for on 2026-12-01 after the TV got see-through buttons in 2.9.7: "Lets make the buttons on the UI transparent like the app".
+
+- **Which buttons.** On a film, show or album page: Resume / Play, Play from start, Mark watched, Download, Next, the "..." button, and the "Another way to watch" list. They are a light dark tint over a blur of the artwork behind them, with a thin light edge and white text with a soft shadow. Resume / Play is a shade brighter than the rest; it is no longer solid purple on these pages.
+- **Hover and keyboard.** A button brightens under the pointer, and keyboard focus draws a white outline around it.
+- **Not changed:** buttons everywhere else (Settings, dialogs, the library pages, the player), which sit on a plain background where see-through would not show anything; the TV layout, which keeps its own rules from 2.9.7.
+- On a browser without the blur the buttons are simply see-through without it.
+- Tests: new `tests/test_v298.py`. Looked at in a desktop browser before it was written into the stylesheet; not yet on a phone.
+
+## 2.9.7 -- 2026-12-01
+**TV film page: the buttons stay on one row and are see-through.** TV layout only (`app/static/tv-plex.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Asked for on the Sony TV on 2026-12-01: "can we make the 3 dots button fit it with the buttons on the same row. I would also like the buttons to be more transparent depending on the movie background but still transparents".
+
+- **One row.** Resume, Play from start, Mark watched, Download and the "..." button are on a single line. The "..." button used to drop to a second line under Resume because every button had the same minimum width; it is a small square now, the row no longer wraps, and with five buttons the longest label shortens with an ellipsis rather than pushing one off the row.
+- **See-through buttons.** Each button is a light dark tint over a blur of the artwork behind it, with a thin light edge and white text with a soft shadow, so its colour follows the film's backdrop. Resume is a shade brighter than the others. The "Another way to watch" buttons get the same look.
+- **Focus is unchanged:** the focused button is still solid white with dark text, so it stays the clearest thing on the page.
+- The "Another way to watch" label and "Now: ..." are larger (they were hard to read from a sofa).
+- On a TV whose browser part does not support the blur, the buttons are simply see-through without it.
+- Tests: new `tests/test_v297.py`. Looked at in a desktop browser switched to the TV layout; not yet on a TV.
+
+## 2.9.6 -- 2026-12-01
+**On a TV the other copies of a film can be chosen with the remote, and a TV on another part of the network is recognised as being on the server's network.** Web app (`app/static/app.js`) and server (`app/samenet.py`). **No schema change (stays 16).** No new Android or Roku build is needed.
+
+Both were reported from the Sony TV on 2026-12-01, an hour after 2.9.3 and 2.9.5 went in.
+
+- **"Another way to watch" could be seen but not selected.** The list was a drop-down, and the remote's focus on a film page moves between rows of buttons; a drop-down is in none of them. Up from Resume left the film page and showed Home instead. On the TV layout the other copies are now buttons in a row of their own directly above Resume / Play: one per copy, saying what it is and where ("4K · HEVC · 6.4 Mbps · 4.3 GB — Primary Server"), with the one that is open named next to them. Up from Resume reaches the row, OK opens that copy, and a copy on a share that is offline is shown but cannot be chosen. Desktop and phone keep the drop-down.
+- **The same-network check only knew one VLAN.** It compared the first 64 bits of an IPv6 address, which is one VLAN. The TV sits on another VLAN behind the same router, so it has another /64 of the same prefix, and the server answered "not on my network": the app's LAN route (player 2.9.10) never engaged, and a browser there would not have got the hint. The check now compares the /56, the usual size of the prefix a router is given. `same_network_v6_prefix` (48 to 64) changes it; 64 is the old behaviour. IPv4 is unchanged (the same address).
+- Not changed: the server still knows only the public address it was itself seen from, so a device that arrives over IPv4 while the server was seen over IPv6 (or the other way round) is not recognised.
+- Tests: new `tests/test_v296.py` (31 checks: the prefix rule and its setting; the TV row and the unchanged desktop list, run under node; the focus zone it relies on). Not tried on a TV yet.
+
 ## 2.9.5 -- 2026-12-01
 **On the server's own network but connected the long way round? The page now says so and offers the direct address.** Server (new `app/samenet.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
 

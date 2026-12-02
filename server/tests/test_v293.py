@@ -177,6 +177,7 @@ else:
     pre = """const esc = (s) => String(s == null ? "" : s);
 const fmtMbps = (b) => b ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + " Mbps" : "";
 const fmtSize = (b) => (b / 1024 ** 3).toFixed(1) + " GB";
+const isTvMode = () => false;   // 2.9.6: the block asks; the TV row has its own tests in test_v296.py
 function render(it) { const vers = it.versions || [];
 """ + js[a:b] + "\n return verHtml; }\n"
     ways_json = json.dumps(ways)
@@ -188,7 +189,7 @@ function render(it) { const vers = it.versions || [];
     check(r.returncode == 0, "the ways block runs under node" + ("" if r.returncode == 0 else ": " + r.stderr[-400:]))
     if r.returncode == 0:
         o = json.loads(r.stdout)
-        check("Other ways to watch" in o["fast"] and o["fast"].count("<option") == 3, "three copies: an 'Other ways to watch' list with three entries")
+        check("Other ways to watch" in o["fast"] and o["fast"].count('role="menuitemradio"') == 3, "three copies: an 'Other ways to watch' list with three entries (a themed menu since 2.9.9)")
         check("Secondary Server (Secondary Movies) — fastest" in o["fast"] or "Secondary Server — fastest" in o["fast"], "the preferred copy on the fast share says fastest")
         check("Primary Server" in o["fast"] and "Playing from <b>Secondary Server</b>, the faster connection." in o["fast"], "it says where it is playing from")
         check('Switch to Secondary Server</a>, the faster connection.' in o["slow"] and "Playing from <b>Primary Server</b>." in o["slow"],

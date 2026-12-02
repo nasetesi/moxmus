@@ -1,5 +1,17 @@
 # Changelog
 
+## Server 2.9.9 -- 2026-12-01
+TV layout only (`server/app/static/app.js`): the film page no longer shows the Download button or the "..." menu, leaving Resume, Play from start and Mark watched. The menu held admin upkeep (Fix match, Home rows, tags, Artwork settings, Download file, TMDB link, File info), which stays available in a browser and on the phone. In the browser and on the phone the "Another way to watch" list is now the site's own themed menu (`server/app/static/style.css`) instead of the browser's drop-down. No schema change (stays 16). Tests: `server/tests/test_v299.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.9.8 -- 2026-12-01
+Web app styling only (`server/app/static/style.css`): on film, show and album pages in the browser and on the phone, the action buttons and the "Another way to watch" list are see-through glass (a light tint over a blur of the artwork behind them), matching the TV layout from 2.9.7. Resume / Play is a shade brighter instead of solid purple there. Buttons elsewhere are unchanged. No schema change (stays 16). Tests: `server/tests/test_v298.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.9.7 -- 2026-12-01
+TV layout only (`server/app/static/tv-plex.css`): on the film page the action buttons stay on one row, with the "..." button as a small square at the end instead of wrapping under Resume, and the buttons are see-through glass (a light tint over a blur of the artwork behind them), so their colour follows the film's backdrop. The focused button is still solid white. No schema change (stays 16). Tests: `server/tests/test_v297.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
+## Server 2.9.6 -- 2026-12-01
+On the TV layout the other copies of a film ("Another way to watch") are now a row of buttons above Resume / Play that the remote can reach; the drop-down could be seen but not selected, and Up from Resume left the page. The same-network check compares the IPv6 /56 instead of the /64, so a TV or browser on another VLAN behind the same router is recognised. No schema change (stays 16). Tests: `server/tests/test_v296.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
+
 ## Server 2.9.5 -- 2026-12-01
 A signed-in viewer who is on the server's own network but opened it through the public name now sees a small bar offering the server's LAN address ("faster, avoids buffering on 4K"). The server learns its network's public address by asking its own public name (a one-time code; no outside service), and compares it with the viewer's. `same_network_hint = 0` turns it off. New `server/app/samenet.py`; `GET /api/same-network`. No schema change (stays 16). Tests: `server/tests/test_v295.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 

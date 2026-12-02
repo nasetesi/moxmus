@@ -8,7 +8,8 @@ address by itself, so the server works it out and the page offers the link.
 How: every few hours the server asks its own public address "which address do you see me coming from?"
 (/api/whoami-ip, answered only for a one-time code this process made up). That is the public address of
 the network the server sits in. A signed-in viewer who arrives through the trusted proxy from the same
-public address (IPv4: the same address; IPv6: the same /64) is on that network.
+public address is on that network. IPv4: the same address. IPv6: the same /56 (2.9.6; it was /64, which
+is one VLAN -- a TV on another VLAN behind the same router has another /64 of the same delegated prefix).
 
 Nothing here changes how anyone connects. No outside service is asked.
 """
@@ -29,6 +30,7 @@ RETRY_S = 600
 KEEP = 4                      # the last few answers (IPv4 and IPv6 can both turn up)
 MAX_AGE_S = 7 * 86400
 KEY = "self_public_ips"
+V6_PREFIX = 56                # 2.9.6: the usual size of the prefix a router is given; settings same_network_v6_prefix (48-64)
 _lock = threading.Lock()
 _state = {"nonce": "", "ips": None, "last_try": 0.0}
 
@@ -76,18 +78,27 @@ def note_public_ip(ip, now=None):
     return True
 
 
+def v6_prefix():
+    try:
+        n = int(settings.get("same_network_v6_prefix", V6_PREFIX) or V6_PREFIX)
+    except (TypeError, ValueError):
+        n = V6_PREFIX
+    return max(48, min(64, n))
+
+
 def same_network(client_ip, now=None):
-    """True when client_ip is the server's own public address (IPv6: the same /64)."""
+    """True when client_ip is the server's own public address (IPv6: the same /56, see v6_prefix)."""
     c = _public(client_ip)
     if c is None:
         return False
+    bits = v6_prefix()
     for ip in public_ips(now):
         s = _public(ip)
         if s is None or s.version != c.version:
             continue
         if c.version == 4 and c == s:
             return True
-        if c.version == 6 and ipaddress.ip_network("%s/64" % c, strict=False) == ipaddress.ip_network("%s/64" % s, strict=False):
+        if c.version == 6 and ipaddress.ip_network("%s/%d" % (c, bits), strict=False) == ipaddress.ip_network("%s/%d" % (s, bits), strict=False):
             return True
     return False
 
