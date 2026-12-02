@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.9.10 -- 2026-12-02
+"Play on TV" (`server/app/playon.py`, `server/app/server.py`, the web app): from a film page in the browser or on the phone, pick one of your TVs that has MOXMUS open and it plays the title in its own player, from the resume point or from the start. Five calls under `/api/play-on/` (listen, ack, targets, send, status) carry the request between two devices of the same account; nothing is stored, and a waiting TV is not counted as a viewer and does not pause background work. Needs a player app that listens (Android player 2.10.0 or later). No schema change (stays 16). Detail in `server/CHANGELOG.md`.
+
 ## Server 2.9.9 -- 2026-12-01
 TV layout only (`server/app/static/app.js`): the film page no longer shows the Download button or the "..." menu, leaving Resume, Play from start and Mark watched. The menu held admin upkeep (Fix match, Home rows, tags, Artwork settings, Download file, TMDB link, File info), which stays available in a browser and on the phone. In the browser and on the phone the "Another way to watch" list is now the site's own themed menu (`server/app/static/style.css`) instead of the browser's drop-down. No schema change (stays 16). Tests: `server/tests/test_v299.py`. Details are in [server/CHANGELOG.md](server/CHANGELOG.md).
 
