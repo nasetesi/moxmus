@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.9.10 -- 2026-12-02
+**"Play on TV": pick one of your TVs from a film page and it plays there in its own player.** New `app/playon.py`, five calls under `/api/play-on/`, a button on the film page (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).**
+
+Asked for on 2026-12-02: "Lets do play on TV inside moxmus." This is not Chromecast: the TV plays the file itself (Direct Play, 4K, HDR, the LAN route, all as normal). The server only carries a small request from one signed-in device to another device of the same account.
+
+- **The calls** (all need a signed-in session; a device only ever sees and reaches devices of its own account):
+  - `POST /api/play-on/listen` — a TV with MOXMUS open keeps this long poll open (at most 25 s each). Answers `{"command": null}` or one command: `{id, action, item_id, start_s, from_start, audio, sub, from}`.
+  - `POST /api/play-on/ack` — the TV reports `playing` or `failed` with a short text.
+  - `GET /api/play-on/targets?self=<device>` — the TVs of this account that are listening now (a poll open, or one that ended less than 40 s ago).
+  - `POST /api/play-on/send` — ask a TV to play a title. 404 with a reason when that TV is not listening, 404 when the account cannot see the title.
+  - `GET /api/play-on/status?id=` — `queued`, `delivered`, `playing`, `failed` or `expired` (not picked up within 30 s).
+- **Film page (browser and phone):** a "Play on TV" button next to Mark watched. It lists the TVs that are listening, with "resume from …" and "from the start" for a part-watched title, and says "Open MOXMUS on the TV first" when there is none. The result ("Playing on Test TV", or the TV's own failure text) is shown as a message. The button is not drawn on the TV layout.
+- **Cost of a waiting TV:** none worth naming. The poll waits on the event loop and holds no worker thread, is not counted as a viewer in Activity, and does not pause background work the way a Direct Play does. Nothing is written to the database; listeners and requests live in memory and are forgotten on a restart. An open poll answers at once when the server is told to stop, so restarts are as quick as before.
+- **Limits of this first version:** the TV must have MOXMUS open (a TV that is off or in another app is not listed); only `play` is used, though the request shape already carries pause / seek / stop for later; at most 20 listening devices per account. It needs a player app that listens (Android player 2.10.0 or later); the Roku channel does not listen yet.
+- Tests: new `tests/test_v2910.py`.
+
 ## 2.9.9 -- 2026-12-01
 **TV film page: no Download button and no "..." menu. Browser and phone: the "Another way to watch" list matches the theme.** Web app (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
 

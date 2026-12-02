@@ -19,6 +19,7 @@ from . import artwork, auth, browse, folderart, liborder, playlists, preload, sh
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
 from . import samenet
+from . import playon
 from .version import __version__
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -69,6 +70,13 @@ def _startup():
     push.emit("server_started", "%s started" % fed.server_name(), "MOXMUS %s" % __version__, key="boot")
     fed.health_refresh()                            # 2.7.1: first check of the servers that share with this one
     log.info("MOXMUS (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
+
+
+@app.on_event("startup")
+async def _startup_playon():
+    """2.9.10: an `async` hook runs on the main thread, where signal handlers may be set."""
+    import asyncio
+    playon.hook_shutdown(asyncio.get_running_loop())
 
 
 @app.on_event("shutdown")
@@ -258,6 +266,75 @@ def whoami_ip(request: Request, n: str = ""):
 def same_network(request: Request, u=Depends(auth.require_user)):
     peer = request.client.host if request.client else ""
     return samenet.hint(peer, {k.lower(): v for k, v in request.headers.items()})
+
+
+# ---- 2.9.10: "Play on TV" (MS-103). A signed-in device asks another device of the same account to play a title.
+# The calls are `async def` on purpose: a TV's long poll waits on the event loop and holds no worker thread, touches
+# no item path (so the guard does not count it as a viewer) and no Direct Play hold (so background work is not paused).
+def _playon_refused(e):
+    return JSONResponse({"detail": e.detail}, status_code=e.status, headers={"Cache-Control": "no-store"})
+
+
+def _playon_check_item(u, item_id):
+    """404 unless this account may open the title (its library, or a shared title granted to it)."""
+    if item_id < 0:
+        if not fed.local_item(-item_id, u):
+            raise HTTPException(404, "No such item")
+        return
+    it = db.row("SELECT id, library_id FROM items WHERE id=?", (item_id,))
+    if not it or not auth.can_see_library(u, it["library_id"]):
+        raise HTTPException(404, "No such item")
+
+
+@app.post("/api/play-on/listen")
+async def play_on_listen(request: Request, body: dict = Body(default={}), u=Depends(auth.require_user)):
+    try:
+        cmd = await playon.listen(u["id"], body)
+    except playon.Refused as e:
+        return _playon_refused(e)
+    if cmd is not None:
+        try:
+            if await request.is_disconnected():      # the TV dropped this poll: keep the command for its next one
+                playon.requeue(u["id"], cmd["id"])
+        except Exception:
+            pass
+    return {"command": cmd}
+
+
+@app.post("/api/play-on/ack")
+async def play_on_ack(body: dict = Body(default={}), u=Depends(auth.require_user)):
+    try:
+        return playon.ack(u["id"], body)
+    except playon.Refused as e:
+        return _playon_refused(e)
+
+
+@app.get("/api/play-on/targets")
+async def play_on_targets(self: str = "", u=Depends(auth.require_user)):
+    return {"targets": playon.targets(u["id"], self)}
+
+
+@app.post("/api/play-on/send")
+async def play_on_send(body: dict = Body(default={}), u=Depends(auth.require_user)):
+    if (body.get("action") or "play") == "play":
+        try:
+            item_id = int(body.get("item_id"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Bad item id")
+        await run_in_threadpool(_playon_check_item, u, item_id)
+    try:
+        cid = playon.send(u["id"], body, default_from=u.get("username") or "")
+    except playon.Refused as e:
+        return _playon_refused(e)
+    return {"ok": True, "id": cid}
+
+
+@app.get("/api/play-on/status")
+async def play_on_status(id: str = "", u=Depends(auth.require_user)):
+    try:
+        return playon.status(u["id"], id)
+    except playon.Refused as e:
+        return _playon_refused(e)
 
 
 @app.get("/api/me")

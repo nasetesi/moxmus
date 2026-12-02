@@ -856,6 +856,10 @@ function closeSiblingPops(except) {
     const menu = document.getElementById("ways-menu"), btn = document.getElementById("ways-btn");
     if (menu && !menu.hidden) { menu.hidden = true; if (btn) btn.setAttribute("aria-expanded", "false"); }
   }
+  if (except !== "playon") {
+    const menu = document.getElementById("playon-menu"), btn = document.getElementById("playon-btn");
+    if (menu && !menu.hidden) { menu.hidden = true; if (btn) btn.setAttribute("aria-expanded", "false"); }
+  }
   if (except !== "ml") {
     const m = document.getElementById("ml-menu"), btn = document.getElementById("ml-more");
     if (m) { m.remove(); if (btn) btn.setAttribute("aria-expanded", "false"); }
@@ -2159,6 +2163,58 @@ function resName(w, h) { return w >= 3200 || h >= 2000 ? "4K" : w >= 2400 || h >
 function bindMoreMenu() { bindPopMenu("more", "more-menu", "more"); }
 // 2.9.9: the same behaviour for the "Another way to watch" menu
 function bindWaysMenu() { bindPopMenu("ways-btn", "ways-menu", "ways"); }
+// 2.9.10: "Play on TV" (MS-103). Lists this account's TVs that have MOXMUS open and asks one to play the title
+// in its own player. The server only carries the request; the TV reports back and the result is shown here.
+function playOnSelf() {
+  let v = ""; try { v = localStorage.getItem("msPlayOnId") || ""; } catch (e) {}
+  if (!v) {
+    v = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : "web-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+    try { localStorage.setItem("msPlayOnId", v); } catch (e) {}
+  }
+  return v;
+}
+function playOnRows(it, targets) {
+  if (!targets.length) return `<div class="playon-note">No TV found.<br>Open MOXMUS on the TV first.</div>`;
+  const resume = it.position > 30;
+  return targets.map(t => {
+    const busy = t.playing ? `<span class="playon-sub">${t.playing.title ? "Playing " + esc(t.playing.title) : "Playing something now"}</span>` : "";
+    const row = (fromStart, label) => `<button class="mi" role="menuitem" data-playon="${esc(t.device)}" data-name="${esc(t.name)}" data-start="${fromStart ? 1 : 0}"><span>${label}</span>${busy}</button>`;
+    return resume ? row(false, `${esc(t.name)} · resume from ${fmtDur(it.position)}`) + row(true, `${esc(t.name)} · from the start`) : row(true, esc(t.name));
+  }).join("");
+}
+async function playOnWatch(id, name) {
+  // the TV answers within a few seconds; a request it never picks up expires on the server after 30 s
+  for (let n = 0; n < 45; n++) {
+    await new Promise(r => setTimeout(r, 1000));
+    let st; try { st = await api("/api/play-on/status?id=" + enc(id)); } catch (e) { continue; }
+    if (st.state === "playing") { toast("Playing on " + name); return; }
+    if (st.state === "failed") { toast(name + ": " + (st.detail || "could not play it"), true); return; }
+    if (st.state === "expired") { toast(name + " did not answer. Is MOXMUS still open on it?", true); return; }
+  }
+  toast(name + " took the request but has not confirmed it is playing", true);
+}
+function bindPlayOn(it) {
+  const btn = $("#playon-btn"), menu = $("#playon-menu"); if (!btn || !menu) return;
+  bindPopMenu("playon-btn", "playon-menu", "playon");
+  btn.addEventListener("click", async () => {
+    if (menu.hidden) return;
+    menu.innerHTML = `<div class="playon-note">Looking for TVs…</div>`;
+    let targets = [];
+    try { targets = (await api("/api/play-on/targets?self=" + enc(playOnSelf()))).targets || []; }
+    catch (e) { menu.innerHTML = `<div class="playon-note">${esc(e.message || "Could not look for TVs")}</div>`; return; }
+    menu.innerHTML = playOnRows(it, targets);
+  });
+  menu.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-playon]"); if (!b) return;
+    const name = b.dataset.name || "the TV", fromStart = b.dataset.start === "1";
+    try {
+      const r = await api("/api/play-on/send", { method: "POST", body: { target: b.dataset.playon, action: "play", item_id: it.id,
+        start_s: fromStart ? 0 : (it.position || 0), from_start: fromStart, audio: 0, sub: "", from: (ME && ME.username) || "" } });
+      toast("Sent to " + name + "…");
+      playOnWatch(r.id, name);
+    } catch (err) { toast(err.message || "Could not reach the TV", true); }
+  });
+}
 function bindPopMenu(btnId, menuId, name) {
   const btn = $("#" + btnId), menu = $("#" + menuId); if (!btn || !menu) return;
   const wrap = btn.closest(".more-wrap");
@@ -2288,6 +2344,7 @@ async function viewItem(id) {
     <div class="actions main-actions">
       ${it.position > 30 ? `<button class="btn big" id="resume">&#9654; Resume from ${fmtDur(it.position)}</button><button class="btn ghost big" id="play">Play from start</button>` : `<button class="btn big" id="play">&#9654; Play</button>`}
       <button class="btn ghost" id="watched">${it.watched ? "Mark unwatched" : "Mark watched"}</button>
+      ${!isTvMode() && it.media_type === "video" ? `<span class="more-wrap playon-wrap"><button class="btn ghost" id="playon-btn" aria-haspopup="menu" aria-expanded="false" title="Play this on a TV that has MOXMUS open">Play on TV</button><div class="more-menu playon-menu" id="playon-menu" role="menu" hidden></div></span>` : ""}
       ${OFF.on() && !isTvMode() && it.media_type === "video" ? `<button class="btn ghost dl-btn" id="dl-btn" data-item="${it.id}">${dlBtnLabel(it.id)}</button>` : ""}
       ${it.next ? `<a class="btn ghost" href="#/item/${it.next.id}">Next: ${epCode(it.next)} &rsaquo;</a>` : ""}
       ${moreMenu}
@@ -2307,7 +2364,7 @@ async function viewItem(id) {
   if ($("#ver-sel")) $("#ver-sel").onchange = (e) => { location.hash = "#/item/" + e.target.value; };
   $$("#view [data-way]").forEach(b => { b.onclick = () => { location.hash = "#/item/" + b.dataset.way; }; });   // 2.9.6: TV
   bindMoreMenu();
-  bindWaysMenu();
+  bindWaysMenu(); bindPlayOn(it);
   if ($("#fileinfo")) $("#fileinfo").onclick = fileInfoDlg;
   if ($("#fixmatch")) $("#fixmatch").onclick = () => {
     if (!it.tmdb_enabled) { toast("Add a TMDB API key in Settings -> Metadata first", true); return; }
