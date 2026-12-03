@@ -18,12 +18,16 @@ import java.nio.charset.StandardCharsets;
  * Talks to the MOXMUS server with the WebView's login cookie. The cookie is never logged.
  */
 final class ServerApi {
-    final String base;
+    /** Where requests go. Normally the saved server address; the player may move it to the LAN address (2.9.10). */
+    volatile String base;
+    /** The saved server address. */
+    final String home;
     private final String cookie;
 
     ServerApi(Context c) {
         String b = Prefs.serverUrl(c);
         this.base = b == null ? "" : b;
+        this.home = this.base;
         this.cookie = (b == null) ? null : CookieManager.getInstance().getCookie(b);
     }
 
@@ -127,6 +131,34 @@ final class ServerApi {
         try (InputStream in = conn.getInputStream()) {
             return BitmapFactory.decodeStream(in);
         } finally { conn.disconnect(); }
+    }
+
+    boolean onLan() { return !base.equals(home); }
+
+    void useHome() { base = home; }
+
+    /**
+     * 2.9.10: ask the server whether this device is on its own network and, if so, move this
+     * object's requests to the LAN address it offers. The address must be a plain private one and
+     * must answer /api/me for this session first. Never throws; false leaves everything as it was.
+     */
+    boolean tryLan() {
+        if (!signedIn() || home.isEmpty() || onLan()) return false;
+        try {
+            String lan = LanRoute.accept(getText("/api/same-network"));
+            if (lan == null || lan.equals(home)) return false;
+            HttpURLConnection conn = open(lan + "/api/me");
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(4000);
+            conn.setInstanceFollowRedirects(false);
+            try {
+                if (conn.getResponseCode() != 200) return false;
+            } finally { conn.disconnect(); }
+            base = lan;
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Cookie header for ExoPlayer — same session as the WebView, not passed through JavaScript. */

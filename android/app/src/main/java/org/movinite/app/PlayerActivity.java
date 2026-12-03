@@ -81,6 +81,19 @@ public class PlayerActivity extends Activity {
     static final String EXTRA_SUB = "sub";
     static final String EXTRA_ERROR = "error";
     static final String EXTRA_FALLBACK = "fallback";
+    /** 2.10.0: the id of the "Play on TV" command that opened this player, so the phone can be told how it went. */
+    static final String EXTRA_PLAY_ON = "play_on";
+    private String playOnId;
+    /** 2.10.2: this server answered full=1 with a mid-title list (older than 2.9.1); do not ask it again. */
+    private boolean fullListRefused;
+    /** 2.10.2: the current stream has reached READY at least once. */
+    private boolean streamReady;
+    /** 2.10.2: the skip button that was just pressed, so focus stays on it for the next press. */
+    private View skipFocus;
+    private long skipFocusAt;
+    private boolean repeatingSkip;
+    private boolean lastAskedFull;
+    private boolean playOnBusy;
 
     private static final ExecutorService IO = Executors.newCachedThreadPool();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -111,6 +124,8 @@ public class PlayerActivity extends Activity {
     private String captionShown = "";
     private String mode = "";
     private final Set<String> triedModes = new HashSet<>();
+    private int shareWaits;          // 2.9.10: 503 "share not answering" retries used for this title
+    private boolean lanDropped;      // 2.9.10: the LAN address failed once; stay on the saved address
     private boolean triedDirect;
     private boolean autoSkipIntro, autoSkipCredits;
     private boolean skippedIntro, shownUpNext, cancelledUpNext;
@@ -156,6 +171,8 @@ public class PlayerActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             syncChrome();
+            if (player != null && itemId != 0 && isTelevision())
+                PlayOnListener.now = new PlayOn.Now(itemId, titleNowS(), !player.getPlayWhenReady());
             main.postDelayed(this, 250);
         }
     };
@@ -222,6 +239,7 @@ public class PlayerActivity extends Activity {
         fromStart = getIntent().getBooleanExtra(EXTRA_FROM_START, false);
         audioIdx = getIntent().getIntExtra(EXTRA_AUDIO, 0);
         subKey = getIntent().getStringExtra(EXTRA_SUB);
+        playOnId = getIntent().getStringExtra(EXTRA_PLAY_ON);
         subKey = CaptionSwitch.normalizeKey(subKey);
         if (itemId == 0 || !api.signedIn()) {
             Toast.makeText(this, itemId == 0 ? "Nothing to play" : "Your session has ended. Please sign in again.", Toast.LENGTH_LONG).show();
@@ -335,6 +353,11 @@ public class PlayerActivity extends Activity {
         if (btnCancel != null) btnCancel.setOnClickListener(v -> cancelUpNext());
         View back = findViewById(R.id.btn_back);
         if (back != null) back.setOnClickListener(v -> finish());
+        View playOn = findViewById(R.id.btn_playon);
+        if (playOn != null) playOn.setOnClickListener(v -> {
+            if (menuKind == MENU_PLAY_ON && menuOpen()) hideMenu();
+            else openPlayOn();
+        });
         View pip = findViewById(R.id.btn_pip);
         if (pip != null) pip.setOnClickListener(v -> enterPip(true));
         View captions = findViewById(R.id.btn_captions);
@@ -447,7 +470,7 @@ public class PlayerActivity extends Activity {
             if (v instanceof Button || v instanceof ImageButton || v instanceof SeekBar) return true;
             if (id == R.id.menu || id == R.id.captions_menu || id == R.id.upnext || id == R.id.skip_row) return true;
             if (id == R.id.btn_play || id == R.id.btn_captions || id == R.id.btn_gear || id == R.id.btn_quality_icon
-                || id == R.id.btn_pip || id == R.id.btn_back || id == R.id.btn_close
+                || id == R.id.btn_pip || id == R.id.btn_playon || id == R.id.btn_back || id == R.id.btn_close
                 || id == R.id.btn_back10 || id == R.id.btn_fwd10 || id == R.id.transport) return true;
             if (!(v.getParent() instanceof View)) break;
             v = (View) v.getParent();
@@ -562,16 +585,33 @@ public class PlayerActivity extends Activity {
                     if (stallStartedAt == 0) stallStartedAt = System.currentTimeMillis();
                 }
                 if (st == Player.STATE_READY) {
+                    shareWaits = 0;   // 2.9.10: it played, so a later share stall gets its full set of retries
+                    ackPlayOn(true, "");
                     setWait(false, null);
                     if (playStartedAt == 0) playStartedAt = System.currentTimeMillis();
                     if (stallStartedAt > 0) {
                         stallS += Math.max(0, (System.currentTimeMillis() - stallStartedAt) / 1000.0);
                         stallStartedAt = 0;
                     }
+                    showDebug("");   // 2.10.2: an error line from an earlier failure must not stay under later spinners
                     clock.calibrate(itemDurMs(), player.getDuration() > 0 ? player.getDuration() : 0);
+                    if (!streamReady && clock.fullRefused()) {
+                        // An older server listed the stream from the playhead: the start position that
+                        // was set for a full list is wrong in this window. Go to the right place.
+                        fullListRefused = true;
+                        if (startAt > 1) player.seekTo(clock.toPlayerMs((long) (startAt * 1000)));
+                    }
+                    streamReady = true;
                     if (PlaybackStart.shouldSeekOnReady(!"direct".equals(mode), startAt, player.getCurrentPosition() / 1000.0))
                         player.seekTo((long) (startAt * 1000));
                     startAt = 0;
+                }
+                if (st == Player.STATE_ENDED && !streamReady && lastAskedFull && !fullListRefused && startAt > 1) {
+                    // 2.10.2: a full-list start position lay past the end of a mid-title list from an
+                    // older server. That is not the end of the film: open the stream the old way.
+                    fullListRefused = true;
+                    startStream(mode, startAt);
+                    return;
                 }
                 if (st == Player.STATE_ENDED) { ended = true; saveProgress(true); showUpNext(true); }
                 syncChrome();
@@ -585,8 +625,17 @@ public class PlayerActivity extends Activity {
 
     private void loadAndPlay() {
         try {
+            // 2.9.10: on the server's own network, fetch the film from its LAN address.
+            if (!lanDropped && !api.onLan()) api.tryLan();
             String q = Caps.asQuery(caps);
-            item = api.getJson("/api/items/" + itemId + "?" + q);
+            try {
+                item = api.getJson("/api/items/" + itemId + "?" + q);
+            } catch (Exception e) {
+                if (!api.onLan()) throw e;
+                api.useHome();
+                lanDropped = true;
+                item = api.getJson("/api/items/" + itemId + "?" + q);
+            }
             try { markers = api.getJson("/api/items/" + itemId + "/markers"); } catch (Exception e) { markers = new JSONObject(); }
             try { me = api.getJson("/api/me"); } catch (Exception e) { me = new JSONObject(); }
             autoSkipIntro = me.optBoolean("auto_skip_intro", false);
@@ -669,20 +718,27 @@ public class PlayerActivity extends Activity {
         MediaItem.Builder b = new MediaItem.Builder();
         if ("direct".equals(m)) {
             clock.startDirect();
+            lastAskedFull = false;
             triedDirect = true;
             streamBurned = false;
             b.setUri(api.base + "/api/items/" + itemId + "/file");
         } else {
             int seg = pb() != null ? pb().optInt("seg", 2) : 2;
             int startSeg = PlaybackStart.startSegment(at, seg);
-            clock.startHls(at, seg);
+            // 2.10.2: ask for the whole title's list so a skip back is a seek inside this stream. Until
+            // now the list began at the playhead and every skip back before it opened a new stream
+            // (spinner and a new decoder for each -10s). Shared titles keep the old list.
+            boolean remote = pb() != null && pb().optBoolean("remote");
+            boolean full = PlaybackStart.askFullList(itemId, remote, fullListRefused);
+            if (full) clock.startHlsFull(); else clock.startHls(at, seg);
+            lastAskedFull = full;
             String burn = "";
             int burnIdx = subBurns() ? CaptionSwitch.burnIndex(subKey) : 0;
             if (burnIdx > 0) burn = "&burn=" + burnIdx;
             streamBurned = burnIdx > 0;
             String url = api.base + "/api/items/" + itemId + "/hls/" + m + "/index.m3u8?audio=" + audioIdx
                 + "&" + Caps.asQuery(caps) + "&player=" + Uri.encode(PlaybackStart.playerToken(BuildConfigInfo.VERSION, fromStart))
-                + PlaybackStart.hlsStartQuery(startSeg, fromStart) + burn;
+                + PlaybackStart.hlsStartQuery(startSeg, fromStart) + (full ? "&full=1" : "") + burn;
             b.setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8);
         }
         // 2.9.3: release the current decoder before opening a new item. Replacing a mid-title
@@ -691,7 +747,13 @@ public class PlayerActivity extends Activity {
             player.stop();
             player.clearMediaItems();
         }
-        player.setMediaItem(b.build());
+        streamReady = false;
+        // A full list must be opened at the position, never at 0: the server would take a request for
+        // the first segment as a real seek back to the opening.
+        if (lastAskedFull && seekMs > 1000)
+            player.setMediaItem(b.build(), seekMs);
+        else
+            player.setMediaItem(b.build());
         applyTextTrack();
         player.prepare();
         if (seekMs > 1000 && "direct".equals(m)) player.seekTo(seekMs);
@@ -796,6 +858,28 @@ public class PlayerActivity extends Activity {
     private void onPlayError(PlaybackException e) {
         String detail = describeError(e);
         showDebug(detail);
+        HttpDataSource.InvalidResponseCodeException bad = null;
+        for (Throwable c = e == null ? null : e.getCause(); c != null && bad == null; c = c.getCause())
+            if (c instanceof HttpDataSource.InvalidResponseCodeException) bad = (HttpDataSource.InvalidResponseCodeException) c;
+        // 2.9.10: the share holding this title is not answering. Say so and try the same stream
+        // again after the time the server gives, rather than stepping down through the qualities.
+        if (bad != null && ShareWait.applies(bad.responseCode) && shareWaits < ShareWait.MAX_TRIES && mode != null) {
+            shareWaits++;
+            final int waitS = ShareWait.retryAfterS(bad.headerFields);
+            final String again = mode;
+            final double at = titleNowS();
+            setWait(true, ShareWait.message(ShareWait.detail(bad.responseBody), waitS, shareWaits));
+            main.postDelayed(() -> { if (!isFinishing()) startStream(again, at); }, waitS * 1000L);
+            return;
+        }
+        // 2.9.10: a failure while using the LAN address goes back to the saved address once,
+        // at the same quality, before any fallback.
+        if (bad == null && api.onLan() && !lanDropped && mode != null) {
+            lanDropped = true;
+            api.useHome();
+            startStream(mode, titleNowS());
+            return;
+        }
         if (waitText != null) waitText.setText(detail);
         if (mode != null) triedModes.add(mode);
         String next = PlayFallback.nextMode(mode, pb(), caps, triedModes);
@@ -812,6 +896,7 @@ public class PlayerActivity extends Activity {
     /** Finish this activity and let MainActivity resume the title in the in-page player. */
     private void handBackToWeb(String detail, boolean reportError) {
         if (reportError) sendPlayReport(detail, true);
+        ackPlayOn(false, detail == null || detail.isEmpty() ? "The TV could not play it" : detail);
         String msg = (detail == null || detail.isEmpty())
             ? "Opening the in-page player"
             : "Opening the in-page player \u00b7 " + detail;
@@ -860,8 +945,11 @@ public class PlayerActivity extends Activity {
             boolean introOn = btnIntro != null && btnIntro.getVisibility() == View.VISIBLE;
             boolean creditsOn = btnCredits != null && btnCredits.getVisibility() == View.VISIBLE;
             boolean nextOn = upNext != null && upNext.getVisibility() == View.VISIBLE;
+            // 2.10.2: a skip button that has focus keeps it. Showing the controls after -10s used to move
+            // focus to Play, so a second -10s needed Left again and OK paused the film instead.
+            boolean onSkip = (btnBack10 != null && btnBack10.isFocused()) || (btnFwd10 != null && btnFwd10.isFocused());
             if (btnPlay != null && !btnPlay.isFocused() && (seek == null || !seek.isFocused()) && !menuOpen()
-                && !introOn && !creditsOn && !nextOn)
+                && !introOn && !creditsOn && !nextOn && !onSkip)
                 btnPlay.requestFocus();
             bumpChrome();
         } else {
@@ -913,6 +1001,10 @@ public class PlayerActivity extends Activity {
         long pos = Math.max(0, clock.absMs(player.getCurrentPosition()) + ms);
         long dur = titleDurMs();
         if (dur > 0) pos = Math.min(pos, dur);
+        View f = getCurrentFocus();
+        if (f != null && (f == btnBack10 || f == btnFwd10)) { skipFocus = f; skipFocusAt = SystemClock.uptimeMillis(); }
+        else if (repeatingSkip) skipFocusAt = SystemClock.uptimeMillis();
+        else skipFocus = null;
         seekToTitle(pos);
         int dir = ms < 0 ? -1 : 1;
         showSkipCue(dir, skipCue.accumulate(dir, SystemClock.uptimeMillis()));
@@ -1014,6 +1106,112 @@ public class PlayerActivity extends Activity {
     private static final int MENU_SETTINGS = 1;
     private static final int MENU_CAPTIONS = 2;
     private static final int MENU_QUALITY = 3;      // opened from its own button: no "Settings" back row
+    private static final int MENU_PLAY_ON = 4;
+
+    // ---- 2.10.0: Play on TV ----
+    /** Television side: answer the command that opened this player, once. */
+    private void ackPlayOn(boolean playing, String detail) {
+        if (playOnId == null || playOnId.isEmpty()) return;
+        String id = playOnId;
+        playOnId = null;
+        PlayOnListener.ack(this, id, playing, detail);
+    }
+
+    /**
+     * Television side: another "Play on TV" command arrived while this player is open. The decoder
+     * is given back before the new player starts (a television often has only one for 4K), and the
+     * new player answers to whoever opened this one.
+     */
+    void replaceWith(Intent next) {
+        main.removeCallbacksAndMessages(null);
+        captionGen++;
+        saveProgress(false);
+        ackPlayOn(false, "Replaced by another title");
+        if (player != null) { player.release(); player = null; }
+        next.addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT);
+        startActivity(next);
+        finish();
+    }
+
+    /** Phone side: list the account's televisions that have MOXMUS open. */
+    private void openPlayOn() {
+        if (playOnBusy || itemId == 0) return;
+        playOnBusy = true;
+        final String self = PlayOnListener.deviceId(this);
+        IO.execute(() -> {
+            String err = null;
+            List<PlayOn.Target> found = new ArrayList<>();
+            try {
+                found = PlayOn.parseTargets(api.getText(PlayOn.TARGETS + "?self=" + self), self);
+                if (found.isEmpty()) err = PlayOn.NO_TV;
+            } catch (ServerApi.ApiException e) {
+                err = (e.code == 404 || e.code == 405) ? PlayOn.OLD_SERVER : e.getMessage();
+            } catch (Exception e) {
+                err = "Couldn't reach the server";
+            }
+            final String msg = err;
+            final List<PlayOn.Target> tvs = found;
+            runOnUiThread(() -> {
+                playOnBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (msg != null) { Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); return; }
+                menuKind = MENU_PLAY_ON;
+                List<Row> rows = new ArrayList<>();
+                for (int i = 0; i < tvs.size(); i++) rows.add(new Row(tvs.get(i).name, i, false));
+                showMenu("Play on TV", rows, r -> { hideMenu(); sendPlayOn(tvs.get(r.value)); });
+            });
+        });
+    }
+
+    /** Phone side: send this title at its current position, wait for the television, then close here. */
+    private void sendPlayOn(PlayOn.Target tv) {
+        if (playOnBusy || player == null) return;
+        playOnBusy = true;
+        final boolean wasPlaying = player.getPlayWhenReady();
+        final double at = titleNowS();
+        player.pause();
+        saveProgress(false);
+        setWait(true, "Starting on " + tv.name + "\u2026");
+        final String from = PlayOnListener.deviceName(this, "Phone");
+        IO.execute(() -> {
+            int result = PlayOn.PENDING;
+            String text = tv.name + " did not answer";
+            try {
+                String id = api.postJson(PlayOn.SEND, PlayOn.sendBody(tv.device, itemId, at, audioIdx, subKey, from), 15_000)
+                    .optString("id", "");
+                if (id.isEmpty()) throw new Exception("no id");
+                String q = PlayOn.STATUS + "?id=" + java.net.URLEncoder.encode(id, "UTF-8");
+                for (int i = 0; i < PlayOn.CONFIRM_S && result == PlayOn.PENDING && !isFinishing(); i++) {
+                    Thread.sleep(1000);
+                    String st;
+                    try { st = api.getText(q); } catch (ServerApi.ApiException e) { throw e; } catch (Exception e) { continue; }
+                    result = PlayOn.outcome(st);
+                    if (result == PlayOn.FAILED) text = PlayOn.failText(st, tv.name);
+                }
+            } catch (ServerApi.ApiException e) {
+                result = PlayOn.FAILED;
+                text = (e.code == 404 && (e.getMessage() == null || e.getMessage().startsWith("The server answered")))
+                    ? tv.name + " is no longer listed" : e.getMessage();
+            } catch (Exception e) {
+                result = PlayOn.FAILED;
+                text = "Couldn't reach the server";
+            }
+            final int res = result;
+            final String msg = text;
+            runOnUiThread(() -> {
+                playOnBusy = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (res == PlayOn.PLAYING) {
+                    Toast.makeText(this, "Playing on " + tv.name, Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                setWait(false, null);
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                if (wasPlaying && player != null) player.play();
+            });
+        });
+    }
     private static final int ROW_BACK = -2;
 
     private void openCaptionPicker() {
@@ -1326,6 +1524,19 @@ public class PlayerActivity extends Activity {
     /** 2.9.6: every remote key keeps the controls up and makes sure a real control has focus. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        // 2.10.2: OK pressed again while the spinner from the last skip still hides the buttons. Nothing
+        // has focus then, and the key used to fall through to play/pause. It means "skip again".
+        int code = e.getKeyCode();
+        if ((code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)
+            && skipFocus != null && !skipFocus.isShown() && !menuOpen()
+            && SystemClock.uptimeMillis() - skipFocusAt < 8000) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                repeatingSkip = true;
+                try { seekBy(skipFocus == btnBack10 ? SkipControls.LEFT_MS : SkipControls.RIGHT_MS); }
+                finally { repeatingSkip = false; }
+            }
+            return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_DOWN && chromeOn) {
             bumpChrome();
             ensureFocus();
@@ -1446,6 +1657,9 @@ public class PlayerActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         captionGen++;
         saveProgress(ended);
+        PlayOn.Now n = PlayOnListener.now;
+        if (n != null && n.itemId == itemId) PlayOnListener.now = null;
+        ackPlayOn(false, "The TV closed it before it started");
         if (player != null) { player.release(); player = null; }
         for (Bitmap bm : sheets.values()) { if (bm != null && !bm.isRecycled()) bm.recycle(); }
         sheets.clear();
@@ -1484,7 +1698,11 @@ public class PlayerActivity extends Activity {
             boolean was = transport.getVisibility() == View.VISIBLE;
             transport.setVisibility(vis);
             // Play could not take focus while the spinner had the transport hidden.
-            if (!was && vis == View.VISIBLE && isTelevision() && !menuOpen()) ensureFocus();
+            if (!was && vis == View.VISIBLE && isTelevision() && !menuOpen()) {
+                // 2.10.2: back from a spinner that followed a skip: give the skip button its focus back.
+                if (skipFocus != null && SystemClock.uptimeMillis() - skipFocusAt < 8000 && skipFocus.isShown()) skipFocus.requestFocus();
+                else ensureFocus();
+            }
             return;
         }
         if (btnPlay == null) return;

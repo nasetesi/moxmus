@@ -37,6 +37,15 @@ final class PlaybackStart {
         return startAtS > 1 && Math.abs(currentPosS - startAtS) > 2;
     }
 
+    /**
+     * 2.10.2: whether to ask the server for a playlist of the whole title ({@code &full=1}, server 2.9.1+).
+     * Not for shared titles (negative ids, or playback marked remote), and not again on a server that
+     * already answered with a mid-title list.
+     */
+    static boolean askFullList(long itemId, boolean remote, boolean refusedBefore) {
+        return itemId > 0 && !remote && !refusedBefore;
+    }
+
     static boolean allowFillWhenBurnedIn() { return false; }
 
     static String fillWithBurnInMessage() {

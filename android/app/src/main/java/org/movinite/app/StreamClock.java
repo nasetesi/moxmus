@@ -12,14 +12,27 @@ package org.movinite.app;
  */
 final class StreamClock {
     private boolean hls;
+    private boolean full;
     private long baseMs;
 
     /** Whole-file playback (or no stream yet): player time is title time. */
-    void startDirect() { hls = false; baseMs = 0; }
+    void startDirect() { hls = false; full = false; baseMs = 0; }
+
+    /**
+     * 2.10.2: an HLS stream asked for with {@code &full=1} (server 2.9.1+). The playlist lists the whole title
+     * from 0 while the server starts converting at the playhead, so player time is title time and a skip back
+     * is an ordinary seek, not a new stream. If the server ignored the request, {@link #calibrate} finds the
+     * real first segment and {@link #fullRefused()} says so.
+     */
+    void startHlsFull() { hls = true; full = true; baseMs = 0; }
+
+    /** True after {@link #calibrate} when a stream asked for as a full list turned out to start mid-title. */
+    boolean fullRefused() { return full && baseMs > 0; }
 
     /** An HLS stream asked to start at {@code atS}; the playlist begins at the segment holding it. */
     void startHls(double atS, int segSeconds) {
         hls = true;
+        full = false;
         baseMs = (long) PlaybackStart.startSegment(atS, segSeconds) * Math.max(1, segSeconds) * 1000L;
     }
 
@@ -32,6 +45,9 @@ final class StreamClock {
         if (!hls || itemDurMs <= 0 || windowDurMs <= 0) return;
         long b = itemDurMs - windowDurMs;
         if (b < 1000) b = 0;                         // EXTINF rounding on a from-the-start playlist
+        // A full list is the whole title; its length can differ a little from the stored duration. A server
+        // that ignored full=1 starts at a segment past 30 s (PlaybackStart.startSegment), never inside it.
+        if (full && b < 30_000) b = 0;
         if (b >= itemDurMs) return;
         baseMs = b;
     }
