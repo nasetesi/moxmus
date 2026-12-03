@@ -167,18 +167,27 @@
                     <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_height="wrap_content"
                         android:layout_weight="1" android:textColor="#FFFFFF" android:textSize="20sp"
                         android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-                    <TextView android:id="@+id/quality_badge" android:layout_width="wrap_content"
-                        android:layout_height="wrap_content" android:layout_marginLeft="10dp"
-                        android:background="@drawable/player_badge" android:paddingLeft="8dp"
-                        android:paddingRight="8dp" android:paddingTop="2dp" android:paddingBottom="2dp"
-                        android:textColor="#E8E9EC" android:textSize="11sp" android:textStyle="bold"
-                        android:visibility="gone"/>
                 </LinearLayout>
                 <TextView android:id="@+id/title_meta" android:layout_width="wrap_content"
                     android:layout_height="wrap_content" android:layout_marginTop="2dp"
                     android:textColor="#B0B3BA" android:textSize="13sp" android:maxLines="1"
                     android:ellipsize="end" android:visibility="gone"/>
             </LinearLayout>
+            <!-- 2.10.1: the badge is its own item in the bar, centred with the icons and with a gap
+                 on both sides. It used to sit on the title's line and touched the first icon. -->
+            <TextView android:id="@+id/quality_badge" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:layout_marginLeft="12dp"
+                android:layout_marginRight="12dp"
+                android:background="@drawable/player_badge" android:paddingLeft="8dp"
+                android:paddingRight="8dp" android:paddingTop="2dp" android:paddingBottom="2dp"
+                android:textColor="#E8E9EC" android:textSize="11sp" android:textStyle="bold"
+                android:maxLines="1" android:visibility="gone"/>
+            <ImageButton android:id="@+id/btn_playon"
+                android:layout_width="40dp" android:layout_height="40dp"
+                android:background="@drawable/player_icon_hit"
+                android:src="@drawable/ic_playon" android:scaleType="centerInside"
+                android:padding="8dp" android:contentDescription="Play on TV"
+                android:focusable="true" android:clickable="true"/>
             <ImageButton android:id="@+id/btn_pip"
                 android:layout_width="40dp" android:layout_height="40dp"
                 android:background="@drawable/player_icon_hit"

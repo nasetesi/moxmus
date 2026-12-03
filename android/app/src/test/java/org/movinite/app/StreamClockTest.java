@@ -199,4 +199,56 @@ public class StreamClockTest {
         assertTrue(text.contains("startAt = titleNowS();"));
         assertFalse(text.contains("startAt = player == null ? startAt : player.getCurrentPosition()"));
     }
+
+    // ---- 2.10.2: full-title playlists ----
+
+    @Test public void fullListIsTitleTimeAndNeverNeedsARestart() {
+        StreamClock c = new StreamClock();
+        c.startHlsFull();
+        c.calibrate(ITEM_MS, ITEM_MS - 400);             // list length a little off the stored duration
+        assertTrue(c.isHls());
+        assertFalse(c.fullRefused());
+        assertEquals(0, c.baseMs());
+        assertEquals(1_176_000L, c.absMs(1_176_000L));
+        assertFalse(c.needsRestart(1_166_000L));          // -10 s is a seek inside the stream
+        assertFalse(c.needsRestart(0));
+        assertEquals(1_166_000L, c.toPlayerMs(1_166_000L));
+    }
+
+    @Test public void fullListToleratesADurationDifferenceUnderThirtySeconds() {
+        StreamClock c = new StreamClock();
+        c.startHlsFull();
+        c.calibrate(ITEM_MS, ITEM_MS - 12_000);
+        assertEquals(0, c.baseMs());
+        assertFalse(c.fullRefused());
+    }
+
+    @Test public void olderServerThatIgnoresFullIsFoundAndPlacedCorrectly() {
+        StreamClock c = new StreamClock();
+        c.startHlsFull();
+        long base = 588 * 2000L;                          // the list really starts at segment 588
+        c.calibrate(ITEM_MS, ITEM_MS - base);
+        assertTrue(c.fullRefused());
+        assertEquals(base, c.baseMs());
+        assertEquals(4_000L, c.toPlayerMs(base + 4_000L)); // where the start position belongs in that window
+        assertTrue(c.needsRestart(base - 10_000L));
+    }
+
+    @Test public void playheadListAndDirectAreNeverReportedAsRefused() {
+        StreamClock c = new StreamClock();
+        c.startHls(1176, 2);
+        c.calibrate(ITEM_MS, ITEM_MS - 1_176_000L);
+        assertFalse(c.fullRefused());
+        c.startHlsFull();
+        c.startDirect();
+        assertFalse(c.fullRefused());
+        assertFalse(c.isHls());
+    }
+
+    @Test public void whenToAskForAFullList() {
+        assertTrue(PlaybackStart.askFullList(1631, false, false));
+        assertFalse(PlaybackStart.askFullList(-1631, false, false));   // shared title
+        assertFalse(PlaybackStart.askFullList(1631, true, false));     // playback marked remote
+        assertFalse(PlaybackStart.askFullList(1631, false, true));     // this server answered mid-title before
+    }
 }

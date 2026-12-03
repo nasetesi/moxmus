@@ -1,5 +1,20 @@
 # Changelog
 
+## Player 2.10.2 -- 2026-12-02
+Skipping back on a converted (remux / transcode) stream no longer restarts it. HLS streams are asked for with `full=1` (server 2.9.1+) and opened at the position, so -10s is a seek inside the same stream. A server that ignores `full=1` is detected and played the old way; shared titles keep the old list. The small error line is cleared when playback is ready again, and a skip button keeps focus after it is pressed. `versionCode` 54.
+
+## Player 2.10.1 -- 2026-12-02
+Phone layout: the quality badge ("Direct") is its own item in the player's top bar and no longer touches the "Play on TV" icon. `versionCode` 53.
+
+## Player 2.10.0 -- 2026-12-02
+"Play on TV" (needs server 2.9.10 or later). A television with MOXMUS open listens on `/api/play-on/listen` and opens a title sent to it in the native player, then reports `playing` or `failed`. The phone's native player has a "Play on TV" button that lists the account's televisions, sends the current position and waits for the television to start. The television must have MOXMUS open; it is not woken from the background. The version rolls from 2.9.10 to 2.10.0 because the third number stops at .10. `versionCode` 52.
+
+## Player 2.9.10 -- 2026-12-01
+- A share that is not answering no longer just spins: the player shows the server's message (503 with `Retry-After`, server 2.9.4+) and retries the same stream up to 4 times before the usual fallback.
+- Local-network playback: when signed in through a public name and the server (2.9.5+) says the device is on its own network, the native player fetches the film from the LAN address the server offers. The offer is taken only when it is a plain private IPv4 address that answers for the session; a failure goes back to the saved address once.
+
+`versionCode` 51.
+
 ## Server 2.9.10 -- 2026-12-02
 "Play on TV" (`server/app/playon.py`, `server/app/server.py`, the web app): from a film page in the browser or on the phone, pick one of your TVs that has MOXMUS open and it plays the title in its own player, from the resume point or from the start. Five calls under `/api/play-on/` (listen, ack, targets, send, status) carry the request between two devices of the same account; nothing is stored, and a waiting TV is not counted as a viewer and does not pause background work. Needs a player app that listens (Android player 2.10.0 or later). No schema change (stays 16). Detail in `server/CHANGELOG.md`.
 
