@@ -871,6 +871,16 @@ def apply_to_session(session, start_seg):
     """
     if session.profile != PREFETCH_PROFILE or session.hevc or session.profile == "remux":
         return 0
+    # 2.10.1: the cache is built with the first audio track, stereo, no burned-in subtitles
+    # (see _build_prefetch). A play that differs must not take it: the cached segments would be
+    # followed by live ones with another channel count (browsers stop with an audio decode
+    # error at the join), another language, or subtitles appearing after 6 seconds.
+    try:
+        if (int(getattr(session, "audio_idx", 0) or 0) != 0 or int(getattr(session, "burn", 0) or 0)
+                or session._audio_out_channels() != 2):
+            return 0
+    except Exception:
+        return 0
     item = session.item
     start_t = start_seg * transcode.SEG
     row = _best_prefetch_row(item["id"], item.get("mtime"), start_t)

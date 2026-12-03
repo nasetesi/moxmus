@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.1 -- 2026-12-03
+**A 1080p stream for a surround-capable browser could stop with "Playback error" about six seconds in.** `app/preload.py`. No schema change (stays 16).
+
+- The server keeps a cached opening clip (three segments, 1080p) for resume points and new titles, built with the first audio track in stereo. `apply_to_session()` gave it to any 1080p play. A play that asked for surround then got three stereo segments followed by live 5.1 ones, and Chrome stopped at the join with `PIPELINE_ERROR_DECODE` (audio). Found by QA on 2.10.0 on a 4K title with AAC 5.1; the fault is older than 2.10.0 and only shows when a cached clip exists for the exact resume point.
+- The cached clip is now used only when the play has the same audio as the cache: first audio track, stereo output, no burned-in subtitles. Other plays start from live segments as they did when no clip was cached.
+- Tests: new `tests/test_v2101.py`.
+
 ## 2.10.0 -- 2026-12-03
 **A film that had been playing for a while could fail with "HTTP 500" after a skip back; Direct Play starts again in Chrome over https; on the TV film page, Down from "Another way to watch" now lands on Play.** `app/transcode.py`, `app/server.py` (service worker), `app/static/app.js`, `app/static/style.css`. No schema change (stays 16). The version rolls from 2.9.10 to 2.10.0 because the third number stops at .10.
 
