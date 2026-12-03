@@ -1848,10 +1848,12 @@ html.tv-mode .pl-skip:focus,html.tv-mode .pl-skip.tv-focused{outline:3px solid #
 .inv-fold{grid-column:1/-1}
 
 /* 2.9.5: "you are on the same network" hint */
-.samenet{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px) + var(--abar-space,0px));transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+/* 2.10.0: under the header, not at the bottom: there it lay over the player's seek bar and the music mini player. */
+.samenet{position:fixed;left:50%;top:calc(var(--top-h,64px) + 10px + env(safe-area-inset-top,0px));transform:translateX(-50%);z-index:60;display:flex;align-items:center;gap:12px;flex-wrap:wrap;
   max-width:min(760px,calc(100vw - 24px));padding:12px 16px;border-radius:12px;background:var(--panel,#1b1d24);border:1px solid var(--line,rgba(255,255,255,.14));box-shadow:0 10px 30px rgba(0,0,0,.45);font-size:14px;line-height:1.4}
 .samenet .sn-t{flex:1 1 280px;min-width:0}
 html.tv-mode .samenet{display:none}
+body:has(#player:not(.hidden)) .samenet{display:none}   /* 2.10.0: not over a film that is playing */
 
 /* 2.9.6: other ways to watch as buttons (TV layout) */
 .ways-row{margin:10px 0 2px;align-items:center}

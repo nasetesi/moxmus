@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.10.0 -- 2026-12-03
+**A film that had been playing for a while could fail with "HTTP 500" after a skip back; Direct Play starts again in Chrome over https; on the TV film page, Down from "Another way to watch" now lands on Play.** `app/transcode.py`, `app/server.py` (service worker), `app/static/app.js`, `app/static/style.css`. No schema change (stays 16). The version rolls from 2.9.10 to 2.10.0 because the third number stops at .10.
+
+- **False "no output after 20s".** Seen on 2026-12-02 on a 4K transcode twenty minutes in: `vaapi stage full failed (no output after 20s)`, a restart at segment 0 on the slower stage, a second failure, and the stream answered 500. The video card was fine. The stall check asked whether the run's *first* segment was on disk, and `housekeep()` deletes segments more than 40 behind the playhead, so for any long-running stream the answer was "no". One request for a segment that was not there (here segment 0, long deleted) was enough to trip it.
+  - A run now notes its first output once (`Session._has_output()`), and the stall check, the died-empty check, `is_runaway()` and `note_empty_start()` use that.
+  - A request for a deleted segment behind the playhead is now handled on purpose: it is the viewer seeking back, and ffmpeg restarts there on the same stage. The one exception is the first entry of a short list (no `full=1`), which players ask for by mistake long after the start: that is refused without touching the running encode or the playhead.
+- **TV film page.** On a title with other copies and no resume point, Down from the "Another way to watch" row went to "Mark watched" (the button straight below). It now goes to the first button of the main row (Resume or Play).
+- **Direct Play in Chrome over https.** The page's service worker passed every `/api/` request through `fetch()`, including a `<video>` element's range requests for `/api/items/<id>/file`. In Chrome the film then never started: no error, a 12 s wait, and the player converted it instead (remux or 720p). The worker now leaves range requests, video / audio / track requests and `/api/items/<id>/file` to the browser. Found by QA on 2.9.10 (both servers; a hard reload, which bypasses the worker, played the same title in 2 s). Not seen on the plain-http LAN address because no worker registers there.
+- **"You are on the same network" banner** sat at the bottom centre, over the player's seek bar and the music mini player. It is now under the header and hidden while a film is playing.
+- Tests: new `tests/test_v2100.py`.
+
 ## 2.9.10 -- 2026-12-02
 **"Play on TV": pick one of your TVs from a film page and it plays there in its own player.** New `app/playon.py`, five calls under `/api/play-on/`, a button on the film page (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).**
 

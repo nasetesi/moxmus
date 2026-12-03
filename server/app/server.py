@@ -4238,6 +4238,10 @@ def service_worker():
         "self.addEventListener('fetch',e=>{\n"
         "  const u=new URL(e.request.url);\n"
         "  if(u.origin!==location.origin) return;\n"
+        # 2.10.0: media is left to the browser. Passing a <video>'s range requests through fetch() here kept
+        # Direct Play from ever starting in Chrome (the player gave up after 12 s and converted the film instead).
+        "  if(e.request.headers.has('range')||e.request.destination==='video'||e.request.destination==='audio'||e.request.destination==='track') return;\n"
+        "  if(/^\\/api\\/items\\/-?\\d+\\/file$/.test(u.pathname)) return;\n"
         "  if(u.pathname.startsWith('/api/')||u.pathname==='/sw.js'||e.request.mode==='navigate'||u.pathname==='/'){\n"
         "    e.respondWith(fetch(e.request,{cache:'no-store'}));\n"
         "    return;\n"

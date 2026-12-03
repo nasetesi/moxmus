@@ -6985,6 +6985,13 @@ const TV = {
     if (!items.length) return false;
     const cur = document.activeElement && items.includes(document.activeElement) ? document.activeElement : null;
     if (!cur) { this.focus(this.preferredStart(items)); return true; }
+    // 2.10.0: film page. Down from the "Another way to watch" row goes to the first button of the main row
+    // (Resume / Play). The nearest button below was "Mark watched" on a title with no resume point.
+    if (dir === "down" && cur.closest && cur.closest(".ways-row")) {
+      const main = document.querySelector("#view .main-actions");
+      const first = main && items.find((el) => main.contains(el));
+      if (first) { this.focus(first); return true; }
+    }
     // 2.0.2: the account menu is its own zone (Up/Down through items; Back closes it)
     if (this.acctMenuOpen() && (cur.closest && (cur.closest("#acct-menu") || cur.id === "m-avatar"))) {
       const menu = this.acctMenuItems(items);

@@ -690,7 +690,7 @@ class Session:
         # 2.6.5: a CPU fallback that is rate-limited must not be killed and relaunched.
         if restart_blocked(self):
             return
-        died_empty = (self.started_at and self.profile != "remux" and not self._ready(self.start_seg))
+        died_empty = (self.started_at and self.profile != "remux" and not self._has_output())
         unexpected = (self.started_at and not self._planned_stop
                       and (died_empty or (rc not in (None, 0) and rc is not True)))
         if self.profile == "remux" or self.stage == "cpu" or not self.hw[0]:
@@ -857,6 +857,7 @@ class Session:
             (self.dir / ("list%d.csv" % seg)).unlink(missing_ok=True)
         self.start_seg = seg
         self.started_at = time.time()
+        self._out_seen = False
         cmd = self._cmd(seg)
         log.info("transcode %s start seg %d [%s/%s]: %s", self.sid, seg, self.encoder, self.stage, " ".join(cmd))
         # 2.6.5: destroy() may have removed the session dir between stop() and here.
@@ -981,6 +982,25 @@ class Session:
             n += 1
         return hi
 
+    def _has_output(self):
+        """2.10.0: True once this ffmpeg run has written a segment, and it stays True for the run.
+
+        The stall checks used to ask "is the run's first segment on disk?". housekeep() deletes segments more
+        than 40 behind the playhead, so twenty minutes into a film the answer was "no" for a healthy run, and
+        one request for a segment that was not there got the video card blamed and the film restarted.
+        """
+        if getattr(self, "_out_seen", False):
+            return True
+        if self._ready(self.start_seg) or self.highest_done() >= 0:
+            self._out_seen = True
+            return True
+        return False
+
+    def _pruned(self, n):
+        """2.10.0: segment n was made by this run and has since been deleted by housekeep()."""
+        return (int(self.start_seg or 0) <= n < int(self.last_req or 0) - 40
+                and not self.seg_path(n).exists() and self._has_output())
+
     def seg_path(self, n):
         return self.dir / ("seg%d.%s" % (n, self.ext))
 
@@ -1012,6 +1032,15 @@ class Session:
                          self.sid, n, self.start_seg, self.last_req)
                 return None
             n = self._clamp_start(n)
+        # 2.10.0: a segment far behind the playhead that housekeep() already deleted. That is the viewer seeking
+        # back inside the list: restart there, on the same stage. One exception: on the short list, the list's
+        # first entry is what players ask for by mistake long after the start (see _should_ignore_backward, which
+        # does not cover a session that began at 0): refuse that and leave the running encode and last_req alone.
+        pruned = self.running() and self._pruned(n)
+        if pruned and not getattr(self, "full_list", False) and n <= int(self.start_seg or 0) + 1:
+            log.info("transcode %s: ignoring request for deleted segment %d (start %d last_req %d)",
+                     self.sid, n, self.start_seg, self.last_req)
+            return None
         self.last_req = n
         with self.lock:
             if self._ready(n):
@@ -1023,8 +1052,8 @@ class Session:
                 # Do not relaunch the same failing GPU stage in a loop (that flipped the badge).
                 # 2.6.7: if ffmpeg died mid-watch, restart at the playhead, not at a stray 0.
                 self._handle_not_running(self._clamp_start(n))
-            elif n < self.start_seg and getattr(self, "full_list", False):
-                self.start(n)          # 2.9.1: a real seek back (see _should_ignore_backward)
+            elif pruned or (n < self.start_seg and getattr(self, "full_list", False)):
+                self.start(n)          # 2.9.1: a real seek back (see _should_ignore_backward); 2.10.0: also to a deleted segment
             elif n < self.start_seg:
                 # A live encode already started later; do not rewind for seg0.
                 pass
@@ -1053,9 +1082,9 @@ class Session:
             # 2.8.9: not while restarts are rate-limited. _fallback() restarts ffmpeg, a blocked restart leaves
             # started_at as it was, and the next pass blamed the next stage too: full -> enc -> CPU in a millisecond.
             if (self.stage != "cpu" and self.profile != "remux" and time.time() - self.started_at > HW_STALL_S
-                    and not self._ready(self.start_seg) and not restart_blocked(self)):
+                    and not self._has_output() and not restart_blocked(self)):
                 with self.lock:
-                    if (self.stage != "cpu" and not self._ready(self.start_seg) and time.time() - self.started_at > HW_STALL_S
+                    if (self.stage != "cpu" and not self._has_output() and time.time() - self.started_at > HW_STALL_S
                             and not restart_blocked(self)):
                         self._fallback(n, "no output after %ds" % HW_STALL_S)
                 deadline = max(deadline, time.time() + timeout)
@@ -1092,6 +1121,7 @@ class Session:
         """Throttle ffmpeg when far ahead; delete old segments."""
         if not self.running():
             return
+        self._has_output()         # 2.10.0: note the run's output before old segments are deleted below
         hi = self.highest_done()
         try:
             ahead_s = (hi - self.last_req) * SEG if hi >= 0 else 0
@@ -1268,7 +1298,7 @@ def note_empty_start(session, now=None):
     EMPTY_RESTART_WINDOW_S, further starts for this session id back off."""
     now = time.time() if now is None else now
     try:
-        has_out = session._ready(session.start_seg) or session.highest_done() >= session.start_seg
+        has_out = session._has_output() or session.highest_done() >= session.start_seg
     except OSError:
         has_out = False
     if has_out:
@@ -1322,7 +1352,7 @@ def is_runaway(session, now=None, item_id=None):
     if item_id is not None and session.item.get("id") != item_id:
         return False
     try:
-        has_out = session.highest_done() >= 0 or session._ready(session.start_seg)
+        has_out = session._has_output()
     except OSError:
         has_out = False
     if has_out:

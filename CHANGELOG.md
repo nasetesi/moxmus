@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.10.0 -- 2026-12-03
+A film that had been playing for a while could fail with "HTTP 500" after a skip back: the server took a request for an already-deleted segment as proof that the video card had stalled, restarted the film at the beginning on a slower path, and gave up. The stall check now looks at whether the run has produced anything at all, and a request for a deleted segment is a seek back (only the stray request for the first entry of a short list is refused). Direct Play starts again in Chrome over https: the page's service worker no longer handles a video's own requests (it kept the film from starting, and the player converted it instead). The same-network banner moved under the header. On the TV film page, Down from "Another way to watch" lands on Play or Resume. No schema change (stays 16). Detail in `server/CHANGELOG.md`.
+
 ## Player 2.10.2 -- 2026-12-02
 Skipping back on a converted (remux / transcode) stream no longer restarts it. HLS streams are asked for with `full=1` (server 2.9.1+) and opened at the position, so -10s is a seek inside the same stream. A server that ignores `full=1` is detected and played the old way; shared titles keep the old list. The small error line is cleared when playback is ready again, and a skip button keeps focus after it is pressed. `versionCode` 54.
 
