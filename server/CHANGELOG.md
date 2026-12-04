@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.3 -- 2026-12-04
+**A page that is never closed now picks up a server update by itself.** `app/static/app.js`. No schema change (stays 17).
+
+- The TV app (and a browser tab left open) kept running the page code it was loaded with. After the 2.11.2 install a TV still showed the old resume label until the app was force-stopped. The page now compares the version in its own `app.js?v=` stamp with `/api/health` when it comes to the front, gets focus or changes screen (at most once a minute), and reloads when they differ.
+- It does not reload while a film or music is playing, a photo or slideshow is open, a dialog is up or a text field has focus; the next check tries again. It reloads at most once per version in a tab, so a cache that serves the old page again cannot make it loop.
+- The fix arrives one update late by nature: a page loaded from 2.11.2 or earlier does not have this check and still needs one restart to get 2.11.3.
+- Tests: new `tests/test_v2113.py` (the check runs under node with a stand-in page).
+
 ## 2.11.2 -- 2026-12-04
 **Skipping back many times in a row no longer ends in a 45 second hold; the film page shows the new resume point after the Android player closes; the TV home screen shows the file's running time.** `app/transcode.py`, `app/static/app.js`, `app/static/tv-plex.js`. No schema change (stays 17). These were written as 2.10.1 before 2.11.0 existed and are carried over; the cached-clip audio fix from that work is already in 2.11.0.
 

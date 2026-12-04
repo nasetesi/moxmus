@@ -1,6 +1,9 @@
 # Changelog
 
 
+## Server 2.11.3 -- 2026-12-04
+A TV or browser tab that is never closed now picks up a server update by itself: the page reloads when the server's version changes, but not while something is playing, a photo is open, a dialog is up or you are typing. No schema change.
+
 ## Server 2.11.2 -- 2026-12-04
 Pressing skip back many times in a row could freeze the picture for up to 45 seconds, because the server took the quick restarts for a fault; it no longer does. On Android, the film page now shows the new resume point after you back out of the player, and the TV home screen shows the same running time as the film page. No schema change.
 

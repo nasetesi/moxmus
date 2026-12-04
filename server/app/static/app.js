@@ -5071,6 +5071,43 @@ function nativeReturned(fromApp) {
 document.addEventListener("visibilitychange", () => nativeReturned());
 window.addEventListener("focus", () => nativeReturned());
 window.__msNativeClosed = () => nativeReturned(true);
+// 2.11.3: a page that is never closed (the TV app, a pinned tab) kept running the code it was loaded with after a
+// server update, so fixes did not arrive until someone restarted the app. When the page comes to the front or moves
+// to another screen it asks the server for its version, and loads itself again if that differs from its own code.
+// Never while something is playing, a photo is open, a dialog is up or someone is typing; at most once per version.
+const UPD = {
+  loaded: (() => { try { const m = (document.querySelector('script[src*="/static/app.js"]') || {}).src.match(/[?&]v=([0-9.]+)/); return m ? m[1] : ""; } catch (e) { return ""; } })(),
+  last: 0, busy: false
+};
+function updBusy() {
+  try {
+    if (P || PH.el) return true;
+    const pl = $("#player"); if (pl && !pl.classList.contains("hidden")) return true;
+    if (audio && audio.src && !audio.paused) return true;
+    const mo = $("#modal"); if (mo && !mo.classList.contains("hidden")) return true;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;
+  } catch (e) { return true; }
+  return false;
+}
+async function updCheck() {
+  if (!UPD.loaded || UPD.busy || !ME || document.hidden || Date.now() - UPD.last < 60000) return;
+  UPD.last = Date.now(); UPD.busy = true;
+  try {
+    const r = await fetch("/api/health", { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (!j || !j.version || j.version === UPD.loaded || updBusy()) return;
+    // once per version in this tab: if the reload brings the old code back (a cache in between), do not loop
+    if (sessionStorage.getItem("ms-upd") === j.version) return;
+    sessionStorage.setItem("ms-upd", j.version);
+    location.reload();
+  } catch (e) { /* offline, or no sessionStorage: stay as we are */ }
+  finally { UPD.busy = false; }
+}
+document.addEventListener("visibilitychange", () => updCheck());
+window.addEventListener("focus", () => updCheck());
+window.addEventListener("hashchange", () => updCheck());
+window.__msUpd = UPD;   // read-only: lets tests see which code version the page runs
 async function playItem(id, startAt, opts) {
   opts = opts || {};
   try { await Promise.race([probeDecoders(), new Promise(r => setTimeout(r, 500))]); } catch (e) {}   // 1.7.9: never block first open on the decoder probe (2.7.4: but give it half a second, the quality list needs it)
