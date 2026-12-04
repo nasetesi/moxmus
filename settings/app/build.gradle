@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def ksPropsPath = project.findProperty('keystoreProps') ?: System.getenv('KEYSTORE_PROPS')
+def ksProps = new Properties()
+if (ksPropsPath && file(ksPropsPath).exists()) { file(ksPropsPath).withInputStream { ksProps.load(it) } }
+// CI (GitHub Actions): the same four values can come from the repository secrets used for the
+// Android player, via MOVINITE_KEYSTORE_FILE / MOVINITE_KEYSTORE_PASSWORD / MOVINITE_KEY_ALIAS /
+// MOVINITE_KEY_PASSWORD, so the keystore itself is never committed.
+['storeFile': 'MOVINITE_KEYSTORE_FILE', 'storePassword': 'MOVINITE_KEYSTORE_PASSWORD',
+ 'keyAlias': 'MOVINITE_KEY_ALIAS', 'keyPassword': 'MOVINITE_KEY_PASSWORD'].each { k, env ->
+    if (!ksProps[k] && System.getenv(env)) ksProps[k] = System.getenv(env)
+}
+
+android {
+    namespace 'org.movinite.admin'
+    compileSdk 34
+    defaultConfig {
+        // Public package is org.moxmus.admin. A private APK can override with
+        // -PapplicationIdOverride=... or the APPLICATION_ID environment variable.
+        applicationId (project.findProperty('applicationIdOverride') ?: (System.getenv('APPLICATION_ID') ?: 'org.moxmus.admin'))
+        minSdk 24
+        targetSdk 34
+        versionCode 7
+        versionName '1.0.6'
+        buildConfigField 'String', 'VERSION_NAME', '"1.0.6"'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    signingConfigs {
+        release {
+            if (ksProps['storeFile']) {
+                def sf = new File(ksProps['storeFile'])
+                storeFile((sf.isAbsolute() || !ksPropsPath) ? sf : new File(file(ksPropsPath).parentFile, ksProps['storeFile']))
+                storePassword ksProps['storePassword']
+                keyAlias ksProps['keyAlias']
+                keyPassword ksProps['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ksProps['storeFile'] ? signingConfigs.release : null
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    buildFeatures { compose true; buildConfig true }
+    composeOptions { kotlinCompilerExtensionVersion '1.5.14' }
+    lint { abortOnError false; checkReleaseBuilds false }
+    testOptions { unitTests.returnDefaultValues = true }
+    packaging { resources { excludes += ['META-INF/*.kotlin_module', 'META-INF/versions/9/OSGI-INF/MANIFEST.MF'] } }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2024.06.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.activity:activity-compose:1.9.0'
+    implementation 'androidx.navigation:navigation-compose:2.7.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.2'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.2'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.work:work-runtime-ktx:2.9.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MOXMUS Settings</string>
+    <string name="admin_only_title">Admins only</string>
+    <string name="admin_only_body">MOXMUS Settings is for server admins. Ask an administrator if you need to change something on this server.</string>
+    <string name="notif_channel">Server alerts</string>
+    <string name="notif_channel_desc">Shared servers, disk space, invites, transcodes and playback problems</string>
+</resources>

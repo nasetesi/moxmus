@@ -20,6 +20,8 @@
    - `media-server-verX.Y.Z.tar.gz` and `.sha256`, using `scripts/pack-server.sh`
    - `moxmus-android-vX.Y.apk` and `.sha256`, signed with the repository secrets (see
      [android-signing.md](android-signing.md)), or `...-debug.apk` if those aren't set
+   - `moxmus-settings-vX.Y.Z.apk` and `.sha256` (MOXMUS Settings, public package `org.moxmus.admin`),
+     signed with the same repository secrets, or `...-debug.apk` if those aren't set
 
    It then creates a **draft** GitHub Release titled `MOXMUS Server X.Y.Z` with these files attached. The
    notes start with the versions it contains (server, Android player, Roku channel). Review the notes, then
@@ -32,6 +34,7 @@
 | Server (names the release) | `server/app/version.py` | 2.9.1 |
 | Android player | `versionName` in `android/app/build.gradle` | 2.9.9 |
 | Roku channel | `major_version` / `minor_version` / `build_version` in `roku/manifest` | 1.0.5 |
+| Settings | `versionName` in `settings/app/build.gradle` | 1.0.6 |
 
 The three are numbered separately and do not move together. Releases up to `v2.9.9` (2026-11-30) were named
 after the Android player instead: `v2.9.9` contains server 2.8.5. Those tags stay as they are; the `server-v`
