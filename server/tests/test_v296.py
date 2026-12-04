@@ -40,7 +40,7 @@ samenet._state.update({"nonce": "", "ips": [{"ip": SERVER6, "at": time.time()}],
 check(samenet.v6_prefix() == 56, "the IPv6 prefix compared is a /56 by default")
 check(samenet.same_network("2606:4700:aa:bb11::99") is True, "the same VLAN (/64) still matches")
 check(samenet.same_network("2606:4700:aa:bb12:9:9:9:9") is True,
-      "another VLAN of the same site (same /56, other /64) matches now -- the Sony TV case")
+      "another VLAN of the same site (same /56, other /64) matches now -- the other-VLAN TV case")
 check(samenet.same_network("2606:4700:aa:bbff::1") is True, "the far end of the /56 matches")
 check(samenet.same_network("2606:4700:aa:bc11::1") is False, "the next /56 does not")
 check(samenet.same_network("2606:4700:ab:bb11::1") is False and samenet.same_network("2607:4700:aa:bb11::1") is False,

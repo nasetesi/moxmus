@@ -44,7 +44,7 @@ def main():
     check([i for i, _ in liborder.place([(2, "tv"), (1, "movies")], (9, "tv"))] == [2, 9, 1], "custom order: new TV right after the existing TV")
     check(liborder.rank("photos") == 9, "unknown types go last")
 
-    # migration: libraries from an older version (no sort_order) like the GPU server's, inserted in a mixed order
+    # migration: libraries from an older version (no sort_order) like a production database, inserted in a mixed order
     db.migrate()
     for n, k in (("Music", "music"), ("Home Videos", "other"), ("TV Shows", "tv"), ("Movies", "movies"), ("4K Movies", "movies")):
         raw_insert(n, k)

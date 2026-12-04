@@ -33,7 +33,7 @@ db.migrate()
 auth.create_user("admin", "TestPass14!", is_admin=True)
 U = {"id": 1, "is_admin": 1}
 now = int(time.time())
-PRIMARY, SECONDARY = 2, 1          # share ids; the admin's order puts Primary first, as on the real server
+PRIMARY, SECONDARY = 2, 1          # share ids; the admin's order puts Primary first, in this fixture
 with db.tx() as c:
     c.execute("INSERT INTO shares(id,name,kind,remote,mount_point,created_at,allow_write) VALUES(1,'Secondary Server','smb','//secondary/main','',?,0)", (now,))
     c.execute("INSERT INTO shares(id,name,kind,remote,mount_point,created_at,allow_write) VALUES(2,'Primary Server','smb','//primary/main','',?,0)", (now,))

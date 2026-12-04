@@ -423,7 +423,7 @@ A quick fix on top of 2.6 for Heart of the Beast playback and for picture-based 
 
 - **Heart of the Beast is no longer treated as HDR.** The file is 10-bit BT.709 (its own tags say so) with leftover HDR mastering-display metadata copied into the file. 2.6 read that metadata and converted the picture as if it were HDR10, which made the colors green, yellow and cyan and forced a slow software conversion that could not keep up (the player sat on “Transcoding 1080p · HDR10 with GPU tone-mapping · buffering…”). 2.6.1 trusts an explicit BT.709 label and leaves the file alone, so the picture looks natural and the GPU just scales it (about 9–10× real time). Titles that were already stored as mistagged HDR are re-checked on the next play and by the idle backfill.
 - **Dolby Vision 8.1 (One Last Shot and similar) still gets a real HDR-to-SDR conversion, now fast enough to play smoothly.** The conversion runs at 1080p with libplacebo (or zscale + hable if that filter is missing) after a CPU decode, then encodes on the GPU, at about 1.6× real time. Well-tagged HDR10 like Joker is unchanged and still uses the GPU tone-map (about 7× real time).
-- **Turning on picture-based captions (PGS / VobSub) no longer turns the video solid green on Intel GPU servers.** In 2.3–2.6 the burn-in decoded on one VAAPI device and uploaded the subtitle plane to a second one, then mixed them with `overlay_vaapi`. On the Arc A310 that produced a solid green picture (seen on Zootopia and John Adams from the phone). 2.6.1 uses one shared device: decode, scale and (when on) HDR tone-map on the GPU, download to normal video, overlay the subtitle on the CPU, then upload for the GPU encoder. `overlay_vaapi` is no longer used. 4K to 1080p with subtitles stays above real time. Text subtitles (SRT / ASS / WebVTT) are unchanged: they are still served as sidecars and never restart the transcode. The TV app uses the same burn-in path, so it gets the same fix.
+- **Turning on picture-based captions (PGS / VobSub) no longer turns the video solid green on Intel GPU servers.** In 2.3–2.6 the burn-in decoded on one VAAPI device and uploaded the subtitle plane to a second one, then mixed them with `overlay_vaapi`. On the Arc A310 that produced a solid green picture (seen on 4K titles from the phone). 2.6.1 uses one shared device: decode, scale and (when on) HDR tone-map on the GPU, download to normal video, overlay the subtitle on the CPU, then upload for the GPU encoder. `overlay_vaapi` is no longer used. 4K to 1080p with subtitles stays above real time. Text subtitles (SRT / ASS / WebVTT) are unchanged: they are still served as sidecars and never restart the transcode. The TV app uses the same burn-in path, so it gets the same fix.
 
 ## 2.6 -- 2026-11-27
 An HDR detection update on top of 2.5.10. After 2.5.10 the version rolls to the next minor (the third digit maxes out at .10). Schema stays at 15: additive `hdr_type` and `hdr_primaries` columns are added on items, with no schema bump. No new Android app is needed.
@@ -779,8 +779,8 @@ Builds on 1.7.4, plus:
 Builds on 1.7.1, and includes the unreleased 1.7.2 phone work, plus:
 - **Fix match now really changes the poster when the movie's folder has artwork from an old match.** A poster.jpg
   next to a movie wins over the TMDB poster. When Media Server had saved artwork (poster.jpg + movie.nfo) for an
-  earlier, wrong automatic match, that poster stayed after you fixed the match -- e.g. "Example (2013)" kept the
-  poster of "Je t'example" after being matched to Example Film. Now, when the folder's .nfo names a different TMDB film
+  earlier, wrong automatic match, that poster stayed after you fixed the match -- e.g. "Example Film (2013)" kept the
+  poster of "Wrong Match" after being matched to the correct title. Now, when the folder's .nfo names a different TMDB film
   than the current match, the folder poster is set aside and the TMDB poster of the match is shown (cards, details
   page incl. the large poster, home rows, search). Matching back to the .nfo's film, unmatching, or a folder with no
   .nfo / a matching .nfo keep showing the folder poster as before. Nothing in the folder is changed.
@@ -1002,7 +1002,7 @@ Builds on 1.5.1, plus:
   fails the install. The logic lives in the new `hwsetup.sh` (shared with update.sh).
 - **update.sh** does the same scan only when nothing is saved yet; a value saved by install or in Settings is never
   changed ("kept your setting"). Servers updated with an OLDER update.sh (1.5.1 and before, e.g. now) get the scan at
-  the **first start of 1.5.2** instead (no package installs then; the GPU server already has the VAAPI driver).
+  the **first start of 1.5.2** instead (no package installs then; a machine that already has the VAAPI driver).
 - Machines without a video card (the VM) stay on the CPU exactly as before (setting saved as Off).
 - Verified on the real Arc A310 (ffmpeg 6.1.1, iHD 24.1): VAAPI full and CPU-decode paths, incl. a 4K60 phone video
   (rotated) -> 1080p using ~2 s of CPU per 30 s of video instead of ~70 s with libx264. Two fixes came from that:

@@ -1,4 +1,4 @@
-"""2.6.1: captions turned the picture solid green on the GPU server (PGS burn-in on VAAPI).
+"""2.6.1: captions turned the picture solid green during VAAPI PGS burn-in.
 
 Root cause: the 2.6 burn chain decoded on one VAAPI device (-hwaccel_device /dev/dri/...)
 and uploaded the subtitle plane to a second one (-init_hw_device vaapi=hw:...), then mixed
@@ -56,7 +56,7 @@ def fc_of(cmd):
 def opt(cmd, name):
     return [cmd[i + 1] for i, a in enumerate(cmd) if a == name and i + 1 < len(cmd)]
 
-print("one VAAPI device for decode + filters (John Adams S01E01, 1080p HEVC 10-bit, PGS)")
+print("one VAAPI device for decode + filters (Harbor Year S01E01, 1080p HEVC 10-bit, PGS)")
 ja = film()
 cmd, s = cmd_for(ja, "full")
 check(cmd is not None and "full" in s.stages, "burn keeps the full GPU stage on VAAPI")
@@ -78,7 +78,7 @@ out_ss = [cmd[k + 1] for k, a in enumerate(cmd) if a == "-ss" and k > i]
 check(in_ss == ["3754.000"] and out_ss == ["20.000"] and opt(cmd, "-output_ts_offset") == ["3774.000"],
       "restart uses a 20s preroll input seek plus an accurate output seek to t0 (title-time offset stays 3774)")
 
-print("4K SDR ultra-wide (Zootopia 3840x1608) at 1080p")
+print("4K SDR ultra-wide (3840x1608) at 1080p")
 zo = film(width=3840, height=1608, color_transfer="bt709")
 cmd, _ = cmd_for(zo, "full", start=30)
 fc = fc_of(cmd)

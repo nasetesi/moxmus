@@ -2,8 +2,8 @@
 
 A poster.jpg (or <file>-poster.jpg ...) next to a movie normally wins over the TMDB poster.  But when the .nfo in
 that folder names a different TMDB id than the movie's current match, the folder art is another film's -- typically
-artwork saved by an earlier, wrong automatic match ("Example (2013)" first matched to "Je t'example", poster.jpg +
-movie.nfo written for that film, later matched by hand to Example Film / Example 111190).  Then the TMDB poster of the
+artwork saved by an earlier, wrong automatic match (a film first matched to the wrong title, poster.jpg +
+movie.nfo written for that film, later matched by hand to the correct title).  Then the TMDB poster of the
 current match is shown instead, everywhere (cards, details page, home rows), without touching the folder.
 
 items.art_poster = thumb-cache name of the folder poster (NULL = the folder has none)

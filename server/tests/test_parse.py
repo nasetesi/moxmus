@@ -31,10 +31,10 @@ def test_editions():
 
 def test_episodes():
     r = Path("/tv")
-    e = media.parse_episode(r / "Breaking Bad/Season 01/Breaking.Bad.S01E02.Cats.in.the.Bag.720p.mkv", r)
-    assert (e["show"], e["season"], e["episode"], e["title"]) == ("Breaking Bad", 1, 2, "Cats in the Bag")
-    e = media.parse_episode(r / "The Office (US)/Season 2/The Office - 2x05 - Halloween.mp4", r)
-    assert (e["show"], e["season"], e["episode"]) == ("The Office (US)", 2, 5)
+    e = media.parse_episode(r / "Sample Drama/Season 01/Sample.Drama.S01E02.The.Opening.720p.mkv", r)
+    assert (e["show"], e["season"], e["episode"], e["title"]) == ("Sample Drama", 1, 2, "The Opening")
+    e = media.parse_episode(r / "Example Show (US)/Season 2/Example Show - 2x05 - The Event.mp4", r)
+    assert (e["show"], e["season"], e["episode"]) == ("Example Show (US)", 2, 5)
 
 
 def test_tracks():

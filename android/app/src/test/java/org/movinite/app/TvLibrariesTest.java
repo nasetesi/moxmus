@@ -79,7 +79,7 @@ public class TvLibrariesTest {
     }
 
     @Test public void cellsAndNeighborsMatchTwoColumnGroups() {
-        // Primary (3) + Secondary (3), the layout on the Philips TV.
+        // Primary (3) + Secondary (3), the two-column TV layout.
         java.util.List<TvLibraries.Cell> c = TvLibraries.cells(3, 3);
         assertEquals(6, c.size());
         assertEquals(0, c.get(0).col); assertEquals(0, c.get(0).row); // Primary Movies

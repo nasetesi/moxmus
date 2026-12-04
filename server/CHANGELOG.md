@@ -72,7 +72,7 @@ Asked for on 2026-12-02: "Lets do play on TV inside moxmus." This is not Chromec
 ## 2.9.9 -- 2026-12-01
 **TV film page: no Download button and no "..." menu. Browser and phone: the "Another way to watch" list matches the theme.** Web app (`app/static/app.js`, `app/static/style.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
 
-Asked for on the Sony TV on 2026-12-01: "On the TV app I don't think we need the download and 3 dots menu."
+Asked for on a TV on 2026-12-01: "On the TV app I don't think we need the download and 3 dots menu."
 
 - On the TV layout a film page now has Resume, Play from start, Mark watched (and Next for an episode), with "Another way to watch" above them when there is another copy. The Download button and the "..." button are not drawn there.
 - **What was in "...", so it is clear what the TV no longer offers:** for admins only, Fix match, Accept suggestion, Match looks right, Home rows, + Tag, Artwork settings, Download file, a link to TMDB, and File info. None of these had another route with the remote. All of them are still there in a browser and on the phone.
@@ -94,7 +94,7 @@ Asked for on 2026-12-01 after the TV got see-through buttons in 2.9.7: "Lets mak
 ## 2.9.7 -- 2026-12-01
 **TV film page: the buttons stay on one row and are see-through.** TV layout only (`app/static/tv-plex.css`). **No schema change (stays 16).** No new Android or Roku build is needed.
 
-Asked for on the Sony TV on 2026-12-01: "can we make the 3 dots button fit it with the buttons on the same row. I would also like the buttons to be more transparent depending on the movie background but still transparents".
+Asked for on a TV on 2026-12-01: "can we make the 3 dots button fit it with the buttons on the same row. I would also like the buttons to be more transparent depending on the movie background but still transparents".
 
 - **One row.** Resume, Play from start, Mark watched, Download and the "..." button are on a single line. The "..." button used to drop to a second line under Resume because every button had the same minimum width; it is a small square now, the row no longer wraps, and with five buttons the longest label shortens with an ellipsis rather than pushing one off the row.
 - **See-through buttons.** Each button is a light dark tint over a blur of the artwork behind it, with a thin light edge and white text with a soft shadow, so its colour follows the film's backdrop. Resume is a shade brighter than the others. The "Another way to watch" buttons get the same look.
@@ -106,7 +106,7 @@ Asked for on the Sony TV on 2026-12-01: "can we make the 3 dots button fit it wi
 ## 2.9.6 -- 2026-12-01
 **On a TV the other copies of a film can be chosen with the remote, and a TV on another part of the network is recognised as being on the server's network.** Web app (`app/static/app.js`) and server (`app/samenet.py`). **No schema change (stays 16).** No new Android or Roku build is needed.
 
-Both were reported from the Sony TV on 2026-12-01, an hour after 2.9.3 and 2.9.5 went in.
+Both were reported from a TV on 2026-12-01, an hour after 2.9.3 and 2.9.5 went in.
 
 - **"Another way to watch" could be seen but not selected.** The list was a drop-down, and the remote's focus on a film page moves between rows of buttons; a drop-down is in none of them. Up from Resume left the film page and showed Home instead. On the TV layout the other copies are now buttons in a row of their own directly above Resume / Play: one per copy, saying what it is and where ("4K · HEVC · 6.4 Mbps · 4.3 GB — Primary Server"), with the one that is open named next to them. Up from Resume reaches the row, OK opens that copy, and a copy on a share that is offline is shown but cannot be chosen. Desktop and phone keep the drop-down.
 - **The same-network check only knew one VLAN.** It compared the first 64 bits of an IPv6 address, which is one VLAN. The TV sits on another VLAN behind the same router, so it has another /64 of the same prefix, and the server answered "not on my network": the app's LAN route (player 2.9.10) never engaged, and a browser there would not have got the hint. The check now compares the /56, the usual size of the prefix a router is given. `same_network_v6_prefix` (48 to 64) changes it; 64 is the old behaviour. IPv4 is unchanged (the same address).
@@ -149,7 +149,7 @@ Seen on 2026-12-01: 1,987 of 1,989 films were on both shares at the same quality
 ## 2.9.2 -- 2026-12-01
 **Direct Play is no longer slowed by the server's own background check, and that check now shows in the UI.** Server (`app/preload.py`, `app/server.py`) and the web app. **No schema change (stays 16).** No new Android or Roku build is needed.
 
-Reported on 2026-12-01 from the Sony TV: a 4K film opened in Direct Play and spun for about 3.5 minutes, and nothing in the UI showed that the server was busy. The share was slow to answer at that moment; the server's HDR check of 4K films (which reads frames of one film after another off the same share) kept running through all of it.
+Reported on 2026-12-01 from a TV: a 4K film opened in Direct Play and spun for about 3.5 minutes, and nothing in the UI showed that the server was busy. The share was slow to answer at that moment; the server's HDR check of 4K films (which reads frames of one film after another off the same share) kept running through all of it.
 
 - **An open Direct Play request holds background work.** Direct Play used to hold it for 20 seconds, renewed as video data flowed. A request still waiting for the share sends no data, so the hold ran out and the HDR check went back to the share. The hold now lasts for as long as the request is open (and has made progress in the last 5 minutes), and ends the moment the response has been read or the viewer leaves.
 - **The HDR check waits for a quiet server.** It only runs when nobody has streamed for 3 minutes (a restart counts as activity), and checks one film every 10 seconds instead of going again 0.6 seconds after the last.
@@ -203,7 +203,7 @@ Seen on 2026-12-01: a 4K title played through the public address (about 5 Mbps o
 ## 2.8.9 -- 2026-12-01
 **Seeking no longer blocks a stream for 45 seconds, and a blocked restart no longer pushes a GPU stream onto the CPU.** Server only (`app/transcode.py`). **No schema change (stays 16).** No web, Android or Roku change.
 
-Found on the GPU server on 2026-12-01 while testing 2.8.8: a 4K title was seeked twice, closed and reopened inside a minute. The reopen waited about 80 seconds and then played on the CPU instead of the Arc.
+Found during testing on 2026-12-01 while testing 2.8.8: a 4K title was seeked twice, closed and reopened inside a minute. The reopen waited about 80 seconds and then played on the CPU instead of the Arc.
 
 - **The restart rate limit counted seeks.** Since 2.6.5, three ffmpeg starts with no segment yet inside 60 seconds block further starts for 45 seconds; it is there to stop a loop on a file that cannot be converted. But every start has no segment at the moment it is made, so three seeks in a minute, or two seeks then close and Resume, tripped it. Now only starts on the same spot count: a start more than 5 segments (10 seconds) away from the last one is a seek and begins a new count. A real loop restarts on the same spot and is caught as before, across close and reopen too.
 - **The GPU stall watchdog ran while restarts were blocked.** After 20 seconds with no output it moves the stream to the next stage and restarts ffmpeg. With restarts blocked nothing was restarted, the clock was not reset, and the next pass blamed the next stage as well: full GPU to CPU decode + GPU encode to CPU in the same millisecond, kept for that stream for 30 minutes. The watchdog now waits until restarts are allowed again.
@@ -472,7 +472,7 @@ A quick fix on top of 2.6 for Heart of the Beast playback and for picture-based 
 
 - **Heart of the Beast is no longer treated as HDR.** The file is 10-bit BT.709 (its own tags say so) with leftover HDR mastering-display metadata copied into the file. 2.6 read that metadata and converted the picture as if it were HDR10, which made the colors green, yellow and cyan and forced a slow software conversion that could not keep up (the player sat on “Transcoding 1080p · HDR10 with GPU tone-mapping · buffering…”). 2.6.1 trusts an explicit BT.709 label and leaves the file alone, so the picture looks natural and the GPU just scales it (about 9–10× real time). Titles that were already stored as mistagged HDR are re-checked on the next play and by the idle backfill.
 - **Dolby Vision 8.1 (One Last Shot and similar) still gets a real HDR-to-SDR conversion, now fast enough to play smoothly.** The conversion runs at 1080p with libplacebo (or zscale + hable if that filter is missing) after a CPU decode, then encodes on the GPU, at about 1.6× real time. Well-tagged HDR10 like Joker is unchanged and still uses the GPU tone-map (about 7× real time).
-- **Turning on picture-based captions (PGS / VobSub) no longer turns the video solid green on Intel GPU servers.** In 2.3–2.6 the burn-in decoded on one VAAPI device and uploaded the subtitle plane to a second one, then mixed them with `overlay_vaapi`. On the Arc A310 that produced a solid green picture (seen on Zootopia and John Adams from the phone). 2.6.1 uses one shared device: decode, scale and (when on) HDR tone-map on the GPU, download to normal video, overlay the subtitle on the CPU, then upload for the GPU encoder. `overlay_vaapi` is no longer used. 4K to 1080p with subtitles stays above real time. Text subtitles (SRT / ASS / WebVTT) are unchanged: they are still served as sidecars and never restart the transcode. The TV app uses the same burn-in path, so it gets the same fix.
+- **Turning on picture-based captions (PGS / VobSub) no longer turns the video solid green on Intel GPU servers.** In 2.3–2.6 the burn-in decoded on one VAAPI device and uploaded the subtitle plane to a second one, then mixed them with `overlay_vaapi`. On the Arc A310 that produced a solid green picture (seen on 4K titles from the phone). 2.6.1 uses one shared device: decode, scale and (when on) HDR tone-map on the GPU, download to normal video, overlay the subtitle on the CPU, then upload for the GPU encoder. `overlay_vaapi` is no longer used. 4K to 1080p with subtitles stays above real time. Text subtitles (SRT / ASS / WebVTT) are unchanged: they are still served as sidecars and never restart the transcode. The TV app uses the same burn-in path, so it gets the same fix.
 
 ## 2.6 -- 2026-11-27
 An HDR detection update on top of 2.5.10. After 2.5.10 the version rolls to the next minor (the third digit maxes out at .10). Schema stays at 15: additive `hdr_type` and `hdr_primaries` columns are added on items, with no schema bump. No new Android app is needed.
@@ -828,8 +828,8 @@ Builds on 1.7.4, plus:
 Builds on 1.7.1, and includes the unreleased 1.7.2 phone work, plus:
 - **Fix match now really changes the poster when the movie's folder has artwork from an old match.** A poster.jpg
   next to a movie wins over the TMDB poster. When Media Server had saved artwork (poster.jpg + movie.nfo) for an
-  earlier, wrong automatic match, that poster stayed after you fixed the match -- e.g. "Example (2013)" kept the
-  poster of "Je t'example" after being matched to Example Film. Now, when the folder's .nfo names a different TMDB film
+  earlier, wrong automatic match, that poster stayed after you fixed the match -- e.g. "Example Film (2013)" kept the
+  poster of "Wrong Match" after being matched to the correct title. Now, when the folder's .nfo names a different TMDB film
   than the current match, the folder poster is set aside and the TMDB poster of the match is shown (cards, details
   page incl. the large poster, home rows, search). Matching back to the .nfo's film, unmatching, or a folder with no
   .nfo / a matching .nfo keep showing the folder poster as before. Nothing in the folder is changed.
@@ -1051,7 +1051,7 @@ Builds on 1.5.1, plus:
   fails the install. The logic lives in the new `hwsetup.sh` (shared with update.sh).
 - **update.sh** does the same scan only when nothing is saved yet; a value saved by install or in Settings is never
   changed ("kept your setting"). Servers updated with an OLDER update.sh (1.5.1 and before, e.g. now) get the scan at
-  the **first start of 1.5.2** instead (no package installs then; the GPU server already has the VAAPI driver).
+  the **first start of 1.5.2** instead (no package installs then; a machine that already has the VAAPI driver).
 - Machines without a video card (the VM) stay on the CPU exactly as before (setting saved as Off).
 - Verified on the real Arc A310 (ffmpeg 6.1.1, iHD 24.1): VAAPI full and CPU-decode paths, incl. a 4K60 phone video
   (rotated) -> 1080p using ~2 s of CPU per 30 s of video instead of ~70 s with libx264. Two fixes came from that:

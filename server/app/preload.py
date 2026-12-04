@@ -88,7 +88,7 @@ def note_direct_play():
 
 # 2.9.2: note_direct_play() holds background work for 20 s and is renewed as data flows. A Direct Play
 # request that waits on a slow share (getsize / open / the first read) sends no data, so the hold ran out
-# and the HDR check went back to probing the same share (2026-12-01: 3.5 minutes of spinner on the Sony TV).
+# and the HDR check went back to probing the same share (2026-12-01: 3.5 minutes of spinner on a TV).
 # An open request now holds background work for as long as it is open and has made progress in the last
 # DIRECT_OPEN_S; a request that was never read to the end ages out the same way.
 DIRECT_OPEN_S = 300.0
