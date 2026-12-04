@@ -147,11 +147,11 @@ def seed(data):
                           (tid, 1, epno, epname, still))
             return ids
 
-        add_show("The Office", 2005, 93001, (40, 70, 50), [
+        add_show("North Desk", 2005, 93001, (40, 70, 50), [
             (4, "The Alliance", (200, 180, 40)),
             (5, "Basketball", (210, 160, 30)),
         ])
-        add_show("John Adams", 2008, 93002, (90, 50, 30), [
+        add_show("Harbor Year", 2008, 93002, (90, 50, 30), [
             (1, "Join or Die", (60, 80, 140)),
         ])
         # No series poster: season poster should win
@@ -164,11 +164,11 @@ def seed(data):
         ], series_poster=False)
 
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["The Office S01E05"], 600, 2400, now + 90))
+                  (uid, ids["North Desk S01E05"], 600, 2400, now + 90))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["John Adams S01E01"], 500, 2400, now + 80))
+                  (uid, ids["Harbor Year S01E01"], 500, 2400, now + 80))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["The Office S01E04"], 400, 2400, now + 70))
+                  (uid, ids["North Desk S01E04"], 400, 2400, now + 70))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
                   (uid, ids["Ember Road"], 800, 7200, now + 10))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, watched, updated_at) VALUES(?,?,?,?,?,?)",
@@ -293,30 +293,30 @@ try:
     home = api.call("/api/home")
     cont = home.get("continue") or []
     titles = [i.get("show_title") or i.get("show") or i.get("title") for i in cont]
-    check(any(t == "The Office" for t in titles), "home continue includes The Office")
-    check(any(t == "John Adams" for t in titles), "home continue includes John Adams")
-    office = next(i for i in cont if (i.get("show") or "") == "The Office" and i.get("episode") == 5)
-    check(office.get("show_poster") == ids["The Office poster"],
-          "The Office continue item has show_poster (the series portrait)")
-    check(office.get("thumb") == ids["The Office S01E05 still"],
-          "The Office continue item still has the episode still as thumb")
+    check(any(t == "North Desk" for t in titles), "home continue includes North Desk")
+    check(any(t == "Harbor Year" for t in titles), "home continue includes Harbor Year")
+    office = next(i for i in cont if (i.get("show") or "") == "North Desk" and i.get("episode") == 5)
+    check(office.get("show_poster") == ids["North Desk poster"],
+          "North Desk continue item has show_poster (the series portrait)")
+    check(office.get("thumb") == ids["North Desk S01E05 still"],
+          "North Desk continue item still has the episode still as thumb")
     check(office.get("show_poster") != office.get("thumb"),
           "series poster and episode still are different files")
-    check(office.get("show_backdrop") == ids["The Office backdrop"] or office.get("backdrop") == ids["The Office backdrop"],
-          "The Office item carries the series backdrop")
-    check(series_card_art(office) == ids["The Office poster"],
+    check(office.get("show_backdrop") == ids["North Desk backdrop"] or office.get("backdrop") == ids["North Desk backdrop"],
+          "North Desk item carries the series backdrop")
+    check(series_card_art(office) == ids["North Desk poster"],
           "series_card_art on the live item returns the series poster")
 
     ml = api.call("/api/mylist")
-    ml_c = next(i for i in (ml.get("continue") or []) if (i.get("show") or "") == "John Adams")
-    check(ml_c.get("show_poster") == ids["John Adams poster"], "mylist continue uses the John Adams series poster")
+    ml_c = next(i for i in (ml.get("continue") or []) if (i.get("show") or "") == "Harbor Year")
+    check(ml_c.get("show_poster") == ids["Harbor Year poster"], "mylist continue uses the Harbor Year series poster")
 
     # Recently added TV library items also get show_poster
     tv_lib = next((L for L in home.get("libraries") or [] if (L.get("library") or {}).get("kind") == "tv"), None)
     check(bool(tv_lib and tv_lib.get("items")), "home has a TV library row")
     if tv_lib:
-        ep = next((i for i in tv_lib["items"] if i.get("show") == "The Office"), None)
-        check(bool(ep) and ep.get("show_poster") == ids["The Office poster"],
+        ep = next((i for i in tv_lib["items"] if i.get("show") == "North Desk"), None)
+        check(bool(ep) and ep.get("show_poster") == ids["North Desk poster"],
               "Recently added TV items include the series poster")
 
     # Season-poster fallback
@@ -330,21 +330,21 @@ try:
           "when there is no series or season poster, the still is used")
 
     # Show details keep stills
-    show = api.call("/api/show?library_id=%d&show=%s" % (ids["_show_lib"], urllib.parse.quote("The Office")))
+    show = api.call("/api/show?library_id=%d&show=%s" % (ids["_show_lib"], urllib.parse.quote("North Desk")))
     eps = []
     for s in show.get("seasons") or []:
         eps.extend(s.get("episodes") or [])
     e5 = next(e for e in eps if e.get("episode") == 5)
-    check(e5.get("thumb") == ids["The Office S01E05 still"],
+    check(e5.get("thumb") == ids["North Desk S01E05 still"],
           "the show details API still returns the episode still as thumb")
 
     # Fed summary uses series art as poster
     from app import fed
     summary = fed._item_summary(office)
-    check(summary.get("poster") == ids["The Office poster"], "fed catalog poster for an episode is the series art")
-    check(summary.get("show_poster") == ids["The Office poster"], "fed catalog includes show_poster")
-    check(summary.get("thumb") == ids["The Office S01E05 still"], "fed catalog keeps the still as thumb")
-    check(summary.get("show") == "The Office" and summary.get("season") == 1 and summary.get("episode") == 5,
+    check(summary.get("poster") == ids["North Desk poster"], "fed catalog poster for an episode is the series art")
+    check(summary.get("show_poster") == ids["North Desk poster"], "fed catalog includes show_poster")
+    check(summary.get("thumb") == ids["North Desk S01E05 still"], "fed catalog keeps the still as thumb")
+    check(summary.get("show") == "North Desk" and summary.get("season") == 1 and summary.get("episode") == 5,
           "fed catalog includes show/season/episode")
 
     try:
@@ -383,23 +383,23 @@ try:
               });
               return cards;
             }""")
-            office_c = next((c for c in info if "The Office" in c["title"]), None)
-            adams_c = next((c for c in info if "John Adams" in c["title"]), None)
+            office_c = next((c for c in info if "North Desk" in c["title"]), None)
+            adams_c = next((c for c in info if "Harbor Year" in c["title"]), None)
             ember_c = next((c for c in info if "Ember Road" in c["title"]), None)
-            check(bool(office_c), "phone Continue Watching shows The Office")
-            check(bool(adams_c), "phone Continue Watching shows John Adams")
+            check(bool(office_c), "phone Continue Watching shows North Desk")
+            check(bool(adams_c), "phone Continue Watching shows Harbor Year")
             if office_c:
-                check(not office_c["land"], "The Office card is not landscape")
-                check(office_c["ratio"] < 0.85, "The Office card is tall (ratio=%.2f, expected ~2/3)" % office_c["ratio"])
-                check(ids["The Office poster"] in office_c["bg"], "The Office card art is the series poster, not the still")
-                check(ids["The Office S01E05 still"] not in office_c["bg"],
-                      "The Office card art is not the episode still")
-                check("S01E05" in office_c["sub"], "The Office subtitle includes S01E05")
-                check(office_c["bar"], "The Office card keeps the progress bar")
+                check(not office_c["land"], "North Desk card is not landscape")
+                check(office_c["ratio"] < 0.85, "North Desk card is tall (ratio=%.2f, expected ~2/3)" % office_c["ratio"])
+                check(ids["North Desk poster"] in office_c["bg"], "North Desk card art is the series poster, not the still")
+                check(ids["North Desk S01E05 still"] not in office_c["bg"],
+                      "North Desk card art is not the episode still")
+                check("S01E05" in office_c["sub"], "North Desk subtitle includes S01E05")
+                check(office_c["bar"], "North Desk card keeps the progress bar")
             if adams_c:
-                check(not adams_c["land"] and ids["John Adams poster"] in adams_c["bg"],
-                      "John Adams card is a tall series poster")
-                check("S01E01" in adams_c["sub"], "John Adams subtitle includes S01E01")
+                check(not adams_c["land"] and ids["Harbor Year poster"] in adams_c["bg"],
+                      "Harbor Year card is a tall series poster")
+                check("S01E01" in adams_c["sub"], "Harbor Year subtitle includes S01E01")
             if ember_c and office_c:
                 check(abs(ember_c["ratio"] - office_c["ratio"]) < 0.12,
                       "episode and movie cards are the same size (ratios %.2f vs %.2f)" % (office_c["ratio"], ember_c["ratio"]))
@@ -413,9 +413,9 @@ try:
               land: c.classList.contains('landscape'),
               bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
             }))""")
-            oc = next((c for c in mlinfo if "The Office" in c["title"]), None)
-            check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
-                  "My List uses the series poster for The Office")
+            oc = next((c for c in mlinfo if "North Desk" in c["title"]), None)
+            check(bool(oc) and not oc["land"] and ids["North Desk poster"] in oc["bg"],
+                  "My List uses the series poster for North Desk")
 
             # Show details list keeps stills (wide thumbs, not cardItem posters)
             page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], "The%20Office"),
@@ -425,9 +425,9 @@ try:
             thumbs = page.evaluate("""() => [...document.querySelectorAll('#view .list .li .thumb')].map(t => ({
               bg: t.getAttribute('style')||t.style.backgroundImage||'',
             }))""")
-            check(any(ids["The Office S01E05 still"] in (t["bg"] or "") for t in thumbs),
+            check(any(ids["North Desk S01E05 still"] in (t["bg"] or "") for t in thumbs),
                   "the show details episode list still uses the episode still")
-            check(not any(ids["The Office poster"] in (t["bg"] or "") for t in thumbs),
+            check(not any(ids["North Desk poster"] in (t["bg"] or "") for t in thumbs),
                   "the show details episode list does not use the series poster as the still")
             ctx.close()
 
@@ -461,15 +461,15 @@ try:
                 cardTitle: (c && c.querySelector('.t') && c.querySelector('.t').textContent) || '',
               };
             }""")
-            check("The Office" in hero["title"] or "John Adams" in hero["title"] or "Ember Road" in hero["title"],
+            check("North Desk" in hero["title"] or "Harbor Year" in hero["title"] or "Ember Road" in hero["title"],
                   "TV hero has a title (%r)" % hero["title"])
-            # Focus first continue card, which should be The Office S01E05 (newest)
-            if "The Office" in (hero["title"] or "") or "The Office" in (hero.get("cardTitle") or ""):
-                check("The Office" in hero["title"], "TV hero title for an Office episode is the series name, not the episode")
+            # Focus first continue card, which should be North Desk S01E05 (newest)
+            if "North Desk" in (hero["title"] or "") or "North Desk" in (hero.get("cardTitle") or ""):
+                check("North Desk" in hero["title"], "TV hero title for an Office episode is the series name, not the episode")
                 check("S01E" in hero["facts"], "TV hero facts include the episode code")
-                check(ids["The Office backdrop"] in hero["bg"], "TV hero uses the series backdrop")
-                check(ids["The Office S01E05 still"] not in hero["bg"], "TV hero does not use the episode still as the backdrop")
-                check(not hero["land"] and ids["The Office poster"] in hero["cardBg"],
+                check(ids["North Desk backdrop"] in hero["bg"], "TV hero uses the series backdrop")
+                check(ids["North Desk S01E05 still"] not in hero["bg"], "TV hero does not use the episode still as the backdrop")
+                check(not hero["land"] and ids["North Desk poster"] in hero["cardBg"],
                       "TV Continue Watching card is the series poster")
                 check(hero["ratio"] < 0.85, "TV episode card is tall (ratio=%.2f)" % hero["ratio"])
             ctx.close()
@@ -487,9 +487,9 @@ try:
               land: c.classList.contains('landscape'),
               bg: (c.querySelector('.art')||{}).getAttribute?.('data-bg')||'',
             }))""")
-            oc = next((c for c in dinfo if "The Office" in c["title"]), None)
-            check(bool(oc) and not oc["land"] and ids["The Office poster"] in oc["bg"],
-                  "desktop Continue Watching uses the series poster for The Office")
+            oc = next((c for c in dinfo if "North Desk" in c["title"]), None)
+            check(bool(oc) and not oc["land"] and ids["North Desk poster"] in oc["bg"],
+                  "desktop Continue Watching uses the series poster for North Desk")
             check(bool(oc) and "S01E05" in oc["sub"] and "Basketball" in oc["sub"],
                   "desktop subtitle includes S01E05 and the episode name")
             ctx.close()

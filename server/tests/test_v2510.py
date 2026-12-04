@@ -148,11 +148,11 @@ def seed(data):
                           (tid, 1, epno, epname, still))
             return ids
 
-        add_show("The Office", 2005, 93001, (40, 70, 50), [
+        add_show("North Desk", 2005, 93001, (40, 70, 50), [
             (4, "The Alliance", (200, 180, 40)),
             (5, "Basketball", (210, 160, 30)),
         ])
-        add_show("John Adams", 2008, 93002, (90, 50, 30), [
+        add_show("Harbor Year", 2008, 93002, (90, 50, 30), [
             (1, "Join or Die", (60, 80, 140)),
         ])
         add_show("Lone Season", 2011, 93003, (10, 10, 10), [
@@ -163,11 +163,11 @@ def seed(data):
         ], series_poster=False)
 
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["The Office S01E05"], 600, 2400, now + 90))
+                  (uid, ids["North Desk S01E05"], 600, 2400, now + 90))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["John Adams S01E01"], 500, 2400, now + 80))
+                  (uid, ids["Harbor Year S01E01"], 500, 2400, now + 80))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
-                  (uid, ids["The Office S01E04"], 400, 2400, now + 70))
+                  (uid, ids["North Desk S01E04"], 400, 2400, now + 70))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, updated_at) VALUES(?,?,?,?,?)",
                   (uid, ids["Ember Road"], 800, 7200, now + 10))
         c.execute("INSERT INTO progress(user_id, item_id, position, duration, watched, updated_at) VALUES(?,?,?,?,?,?)",
@@ -298,30 +298,30 @@ try:
     api = Api(PORT)
     api.login()
 
-    ja = api.call("/api/items/%d" % ids["John Adams S01E01"])
-    check(ja.get("show_poster") == ids["John Adams poster"], "episode details API has show_poster")
-    check(ja.get("thumb") == ids["John Adams S01E01 still"], "episode details API keeps the still as thumb")
-    check(ja.get("show_backdrop") == ids["John Adams backdrop"] or ja.get("backdrop") == ids["John Adams backdrop"],
+    ja = api.call("/api/items/%d" % ids["Harbor Year S01E01"])
+    check(ja.get("show_poster") == ids["Harbor Year poster"], "episode details API has show_poster")
+    check(ja.get("thumb") == ids["Harbor Year S01E01 still"], "episode details API keeps the still as thumb")
+    check(ja.get("show_backdrop") == ids["Harbor Year backdrop"] or ja.get("backdrop") == ids["Harbor Year backdrop"],
           "episode details API carries the series backdrop")
-    check(series_card_art(ja) == ids["John Adams poster"], "series_card_art on the details item is the series poster")
+    check(series_card_art(ja) == ids["Harbor Year poster"], "series_card_art on the details item is the series poster")
     check(ja.get("show_poster") != ja.get("thumb"), "series poster and episode still are different files")
 
     nxt = ja.get("next")
     check(not nxt, "Join or Die has no next episode")
 
-    office = api.call("/api/items/%d" % ids["The Office S01E04"])
+    office = api.call("/api/items/%d" % ids["North Desk S01E04"])
     nxt = office.get("next") or {}
     check(nxt.get("episode") == 5 and nxt.get("title") == "Basketball", "next episode is S01E05")
-    check(nxt.get("show_poster") == ids["The Office poster"], "next episode carries show_poster")
+    check(nxt.get("show_poster") == ids["North Desk poster"], "next episode carries show_poster")
 
-    show = api.call("/api/show?library_id=%d&show=%s" % (ids["_show_lib"], urllib.parse.quote("The Office")))
+    show = api.call("/api/show?library_id=%d&show=%s" % (ids["_show_lib"], urllib.parse.quote("North Desk")))
     eps = []
     for s in show.get("seasons") or []:
         eps.extend(s.get("episodes") or [])
     e5 = next(e for e in eps if e.get("episode") == 5)
-    check(e5.get("show_poster") == ids["The Office poster"], "show details episodes include show_poster")
-    check(e5.get("thumb") == ids["The Office S01E05 still"], "show details episodes still expose the still as thumb")
-    check(series_card_art(e5) == ids["The Office poster"], "show-list art prefers the series poster")
+    check(e5.get("show_poster") == ids["North Desk poster"], "show details episodes include show_poster")
+    check(e5.get("thumb") == ids["North Desk S01E05 still"], "show details episodes still expose the still as thumb")
+    check(series_card_art(e5) == ids["North Desk poster"], "show-list art prefers the series poster")
 
     lone = api.call("/api/items/%d" % ids["Lone Season S01E01"])
     check(not lone.get("show_poster"), "Lone Season has no series poster")
@@ -352,15 +352,15 @@ try:
             page = ctx.new_page()
             login_page(page, PORT)
 
-            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Harbor Year S01E01"]),
                       wait_until="domcontentloaded")
             page.wait_for_selector(".detail .poster", timeout=15000)
             page.wait_for_timeout(300)
             info = art_info(page, ".detail .poster")
             check(info and info["series"] and not info["land"], "phone episode details poster is portrait .series")
-            check(info and ids["John Adams poster"] in (info["bg"] or ""),
+            check(info and ids["Harbor Year poster"] in (info["bg"] or ""),
                   "phone episode details uses the series poster file")
-            check(info and ids["John Adams S01E01 still"] not in (info["bg"] or ""),
+            check(info and ids["Harbor Year S01E01 still"] not in (info["bg"] or ""),
                   "phone episode details does not use the episode still")
             if info:
                 check(200 <= info["w"] <= 270, "phone episode poster width is about 55–60%% of 390px (got %.1f)" % info["w"])
@@ -394,7 +394,7 @@ try:
             check(sinfo and ids["Still Only S01E01 still"] in (sinfo["bg"] or ""),
                   "phone details last-resort art is the still")
 
-            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
+            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("North Desk")),
                       wait_until="domcontentloaded")
             page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
             page.wait_for_timeout(300)
@@ -411,9 +411,9 @@ try:
             check(len(rows) >= 2, "show details lists the season's episodes")
             check(any(r["code"].replace(" ", "") == "S01E05" and "Basketball" in r["title"] for r in rows),
                   "episode list shows S01E05 and the episode name")
-            check(all(ids["The Office poster"] in r["bg"] for r in rows),
+            check(all(ids["North Desk poster"] in r["bg"] for r in rows),
                   "every show-list thumb uses the series poster")
-            check(all(ids["The Office S01E05 still"] not in r["bg"] and ids["The Office S01E04 still"] not in r["bg"]
+            check(all(ids["North Desk S01E05 still"] not in r["bg"] and ids["North Desk S01E04 still"] not in r["bg"]
                       for r in rows),
                   "show-list thumbs do not use episode stills")
             check(all(0.62 <= r["ratio"] <= 0.72 for r in rows), "show-list thumbs are 2:3")
@@ -427,13 +427,13 @@ try:
             page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
             login_page(page, PORT)
             page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
-            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Harbor Year S01E01"]),
                       wait_until="domcontentloaded")
             page.wait_for_selector(".detail .poster", timeout=15000)
             page.wait_for_timeout(400)
             tinfo = art_info(page, ".detail .poster")
             check(tinfo and tinfo["series"] and not tinfo["land"], "TV episode details poster is portrait .series")
-            check(tinfo and ids["John Adams poster"] in (tinfo["bg"] or ""),
+            check(tinfo and ids["Harbor Year poster"] in (tinfo["bg"] or ""),
                   "TV episode details uses the series poster")
             if tinfo:
                 check(tinfo["w"] <= 330, "TV episode poster stays within the first-screen size (got %.1f)" % tinfo["w"])
@@ -444,13 +444,13 @@ try:
                   const el = document.querySelector('.detail-bg .dbg-img');
                   return el ? getComputedStyle(el).backgroundImage : '';
                 }""")
-            check(ids["John Adams backdrop"] in (dbg or ""), "TV episode details backdrop is the series backdrop")
+            check(ids["Harbor Year backdrop"] in (dbg or ""), "TV episode details backdrop is the series backdrop")
             # first-screen cast was a 2.5.6 constraint; there may be no cast in this seed
             poster_bottom = page.evaluate(
                 "() => { const el = document.querySelector('.detail .poster'); return el ? el.getBoundingClientRect().bottom : 0; }")
             check(poster_bottom and poster_bottom < 1080, "TV episode poster fits on the first screen")
 
-            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("The Office")),
+            page.goto("http://127.0.0.1:%d/#/show/%d/%s" % (PORT, ids["_show_lib"], urllib.parse.quote("North Desk")),
                       wait_until="domcontentloaded")
             page.wait_for_selector(".list .li.ep .thumb.portrait", timeout=15000)
             page.wait_for_timeout(300)
@@ -463,7 +463,7 @@ try:
                   return {code, bg, ratio: r.height ? r.width / r.height : 0, w: r.width};
                 })""")
             check(any(r["code"].replace(" ", "") == "S01E04" for r in tvrows), "TV show list includes S01E04")
-            check(all(ids["The Office poster"] in r["bg"] for r in tvrows),
+            check(all(ids["North Desk poster"] in r["bg"] for r in tvrows),
                   "TV show-list thumbs use the series poster")
             check(all(0.62 <= r["ratio"] <= 0.72 for r in tvrows), "TV show-list thumbs are 2:3")
             check(all(100 <= r["w"] <= 160 for r in tvrows),
@@ -476,13 +476,13 @@ try:
             page.add_init_script("window.MSAndroid = window.MSAndroid || { isTv: () => true };")
             login_page(page, PORT)
             page.wait_for_function("() => document.documentElement.classList.contains('tv-mode')", timeout=15000)
-            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["John Adams S01E01"]),
+            page.goto("http://127.0.0.1:%d/#/item/%d" % (PORT, ids["Harbor Year S01E01"]),
                       wait_until="domcontentloaded")
             page.wait_for_selector(".detail .poster", timeout=15000)
             page.wait_for_timeout(400)
             s540 = art_info(page, ".detail .poster")
             check(s540 and s540["series"] and not s540["land"], "960x540 TV episode details poster is portrait")
-            check(s540 and ids["John Adams poster"] in (s540["bg"] or ""),
+            check(s540 and ids["Harbor Year poster"] in (s540["bg"] or ""),
                   "960x540 TV episode details uses the series poster")
             if s540:
                 check(0.62 <= s540["ratio"] <= 0.72, "960x540 TV episode poster aspect is ~2:3")

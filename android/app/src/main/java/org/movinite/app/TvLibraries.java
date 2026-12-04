@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * Grouping and labels for the native Android TV Libraries screen (2.4.8).
- * Mirrors the web app's libGroups() so Primary / Secondary (and remote peers)
+ * Mirrors the web app's libGroups() so two shares (and remote peers)
  * stay together. Pure Java so unit tests can run on the JVM.
  */
 final class TvLibraries {

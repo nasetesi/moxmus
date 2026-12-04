@@ -1,10 +1,9 @@
 """1.7.3: a folder poster saved for an earlier, wrong match no longer hides the poster of the current match.
 
-Reproduces "Example (2013)" on the GPU server: the file was first matched to the wrong film ("Je t'example", TMDB
-1590299); artwork saving wrote poster.jpg + movie.nfo (marked "written by Media Server") into its folder on the
-share; the user later matched it by hand to Example Film (111190), but the folder poster -- the wrong film's --
-still won over the TMDB poster on one copy, and that copy was the one shown.  Here 1099 plays "Je t'example" and
-1002 plays "Example Film" (mock TMDB ids).
+Reproduces a title that was first matched to the wrong film (mock TMDB 1099); artwork saving wrote poster.jpg
++ movie.nfo (marked "written by Media Server") into its folder on the share; it was later matched by hand to
+the correct film (mock TMDB 1002), but the folder poster -- the wrong film's -- still won over the TMDB poster
+on one copy, and that copy was the one shown.  Here 1099 is the wrong match and 1002 is the correct one.
 
     python3 tests/test_v173.py
 """
@@ -36,7 +35,7 @@ from app.version import __version__  # noqa: E402
 fails = []
 U = {"id": 1, "is_admin": 1}
 OLD, RIGHT = 1099, 1002
-NAME = "Example (2013) [1080p]"
+NAME = "Example Film (2013) [1080p]"
 
 
 def check(cond, msg):
@@ -45,7 +44,7 @@ def check(cond, msg):
         fails.append(msg)
 
 
-def own_nfo(tid, title="Je t'example"):
+def own_nfo(tid, title="Wrong Match"):
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n'
             "<!-- written by Media Server from TMDB (themoviedb.org) -->\n<movie>\n  <title>%s</title>\n"
             "  <year>2013</year>\n  <uniqueid type=\"tmdb\" default=\"true\">%d</uniqueid>\n  <tmdbid>%d</tmdbid>\n"
@@ -66,7 +65,7 @@ def add(item_id, lib, path, tid, status, poster, thumb):
     with db.tx() as c:
         c.execute("INSERT INTO items(id,library_id,path,media_type,kind,title,sort_title,year,width,height,bitrate,size,"
                   "mtime,added_at,tmdb_id,meta_status,meta_confidence,poster,thumb,duration) "
-                  "VALUES(?,?,?,'video','movie','Example','example',2013,1920,808,8000000,1763045512,1,?,?,?,?,?,?,7200)",
+                  "VALUES(?,?,?,'video','movie','Example Film','example film',2013,1920,808,8000000,1763045512,1,?,?,?,?,?,?,7200)",
                   (item_id, lib, str(path), int(time.time()) - item_id, tid, status, 1.0, poster, thumb))
 
 
@@ -104,7 +103,7 @@ def main():
     tmdb.fetch_details("movie", OLD, force=True)
     tmdb.fetch_details("movie", RIGHT, force=True)
     right = tmdb.cached("movie", RIGHT)["poster"]
-    check(right and right != LOCAL, "Example Film's TMDB poster is cached and differs from the folder poster")
+    check(right and right != LOCAL, "Correct Match's TMDB poster is cached and differs from the folder poster")
 
     print("the 1.7.1 situation: matched by hand, but the old folder poster still wins (art not checked yet)")
     reset(RIGHT, "manual")
@@ -120,7 +119,7 @@ def main():
     r = db.row("SELECT poster, art_poster, art_tmdb FROM items WHERE id=2052")
     check(r["art_poster"] == LOCAL and r["art_tmdb"] == OLD, "Primary copy: art_poster kept, art_tmdb = %s (from movie.nfo)" % r["art_tmdb"])
     d = server.item_detail(2052, item_request(), u=U)
-    check(d["poster"] == right, "details page now shows Example Film's TMDB poster")
+    check(d["poster"] == right, "details page now shows Correct Match's TMDB poster")
     check(d.get("poster_large") == "/api/items/2052/poster-large?v=%s" % right, "large poster offered with ?v=: %s" % d.get("poster_large"))
     check(before == {p: p.stat().st_mtime_ns for p in before} and len(list(d2.iterdir())) == 3,
           "nothing in either folder was written or removed")
@@ -134,15 +133,15 @@ def main():
     for iid in (30, 2052):
         d = server.item_detail(iid, item_request(), u=U)
         check(d["tmdb_id"] == RIGHT and d["poster"] == right and (d.get("poster_large") or "").endswith("?v=" + right),
-              "item %d: Example Film + its TMDB poster + cache-busted large poster" % iid)
+              "item %d: the correct title + its TMDB poster + cache-busted large poster" % iid)
 
     print("cards, search and the library grid use the same poster")
     lib = server.library_items(2, u=U)
     card = [i for i in lib["items"] if i["id"] == 2052]
     check(card and card[0]["poster"] == right, "Primary library grid card shows the TMDB poster")
-    res = server.search("Ador", U)
+    res = server.search("Example", U)
     hits = [i for i in res.get("items", []) if i.get("tmdb_id") == RIGHT]
-    check(len(hits) == 1 and hits[0]["poster"] == right, "search: one Example Film card with the TMDB poster")
+    check(len(hits) == 1 and hits[0]["poster"] == right, "search: one correct-title card with the TMDB poster")
 
     print("matching back to the film the folder art is for shows the folder poster again; unmatched keeps it")
     server.match_item(2052, {"tmdb_id": OLD}, U)
@@ -151,7 +150,7 @@ def main():
     check(db.row("SELECT poster FROM items WHERE id=2052")["poster"] == LOCAL, "use file names -> folder poster kept")
 
     print("folder poster with a matching / no .nfo is still preferred over TMDB")
-    (d2 / "movie.nfo").write_text(own_nfo(RIGHT, "Example Film"), encoding="utf-8")
+    (d2 / "movie.nfo").write_text(own_nfo(RIGHT, "Correct Match"), encoding="utf-8")
     server.match_item(2052, {"tmdb_id": RIGHT}, U)
     check(server.item_detail(2052, item_request(), u=U)["poster"] == LOCAL, ".nfo names the current match -> folder poster wins")
     (d2 / "movie.nfo").unlink()
@@ -182,7 +181,7 @@ def main():
     (d2 / "movie.nfo").write_text("<movie><title>x</title><uniqueid type=\"tmdb\">%d</uniqueid></movie>" % OLD)
     acts = {a["what"]: a["action"] for a in artwork.plan_item(it, libw, meta, sib, nested)}
     check(acts == {"poster": "skip", "nfo": "skip"}, "another tool's .nfo (no Media Server mark) -> left alone: %s" % acts)
-    (d2 / "movie.nfo").write_text(own_nfo(RIGHT, "Example Film"), encoding="utf-8")
+    (d2 / "movie.nfo").write_text(own_nfo(RIGHT, "Correct Match"), encoding="utf-8")
     acts = {a["what"]: a["action"] for a in artwork.plan_item(it, libw, meta, sib, nested)}
     check(acts == {"poster": "skip", "nfo": "skip"}, "own files for the current match -> already there: %s" % acts)
 
