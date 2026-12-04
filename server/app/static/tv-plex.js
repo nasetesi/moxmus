@@ -482,7 +482,9 @@
             + (it.episode != null ? "E" + String(it.episode).padStart(2, "0") : "");
           if (code) bits.push("<span class='dot'>·</span><span>" + esc(code) + "</span>");
         }
-        const rt = runtimeLabel(it.runtime);
+        // 2.10.1: the length of the file on the server, as on the film page; the catalogue's running time
+        // is for the cinema cut and can be 20 minutes off for an extended edition. Catalogue time only without a file length.
+        const rt = runtimeLabel(it.duration > 0 ? Math.round(it.duration / 60) : it.runtime);
         if (rt) bits.push("<span class='dot'>·</span><span>" + esc(rt) + "</span>");
         const genres = (it.genres || []).slice(0, 3);
         if (genres.length) bits.push("<span class='dot'>·</span><span>" + genres.map(esc).join(", ") + "</span>");

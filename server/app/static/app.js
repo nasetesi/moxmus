@@ -2567,7 +2567,17 @@ async function viewItem(id) {
     if (it.kind === "episode") fixMatchDialog("tv", it.show.replace(/\s*\((19|20)\d\d\)\s*$/, ""), null, (b) => api("/api/show/match", { method: "POST", body: { library_id: it.library_id, show: it.show, ...b } }));
     else fixMatchDialog("movie", it.file_title || it.title, it.year, (b) => api(`/api/items/${id}/match`, { method: "POST", body: b }));
   };
-  if ($("#resume")) $("#resume").onclick = () => { SFX.play(); playItem(id, it.position, { exact, item: it }); };
+  if ($("#resume")) $("#resume").onclick = async () => {
+    // 2.10.1: the native player saved a newer position while this page stayed as it was underneath
+    if (NATIVE.id === id) {
+      NATIVE.id = 0;
+      SFX.play();
+      try { const f = await api("/api/items/" + id); if (f && f.id === id) { playItem(id, f.position > 30 ? f.position : 0, { exact }); return; } } catch (e) {}
+      playItem(id, it.position, { exact, item: it });
+      return;
+    }
+    SFX.play(); playItem(id, it.position, { exact, item: it });
+  };
   if ($("#accept-cand")) $("#accept-cand").onclick = async () => { try { await api(`/api/items/${id}/match`, { method: "POST", body: { accept_candidate: true } }); toast("Match accepted"); route._keepScroll = true; route(); } catch (e) { toast(e.message, true); } };
   if ($("#confirm-match")) $("#confirm-match").onclick = async () => { try { await api(`/api/items/${id}/match`, { method: "POST", body: { tmdb_id: it.tmdb_id } }); toast("Match confirmed"); route._keepScroll = true; route(); } catch (e) { toast(e.message, true); } };
   if ($("#dl-btn")) $("#dl-btn").onclick = () => { const d = OFF.forItem(it.id); if (d && d.state === "ready") { window.MSAndroid.playOffline(d.gid); return; } if (d) { location.hash = "#/downloads"; return; } downloadDialog(it); };
@@ -5041,9 +5051,68 @@ const SK = {
  *  (after trying HEVC, then H.264) so playback continues in the in-page player. */
 function playInWebPlayer(id, startAt) {
   try { toast("Opening the in-page player"); } catch (e) {}
+  UPD.hold = Date.now() + 8000;   // 2.11.3: the app is handing a film back; no reload under it
   return playItem(id, startAt, { forceWeb: true });
 }
 
+// 2.10.1: the Android app plays in its own screen on top of this page. When the viewer comes back, the film page
+// still showed the resume point from before ("Resume from 1:14:54" after watching to 2:33). Draw the page again then.
+// The app may also call window.__msNativeClosed() itself.
+const NATIVE = { id: 0, at: 0 };
+function nativeReturned(fromApp) {
+  // The app's own call can land just before the page is visible again: it is taken as it comes. The browser events
+  // also fire when the player opens, so those wait until the page shows and the launch is over.
+  if (!NATIVE.id) return;
+  if (fromApp !== true && (document.hidden || Date.now() - NATIVE.at < 1500)) return;
+  const id = NATIVE.id;
+  if (location.hash.replace(/^#\/?/, "") !== "item/" + id) { NATIVE.id = 0; return; }
+  // give the player's last save a moment to reach the server, then redraw; the Resume button checks again if pressed first
+  setTimeout(() => { if (NATIVE.id === id && location.hash.replace(/^#\/?/, "") === "item/" + id) { NATIVE.id = 0; route(); } }, 400);
+}
+document.addEventListener("visibilitychange", () => nativeReturned());
+window.addEventListener("focus", () => nativeReturned());
+window.__msNativeClosed = () => { UPD.hold = Date.now() + 5000; nativeReturned(true); };
+// 2.11.3: a page that is never closed (the TV app, a pinned tab) kept running the code it was loaded with after a
+// server update, so fixes did not arrive until someone restarted the app. When the page comes to the front or moves
+// to another screen it asks the server for its version, and loads itself again if that differs from its own code.
+// Never while something is playing, a photo is open, a dialog is up or someone is typing; at most once per version.
+const UPD = {
+  loaded: (() => { try { const m = (document.querySelector('script[src*="/static/app.js"]') || {}).src.match(/[?&]v=([0-9.]+)/); return m ? m[1] : ""; } catch (e) { return ""; } })(),
+  last: 0, busy: false, hold: 0
+};
+function updBusy() {
+  try {
+    if (P || PH.el || Date.now() < UPD.hold) return true;
+    const pl = $("#player"); if (pl && !pl.classList.contains("hidden")) return true;
+    if (audio && audio.src && !audio.paused) return true;
+    const mo = $("#modal"); if (mo && !mo.classList.contains("hidden")) return true;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return true;
+  } catch (e) { return true; }
+  return false;
+}
+async function updCheck() {
+  if (!UPD.loaded || UPD.busy || !ME || document.hidden || Date.now() - UPD.last < 60000) return;
+  UPD.last = Date.now(); UPD.busy = true;
+  try {
+    const r = await fetch("/api/health", { cache: "no-store" });
+    const j = r.ok ? await r.json() : null;
+    if (!j || !j.version || j.version === UPD.loaded || updBusy()) return;
+    // The page often becomes idle and visible at the very moment something is about to start in it: the Android
+    // app hands a film back to this player with one call when its own player gives up. Wait, then look again.
+    await new Promise((res) => setTimeout(res, 3000));
+    if (document.hidden || updBusy()) return;
+    // once per version in this tab: if the reload brings the old code back (a cache in between), do not loop
+    if (sessionStorage.getItem("ms-upd") === j.version) return;
+    sessionStorage.setItem("ms-upd", j.version);
+    location.reload();
+  } catch (e) { /* offline, or no sessionStorage: stay as we are */ }
+  finally { UPD.busy = false; }
+}
+document.addEventListener("visibilitychange", () => updCheck());
+window.addEventListener("focus", () => updCheck());
+window.addEventListener("hashchange", () => updCheck());
+window.__msUpd = UPD;   // read-only: lets tests see which code version the page runs
 async function playItem(id, startAt, opts) {
   opts = opts || {};
   try { await Promise.race([probeDecoders(), new Promise(r => setTimeout(r, 500))]); } catch (e) {}   // 1.7.9: never block first open on the decoder probe (2.7.4: but give it half a second, the quality list needs it)
@@ -5070,7 +5139,7 @@ async function playItem(id, startAt, opts) {
         item_id: it.id, start: startAt || 0, from_start: !!opts.fromStart, audio: 0, sub: sub
       }));
       const r = (typeof raw === "string" && raw) ? JSON.parse(raw) : raw;
-      if (!r || r.ok !== false) return;
+      if (!r || r.ok !== false) { NATIVE.id = it.id; NATIVE.at = Date.now(); return; }
     } catch (e) { /* fall through to the in-page player (and to the 2.0.2 app, which has no playNative) */ }
   }
   // 2.8.6: Play from start must not land in the middle. A transcode or remux for this title that is still alive on

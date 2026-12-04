@@ -52,7 +52,7 @@ def live(sid, full):
     if full:
         s.full_list = True
     starts = []
-    def start(n):
+    def start(n, **kw):
         starts.append(n)
         s.start_seg = n
         s.started_at = time.time()

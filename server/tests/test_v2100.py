@@ -45,7 +45,7 @@ def sess(sid, full):
     s.started_at = time.time() - 1200          # twenty minutes in
     s._out_seen = False
     calls = {"start": [], "fallback": []}
-    s.start = lambda seg: calls["start"].append(seg)
+    s.start = lambda seg, **kw: calls["start"].append(seg)
     def fb(seg, reason):                       # like the real one: a new run starts now
         calls["fallback"].append((seg, reason))
         s.started_at = time.time()
@@ -107,7 +107,7 @@ check(len(calls["fallback"]) >= 1 and "no output" in calls["fallback"][0][1], "a
 # ---- start() clears the mark for the next run
 s, calls = sess("v2100-reset", False)
 src = Path(transcode.__file__).read_text()
-i = src.index("    def start(self, seg):"); j = src.index("\n    def ", i + 10)
+i = src.index("    def start(self, seg, seek=False):"); j = src.index("\n    def ", i + 10)
 check("self._out_seen = False" in src[i:j], "start() begins every run with no output noted")
 
 # ---- TV film page: Down from the "ways" row lands on the first main button
