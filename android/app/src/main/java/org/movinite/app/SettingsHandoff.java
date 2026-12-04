@@ -23,10 +23,11 @@ final class SettingsHandoff {
      * (2.7.6: the Settings app creates the id; the code only works from that id).
      */
     static String[] deviceIdAuthorities() {
-        return new String[] {
-            SettingsApp.PACKAGE_PRIVATE + ".deviceid",
-            SettingsApp.PACKAGE_PUBLIC + ".deviceid"
-        };
+        // The Settings provider authority is "${applicationId}.deviceid", so it follows the package list.
+        String[] pkgs = SettingsApp.packages();
+        String[] out = new String[pkgs.length];
+        for (int i = 0; i < pkgs.length; i++) out[i] = pkgs[i] + ".deviceid";
+        return out;
     }
 
     static String deviceIdUriString(String authority) {

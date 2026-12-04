@@ -1,5 +1,8 @@
 # Changelog
 
+## Player 2.10.4 -- 2026-12-03
+"Open MOXMUS Settings" from the player now finds the public MOXMUS Settings app (`org.moxmus.admin`, Settings 1.0.6 and later) and reads its `org.moxmus.admin.deviceid` provider for the password-less hand-off. The private `com.tukuia.movinite.admin` and the older public `org.movinite.admin` still work and are tried in the same order as before, with `org.moxmus.admin` between them. The manifest now has a `<queries>` block for the three Settings packages, the `org.movinite.admin.OPEN` action and their `deviceid` providers, so Android 11 and later let the player see Settings. `versionCode` 56.
+
 ## Settings 1.0.6 -- 2026-12-03
 MOXMUS Settings source is in `settings/`. The public package is `org.moxmus.admin`, `versionCode` 7.
 The Release workflow builds `moxmus-settings-v1.0.6.apk` with the same signing secrets as the Android
