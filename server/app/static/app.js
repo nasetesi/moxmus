@@ -2567,7 +2567,17 @@ async function viewItem(id) {
     if (it.kind === "episode") fixMatchDialog("tv", it.show.replace(/\s*\((19|20)\d\d\)\s*$/, ""), null, (b) => api("/api/show/match", { method: "POST", body: { library_id: it.library_id, show: it.show, ...b } }));
     else fixMatchDialog("movie", it.file_title || it.title, it.year, (b) => api(`/api/items/${id}/match`, { method: "POST", body: b }));
   };
-  if ($("#resume")) $("#resume").onclick = () => { SFX.play(); playItem(id, it.position, { exact, item: it }); };
+  if ($("#resume")) $("#resume").onclick = async () => {
+    // 2.10.1: the native player saved a newer position while this page stayed as it was underneath
+    if (NATIVE.id === id) {
+      NATIVE.id = 0;
+      SFX.play();
+      try { const f = await api("/api/items/" + id); if (f && f.id === id) { playItem(id, f.position > 30 ? f.position : 0, { exact }); return; } } catch (e) {}
+      playItem(id, it.position, { exact, item: it });
+      return;
+    }
+    SFX.play(); playItem(id, it.position, { exact, item: it });
+  };
   if ($("#accept-cand")) $("#accept-cand").onclick = async () => { try { await api(`/api/items/${id}/match`, { method: "POST", body: { accept_candidate: true } }); toast("Match accepted"); route._keepScroll = true; route(); } catch (e) { toast(e.message, true); } };
   if ($("#confirm-match")) $("#confirm-match").onclick = async () => { try { await api(`/api/items/${id}/match`, { method: "POST", body: { tmdb_id: it.tmdb_id } }); toast("Match confirmed"); route._keepScroll = true; route(); } catch (e) { toast(e.message, true); } };
   if ($("#dl-btn")) $("#dl-btn").onclick = () => { const d = OFF.forItem(it.id); if (d && d.state === "ready") { window.MSAndroid.playOffline(d.gid); return; } if (d) { location.hash = "#/downloads"; return; } downloadDialog(it); };
@@ -5044,6 +5054,23 @@ function playInWebPlayer(id, startAt) {
   return playItem(id, startAt, { forceWeb: true });
 }
 
+// 2.10.1: the Android app plays in its own screen on top of this page. When the viewer comes back, the film page
+// still showed the resume point from before ("Resume from 1:14:54" after watching to 2:33). Draw the page again then.
+// The app may also call window.__msNativeClosed() itself.
+const NATIVE = { id: 0, at: 0 };
+function nativeReturned(fromApp) {
+  // The app's own call can land just before the page is visible again: it is taken as it comes. The browser events
+  // also fire when the player opens, so those wait until the page shows and the launch is over.
+  if (!NATIVE.id) return;
+  if (fromApp !== true && (document.hidden || Date.now() - NATIVE.at < 1500)) return;
+  const id = NATIVE.id;
+  if (location.hash.replace(/^#\/?/, "") !== "item/" + id) { NATIVE.id = 0; return; }
+  // give the player's last save a moment to reach the server, then redraw; the Resume button checks again if pressed first
+  setTimeout(() => { if (NATIVE.id === id && location.hash.replace(/^#\/?/, "") === "item/" + id) { NATIVE.id = 0; route(); } }, 400);
+}
+document.addEventListener("visibilitychange", () => nativeReturned());
+window.addEventListener("focus", () => nativeReturned());
+window.__msNativeClosed = () => nativeReturned(true);
 async function playItem(id, startAt, opts) {
   opts = opts || {};
   try { await Promise.race([probeDecoders(), new Promise(r => setTimeout(r, 500))]); } catch (e) {}   // 1.7.9: never block first open on the decoder probe (2.7.4: but give it half a second, the quality list needs it)
@@ -5070,7 +5097,7 @@ async function playItem(id, startAt, opts) {
         item_id: it.id, start: startAt || 0, from_start: !!opts.fromStart, audio: 0, sub: sub
       }));
       const r = (typeof raw === "string" && raw) ? JSON.parse(raw) : raw;
-      if (!r || r.ok !== false) return;
+      if (!r || r.ok !== false) { NATIVE.id = it.id; NATIVE.at = Date.now(); return; }
     } catch (e) { /* fall through to the in-page player (and to the 2.0.2 app, which has no playNative) */ }
   }
   // 2.8.6: Play from start must not land in the middle. A transcode or remux for this title that is still alive on

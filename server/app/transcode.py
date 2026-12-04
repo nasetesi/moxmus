@@ -824,7 +824,7 @@ class Session:
                 "-hls_segment_filename", str(self.dir / ("seg%d." + self.ext)), str(self.dir / "ffmpeg.m3u8")]
         return cmd
 
-    def start(self, seg):
+    def start(self, seg, seek=False):
         # 2.6.5: do not kill a running encode only to find we are backing off.
         if getattr(self, "destroyed", False):
             return
@@ -872,7 +872,7 @@ class Session:
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=errf, start_new_session=True)
         errf.close()
         self.paused = False
-        note_empty_start(self)
+        note_empty_start(self, seek=seek)
 
     def stop(self):
         p = self.proc
@@ -1053,7 +1053,7 @@ class Session:
                 # 2.6.7: if ffmpeg died mid-watch, restart at the playhead, not at a stray 0.
                 self._handle_not_running(self._clamp_start(n))
             elif pruned or (n < self.start_seg and getattr(self, "full_list", False)):
-                self.start(n)          # 2.9.1: a real seek back (see _should_ignore_backward); 2.10.0: also to a deleted segment
+                self.start(n, seek=True)  # 2.9.1: a real seek back (see _should_ignore_backward); 2.10.0: also to a deleted segment
             elif n < self.start_seg:
                 # A live encode already started later; do not rewind for seg0.
                 pass
@@ -1293,7 +1293,7 @@ def restart_blocked(session, now=None):
     return restart_blocked_until(session) > now
 
 
-def note_empty_start(session, now=None):
+def note_empty_start(session, now=None, seek=False):
     """Record a start that has no segment yet. After EMPTY_RESTART_MAX in
     EMPTY_RESTART_WINDOW_S, further starts for this session id back off."""
     now = time.time() if now is None else now
@@ -1311,7 +1311,10 @@ def note_empty_start(session, now=None):
         # 2.8.9: every start is "empty" at the moment it is made, so three seeks in a minute (or a seek, a
         # close and a Resume) used to block the stream for 45 s. Only starts on the same spot are a loop.
         last = _sid_empty_seg.get(sid)
-        if last is not None and abs(seg - last) > EMPTY_RESTART_SAME_SEGS:
+        # 2.10.1: a viewer pressing -10s again and again restarts 5 segments (or fewer) further back each
+        # time, every start replaced by the next before it has output. That is not a loop on one spot:
+        # a start asked for by a segment request behind the run, at an earlier place than the last one, is a seek.
+        if last is not None and (abs(seg - last) > EMPTY_RESTART_SAME_SEGS or (seek and seg < last)):
             rec, times = [], []
         _sid_empty_seg[sid] = seg
         rec.append(now)
