@@ -1,5 +1,8 @@
 # Changelog
 
+## Player 2.10.6 (versionCode 58) -- 2026-12-04
+- Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise. Not installed, not pushed.
+
 ## Player 2.10.5 (versionCode 57) -- 2026-12-03 11:33 PM MST
 - TV library list labels photo libraries (server 2.11.0) as "Photos". The Photos pages, viewer and slideshow are the server 2.11.0 web UI shown in the app's WebView.
 - Built on 2.10.4, so it includes the Settings hand-off fix. 190 unit tests pass. Local commit only; not installed, not pushed.
