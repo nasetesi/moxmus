@@ -11,7 +11,9 @@
   <children>
     <Rectangle width="1920" height="1080" color="0x0F1115FF" />
     <Poster id="backdrop" width="1920" height="1080" loadDisplayMode="scaleToZoom" loadWidth="1280" loadHeight="720" />
-    <Rectangle width="1920" height="1080" color="0x0F1115CC" />
+    <!-- 0xB3 not 0xCC: with the buttons now translucent, a heavy scrim left them
+         looking flat. Still dark enough for white body text over any backdrop. -->
+    <Rectangle width="1920" height="1080" color="0x0F1115B3" />
     <Poster id="poster" translation="[140, 120]" width="420" height="630" loadDisplayMode="scaleToZoom" loadWidth="420" loadHeight="630"
             failedBitmapUri="pkg:/images/poster_fallback.png" />
     <Label id="titleShadow2" translation="[622, 106]" width="1100" height="250" color="0x00000099" wrap="true" lineSpacing="6" maxLines="2" text="" />
@@ -41,6 +43,14 @@
         <Label id="moreLabel" width="220" height="64" horizAlign="center" vertAlign="center" text="Read more" color="0xFFFFFFFF" />
       </Group>
     </Group>
+    <!-- 1.0.23: "Other ways to watch" (server 2.9.3). Its own row under the actions:
+         a fifth button does not fit the action row at 1920 wide. Hidden unless the
+         title has more than one copy; pbInfo moves down a row when it shows. -->
+    <Group id="btnWays" translation="[620, 656]" focusable="true" visible="false">
+      <Poster id="waysBg" width="380" height="64" uri="pkg:/images/patches/round-8.9.png" blendColor="0x2A2E38FF"/>
+      <Label id="waysLabel" width="380" height="64" horizAlign="center" vertAlign="center" text="Other ways to watch" color="0xFFFFFFFF" />
+    </Group>
+    <Label id="waysNote" translation="[1024, 656]" width="700" height="64" vertAlign="center" font="font:SmallSystemFont" color="0xB8BCC4FF" text="" visible="false" />
     <Label id="pbInfo" translation="[620, 656]" width="1100" height="40" font="font:SmallSystemFont" color="0xB8BCC4FF" text="" />
     <Label id="seasonLabel" translation="[140, 780]" width="1600" height="36" font="font:MediumBoldSystemFont" color="0xFFFFFFFF" text="" visible="false" />
     <RowList id="eps" translation="[120, 820]"
@@ -60,6 +70,19 @@
       <Label id="overlayTitle" translation="[404, 268]" width="1112" height="60" color="0xFFFFFFFF" text="" />
       <Label id="overlayPlot" translation="[404, 348]" width="1112" height="400" wrap="true" maxLines="10" color="0xD6D6D6FF" text="" />
       <Label id="overlayHint" translation="[404, 770]" width="1112" height="40" color="0x8C92A0FF" text="Press Back to close" />
+    </Group>
+    <!-- Copies of this title. OK plays from the chosen copy's page; Back closes. -->
+    <Group id="waysOverlay" visible="false">
+      <Rectangle width="1920" height="1080" color="0x000000CC" />
+      <Poster width="1200" height="620" translation="[360, 230]"
+              uri="pkg:/images/patches/round-12.9.png" blendColor="0x171B24FF"/>
+      <Label id="waysTitle" translation="[404, 268]" width="1112" height="60" color="0xFFFFFFFF" text="Other ways to watch" />
+      <LabelList id="waysList" translation="[392, 352]"
+                 itemSize="[1136, 56]" numRows="6" itemSpacing="[0, 6]"
+                 color="0xC9CDD6FF" focusedColor="0x0F1115FF"
+                 focusBitmapUri="pkg:/images/patches/round-8.9.png"
+                 vertFocusAnimationStyle="floatingFocus" />
+      <Label id="waysHint" translation="[404, 770]" width="1112" height="40" color="0x8C92A0FF" text="OK  switch to this copy      Back  close" />
     </Group>
     <!-- SetFocus on a node appended in the same tick is ignored, so focus is
          re-seated from this timer after syncActions() rebuilds the row. -->

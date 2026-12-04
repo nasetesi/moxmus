@@ -9,6 +9,7 @@
     <field id="toastText" type="string" alwaysNotify="true" onChange="onToastText" />
   </interface>
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/source/photos.brs" />
   <script type="text/brightscript" uri="pkg:/source/caps.brs" />
   <script type="text/brightscript" uri="MainScene.brs" />
   <children>
@@ -27,6 +28,14 @@
     </Group>
     <!-- Kept outside bootOverlay: an Animation under a node it hides can stop
          delivering its state change when that node goes invisible. -->
+    <!-- Direct child of the Scene, not inside bootOverlay: a Video inside a nested
+         Group does not reliably get the hardware video plane on this firmware. It
+         is drawn after the overlay so it covers the splash still, and the still
+         stays underneath so there is no black frame and no harm if it never plays.
+         Any key skips it, and it can never delay the home screen (see the cap in
+         startIntro). -->
+    <Video id="bootVideo" width="1920" height="1080" translation="[0, 0]"
+           enableUI="false" visible="false" />
     <Animation id="bootFade" duration="0.4" easeFunction="outQuad">
       <FloatFieldInterpolator key="[0.0,1.0]" keyValue="[1.0,0.0]"
                               fieldToInterp="bootOverlay.opacity" />

@@ -26,7 +26,14 @@ sub init()
     caps = m.global.caps
     lines = []
     lines.Push("Signed in as " + FirstNonEmpty(m.global.username, "(your account)"))
-    lines.Push("Server  " + m.global.serverUrl)
+    ' 1.0.23: while the channel talks to the server over the home network, show the
+    ' saved address as the server and the direct one as how it is connected.
+    if IsNonEmpty(m.global.publicUrl)
+        lines.Push("Server  " + m.global.publicUrl)
+        lines.Push("Connection  home network, direct (" + UrlHost(m.global.serverUrl) + ")")
+    else
+        lines.Push("Server  " + m.global.serverUrl)
+    end if
     lines.Push("App  MOXMUS for Roku " + AppVersion())
     if caps <> invalid
         bits = []

@@ -7,6 +7,7 @@
     <field id="resumed" type="boolean" alwaysNotify="true" onChange="onResumed" />
   </interface>
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="pkg:/source/photos.brs" />
   <script type="text/brightscript" uri="LibraryScreen.brs" />
   <children>
     <Rectangle width="1920" height="1080" color="0x0F1115FF" />

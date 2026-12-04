@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="PhotoTile" extends="Group">
+  <interface>
+    <!-- 290x290 cell: 270x270 picture with 10px padding for the focus ring, caption lines under it. -->
+    <field id="width" type="float" value="290" />
+    <field id="height" type="float" value="364" />
+    <field id="itemContent" type="node" onChange="onContent" />
+    <field id="itemHasFocus" type="boolean" onChange="onItemFocus" />
+    <field id="focusPercent" type="float" onChange="onFocusPct" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="PhotoTile.brs" />
+  <children>
+    <Group id="scaleGroup" scaleRotateCenter="[145, 145]">
+      <Rectangle id="ring" width="282" height="282" color="0x9637FAFF" opacity="0" translation="[4,4]" />
+      <Rectangle id="bg" width="270" height="270" color="0x1A1D24FF" translation="[10,10]" />
+      <Poster id="art" width="270" height="270" translation="[10,10]"
+              loadDisplayMode="scaleToZoom" loadWidth="270" loadHeight="270" />
+      <Rectangle id="clipBadge" width="104" height="32" translation="[168, 240]" color="0x000000B0" visible="false" />
+      <Label id="clipLabel" translation="[168, 240]" width="104" height="32" horizAlign="center" vertAlign="center"
+             font="font:SmallSystemFont" color="0xFFFFFFFF" text="" visible="false" />
+    </Group>
+    <Label id="nameLabel" translation="[10, 286]" width="270" height="36"
+           font="font:SmallBoldSystemFont" color="0xFFFFFFFF" maxLines="1" text="" />
+    <Label id="subLabel" translation="[10, 322]" width="270" height="30"
+           font="font:SmallSystemFont" color="0xB8BCC4FF" maxLines="1" text="" />
+  </children>
+</component>

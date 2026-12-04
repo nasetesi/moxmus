@@ -289,7 +289,7 @@ sub requestLibCovers()
     while i < m.entries.Count()
         lib = m.entries[i]
         lid = AsInt(lib.id)
-        if lid <> 0
+        if lid <> 0 and not IsPhotoLibrary(lib)   ' 1.0.38: photo libraries have no generic items
             Api(m.top, { method: "GET", path: "/api/libraries/" + AsStr(lid) + "/items?sort=poster&limit=4", id: "libcover-" + AsStr(lid) })
         end if
         i = i + 1

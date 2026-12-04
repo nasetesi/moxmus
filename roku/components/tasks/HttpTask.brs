@@ -4,7 +4,7 @@ end sub
 
 sub runTask()
     req = m.top.request
-    out = { ok: false, status: 0, body: "", json: invalid, error: "", token: "", id: "" }
+    out = { ok: false, status: 0, body: "", json: invalid, error: "", token: "", id: "", url: "", retryAfter: 0 }
     if req = invalid
         out.error = "No request"
         m.top.response = out
@@ -12,6 +12,7 @@ sub runTask()
     end if
     if req.id <> invalid then out.id = req.id
     url = req.url
+    if url <> invalid then out.url = url
     method = "GET"
     if req.method <> invalid and req.method <> "" then method = UCase(req.method)
     token = ""
@@ -84,6 +85,11 @@ sub runTask()
     out.body = msg.GetString()
     headers = msg.GetResponseHeadersArray()
     if headers = invalid then headers = msg.GetResponseHeaders()
+    ' 1.0.23: the server names its own retry time (503 for a share that is not
+    ' answering, server 2.9.4). 0 means it did not say.
+    ra = HeaderValue(headers, "Retry-After")
+    if ra = "" then ra = HeaderValue(msg.GetResponseHeaders(), "Retry-After")
+    if ra <> "" then out.retryAfter = AsInt(ra)
     if out.body <> "" and (Left(out.body.Trim(), 1) = "{" or Left(out.body.Trim(), 1) = "[")
         out.json = ParseJson(out.body)
     end if

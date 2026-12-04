@@ -3,6 +3,11 @@
 Sideloaded channel, built from this folder. Server releases live in the repository's
 top-level `CHANGELOG.md`.
 
+## 1.0.38 (manifest 1.0.00038, `AppVersion()` 1.0.38) -- 2026-12-03
+Photos for photo libraries (server 2.11.0 or later): Albums and Timeline tabs, a Slideshow button, a paged grid, a full-screen viewer and a slideshow with the remote. Clips play in a Video node. Back closes the viewer or goes up a folder before leaving Photos. Photo libraries skip the generic cover request, and counts say "items". On an older server the screen shows "not available".
+
+The default server address in this tree is the placeholder `https://movies.example.com` (or `http://192.0.2.10:8099` on a LAN).
+
 ## 1.0.5 (manifest 1.0.00005, `AppVersion()` 1.0.5) -- 2026-11-30
 New name and logo: the channel is now **MOXMUS** (Movie and Music Sharing). Channel title, on-screen text, home-screen icons, splash screen and in-app logo are new. The registry section, the `X-Movinite-Session` header and the User-Agent keep their old names, so sign-in and saved settings carry over. Zip name is now `moxmus-roku-<version>.zip`.
 
@@ -189,7 +194,7 @@ focus chain. `onHudHide()` resets the zone so the next press always starts predi
   bars were not actually being hidden by those lines. `enableUI = false` (already
   set) is what suppresses them. The real fields are `bufferingBar` / `retrievingBar`,
   which take a *node* to draw instead of the default.
-- Caught on the Basement Premiere; the guest TV did not log it because that run never
+- Caught on one Roku; another set did not log it because that run never
   opened the player.
 - `AppVersion()` -> 0.1.40.
 
@@ -261,14 +266,14 @@ this title", and only backing out and resuming recovered it.
   encode from the seek point before any segment is playable, which takes longer than
   that — so the first attempt was torn down, "No picture yet" appeared, and the
   automatic retry then succeeded because the segments existed by then. Reported on the
-  Basement Premiere as "second try works"; the log showed the same
+  one Roku as "second try works"; the log showed the same
   `play mode=transcode pos=507` twice.
 - Watchdog is now per mode: **12 s** for direct play and remux (which start almost
   immediately), **30 s** for a transcode, **45 s** when seeking past the first minute.
 - If the stream is still `buffering` with no error when the watchdog fires, it now
   grants one more window ("Still preparing this title...") instead of tearing the
   stream down. Counter resets once playback starts.
-- Installed on both Rokus (guest bedroom TV and the Basement Premiere).
+- Installed on two Roku sets.
 
 ## 0.1.34 (00037) — the TV does 1080p; we were capping at the UI size
 - `DetectCaps()` took the video cap from `GetDisplaySize()`, which is the **UI /

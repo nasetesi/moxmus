@@ -4,6 +4,13 @@
     <field id="shown" type="boolean" alwaysNotify="true" onChange="onShown" />
     <field id="params" type="assocarray" onChange="onParams" />
     <field id="httpResponse" type="assocarray" alwaysNotify="true" onChange="onHttp" />
+    <!-- MS-104: "playing" once there is a picture, or "failed: <reason>". The phone
+         waits on this, so it must not be raised when the player merely opens. -->
+    <field id="playState" type="string" alwaysNotify="true" />
+    <!-- Stop and release the decoder without navigating. Detaching the node is not
+         enough: Roku has one Video decoder and a detached-but-playing node still
+         holds it, which is what "only one playing instance supported" means. -->
+    <field id="teardown" type="boolean" alwaysNotify="true" onChange="onTeardown" />
   </interface>
   <script type="text/brightscript" uri="pkg:/source/utils.brs" />
   <script type="text/brightscript" uri="PlayerScreen.brs" />
@@ -40,7 +47,11 @@
       <Animation id="ringSpinAnim" duration="0.9" repeat="true" easeFunction="linear" optional="true">
         <FloatFieldInterpolator key="[0.0, 1.0]" keyValue="[0.0, 360.0]" fieldToInterp="ringSpin.rotation" />
       </Animation>
-      <Label id="waitLabel" translation="[160, 610]" width="1600" height="48" horizAlign="center"
+      <!-- 1.0.23: wraps, so the server's own sentence for a share that is not
+           answering can sit above the "trying again" line. One-line messages draw
+           exactly where they did. -->
+      <Label id="waitLabel" translation="[160, 610]" width="1600" height="130" horizAlign="center"
+             wrap="true" maxLines="3" lineSpacing="6"
              font="font:MediumSystemFont" color="0xFFFFFFFF" text="Starting..." />
     </Group>
     <!-- Transparent HUD. The old slab was a hard-edged 0x000000CC rectangle; this is
