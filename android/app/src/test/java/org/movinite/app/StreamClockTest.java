@@ -251,4 +251,28 @@ public class StreamClockTest {
         assertFalse(PlaybackStart.askFullList(1631, true, false));     // playback marked remote
         assertFalse(PlaybackStart.askFullList(1631, false, true));     // this server answered mid-title before
     }
+
+    @Test public void playheadListRestartsForASeekBehindWhatTheServerKeeps() {
+        StreamClock c = new StreamClock();
+        c.startHls(600, 2);                                   // shared title, list starts at 10:00
+        long loaded = 900_000L;                               // newest loaded part: 15:00
+        assertFalse(c.needsRestart(loaded - 50_000L, loaded));    // 25 segments back: still kept
+        assertTrue(c.needsRestart(loaded - 70_000L, loaded));     // 35 segments back: gone
+        assertTrue(c.needsRestart(590_000L, loaded));             // before the list, as before
+        assertFalse(c.needsRestart(950_000L, loaded));            // forward is never a restart
+    }
+
+    @Test public void fullListAndDirectNeverRestartForDistance() {
+        StreamClock f = new StreamClock();
+        f.startHlsFull();
+        assertFalse(f.needsRestart(0, 3_600_000L));
+        StreamClock d = new StreamClock();
+        d.startHls(600, 2);
+        d.startDirect();
+        assertFalse(d.needsRestart(0, 3_600_000L));
+    }
+
+    @Test public void nativeClosedCallIsGuardedForOlderServers() {
+        assertTrue(MainActivity.NATIVE_CLOSED_JS.startsWith("if (typeof window.__msNativeClosed === \"function\")"));
+    }
 }

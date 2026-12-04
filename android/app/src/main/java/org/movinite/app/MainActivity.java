@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        PlayerActivity.closedHook = nativeClosed;
         server = Prefs.serverUrl(this);
         if (server == null) {                     // first launch: ask for the server address, then sign in
             startActivity(SetupActivity.firstRun(this));
@@ -363,6 +364,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (PlayerActivity.closedHook == nativeClosed) PlayerActivity.closedHook = null;
         stopTilt();
         if (bridge != null) bridge.detach();
         if (web != null) { web.stopLoading(); web.setWebChromeClient(null); web.destroy(); web = null; }
@@ -514,6 +516,14 @@ public class MainActivity extends Activity {
             }
         }
     }
+
+    /** 2.10.7: the native player closed and saved; server 2.10.1+ pages redraw their "Resume from". */
+    static final String NATIVE_CLOSED_JS =
+        "if (typeof window.__msNativeClosed === \"function\") window.__msNativeClosed();";
+
+    private final Runnable nativeClosed = () -> runOnUiThread(() -> {
+        if (web != null && !isFinishing()) web.evaluateJavascript(NATIVE_CLOSED_JS, null);
+    });
 
     @Override
     protected void onActivityResult(int req, int result, Intent data) {

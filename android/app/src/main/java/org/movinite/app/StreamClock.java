@@ -14,9 +14,10 @@ final class StreamClock {
     private boolean hls;
     private boolean full;
     private long baseMs;
+    private long segMs;          // 2.10.3: segment length of a playhead list, 0 otherwise
 
     /** Whole-file playback (or no stream yet): player time is title time. */
-    void startDirect() { hls = false; full = false; baseMs = 0; }
+    void startDirect() { hls = false; full = false; baseMs = 0; segMs = 0; }
 
     /**
      * 2.10.2: an HLS stream asked for with {@code &full=1} (server 2.9.1+). The playlist lists the whole title
@@ -24,7 +25,7 @@ final class StreamClock {
      * is an ordinary seek, not a new stream. If the server ignored the request, {@link #calibrate} finds the
      * real first segment and {@link #fullRefused()} says so.
      */
-    void startHlsFull() { hls = true; full = true; baseMs = 0; }
+    void startHlsFull() { hls = true; full = true; baseMs = 0; segMs = 0; }
 
     /** True after {@link #calibrate} when a stream asked for as a full list turned out to start mid-title. */
     boolean fullRefused() { return full && baseMs > 0; }
@@ -33,6 +34,7 @@ final class StreamClock {
     void startHls(double atS, int segSeconds) {
         hls = true;
         full = false;
+        segMs = Math.max(1, segSeconds) * 1000L;
         baseMs = (long) PlaybackStart.startSegment(atS, segSeconds) * Math.max(1, segSeconds) * 1000L;
     }
 
@@ -66,6 +68,20 @@ final class StreamClock {
 
     /** True when {@code absMs} lies before the first segment of this stream: it needs a new stream there. */
     boolean needsRestart(long absMs) { return hls && absMs < baseMs; }
+
+    /** Segments behind the newest one loaded that a playhead list can still be asked for (the server keeps 40). */
+    static final int KEPT_SEGMENTS = 30;
+
+    /**
+     * 2.10.3: the same, and also true for a playhead list (no {@code full=1}: shared titles) when the
+     * target lies further behind the newest loaded part ({@code loadedAbsMs}) than the server keeps.
+     * The list still names those segments but the files are gone. A new stream at the target is the
+     * clean way back there.
+     */
+    boolean needsRestart(long absMs, long loadedAbsMs) {
+        if (needsRestart(absMs)) return true;
+        return hls && !full && segMs > 0 && loadedAbsMs - absMs > KEPT_SEGMENTS * segMs;
+    }
 
     /** Player position for a title time inside this stream. */
     long toPlayerMs(long absMs) { return Math.max(0, absMs - baseMs); }

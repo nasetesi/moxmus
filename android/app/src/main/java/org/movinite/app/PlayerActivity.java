@@ -983,7 +983,7 @@ public class PlayerActivity extends Activity {
     /** Seek to a title time; before this stream's first segment that means a new stream starting there. */
     private void seekToTitle(long ms) {
         if (player == null) return;
-        if (clock.needsRestart(ms)) { startAt = ms / 1000.0; startStream(mode, startAt); return; }
+        if (clock.needsRestart(ms, clock.absMs(player.getBufferedPosition()))) { startAt = ms / 1000.0; startStream(mode, startAt); return; }
         player.seekTo(clock.toPlayerMs(ms));
     }
 
@@ -1488,10 +1488,20 @@ public class PlayerActivity extends Activity {
         });
     }
 
-    private void saveProgress(boolean forceEnded) {
-        if (player == null || itemId == 0) return;
-        long w = player.getDuration();
-        if (w <= 0 && !forceEnded) return;
+    /**
+     * 2.10.7: run once when this player is closing and its progress save has been answered (or there
+     * was nothing to save). MainActivity uses it to tell the film page, so "Resume from" is current.
+     */
+    static volatile Runnable closedHook;
+
+    private void saveProgress(boolean forceEnded) { saveProgress(forceEnded, null); }
+
+    private void saveProgress(boolean forceEnded, Runnable after) {
+        long w = player == null ? 0 : player.getDuration();
+        if (player == null || itemId == 0 || (w <= 0 && !forceEnded)) {
+            if (after != null) after.run();
+            return;
+        }
         final long d = titleDurMs();
         final long p = clock.absMs(player.getCurrentPosition());
         final boolean endedNow = forceEnded || ended;
@@ -1504,6 +1514,7 @@ public class PlayerActivity extends Activity {
                 if (endedNow) b.put("ended", true);
                 api.postJson("/api/items/" + itemId + "/progress", b);
             } catch (Exception ignored) { }
+            if (after != null) after.run();
         });
     }
 
@@ -1646,7 +1657,7 @@ public class PlayerActivity extends Activity {
         super.onPause();
         main.removeCallbacks(tick);
         main.removeCallbacks(save);
-        saveProgress(false);
+        saveProgress(false, isFinishing() ? closedHook : null);
         if (Build.VERSION.SDK_INT < 24 || !isInPictureInPictureMode()) {
             if (player != null) player.pause();
         }
