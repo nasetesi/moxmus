@@ -5051,6 +5051,7 @@ const SK = {
  *  (after trying HEVC, then H.264) so playback continues in the in-page player. */
 function playInWebPlayer(id, startAt) {
   try { toast("Opening the in-page player"); } catch (e) {}
+  UPD.hold = Date.now() + 8000;   // 2.11.3: the app is handing a film back; no reload under it
   return playItem(id, startAt, { forceWeb: true });
 }
 
@@ -5070,18 +5071,18 @@ function nativeReturned(fromApp) {
 }
 document.addEventListener("visibilitychange", () => nativeReturned());
 window.addEventListener("focus", () => nativeReturned());
-window.__msNativeClosed = () => nativeReturned(true);
+window.__msNativeClosed = () => { UPD.hold = Date.now() + 5000; nativeReturned(true); };
 // 2.11.3: a page that is never closed (the TV app, a pinned tab) kept running the code it was loaded with after a
 // server update, so fixes did not arrive until someone restarted the app. When the page comes to the front or moves
 // to another screen it asks the server for its version, and loads itself again if that differs from its own code.
 // Never while something is playing, a photo is open, a dialog is up or someone is typing; at most once per version.
 const UPD = {
   loaded: (() => { try { const m = (document.querySelector('script[src*="/static/app.js"]') || {}).src.match(/[?&]v=([0-9.]+)/); return m ? m[1] : ""; } catch (e) { return ""; } })(),
-  last: 0, busy: false
+  last: 0, busy: false, hold: 0
 };
 function updBusy() {
   try {
-    if (P || PH.el) return true;
+    if (P || PH.el || Date.now() < UPD.hold) return true;
     const pl = $("#player"); if (pl && !pl.classList.contains("hidden")) return true;
     if (audio && audio.src && !audio.paused) return true;
     const mo = $("#modal"); if (mo && !mo.classList.contains("hidden")) return true;
@@ -5097,6 +5098,10 @@ async function updCheck() {
     const r = await fetch("/api/health", { cache: "no-store" });
     const j = r.ok ? await r.json() : null;
     if (!j || !j.version || j.version === UPD.loaded || updBusy()) return;
+    // The page often becomes idle and visible at the very moment something is about to start in it: the Android
+    // app hands a film back to this player with one call when its own player gives up. Wait, then look again.
+    await new Promise((res) => setTimeout(res, 3000));
+    if (document.hidden || updBusy()) return;
     // once per version in this tab: if the reload brings the old code back (a cache in between), do not loop
     if (sessionStorage.getItem("ms-upd") === j.version) return;
     sessionStorage.setItem("ms-upd", j.version);

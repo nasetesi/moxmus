@@ -120,7 +120,7 @@ for x in ("v2101-rewind", "v2101-same", "v2101-noseek"):
 print("2.10.1 film page after the native player closes")
 js = (ROOT / "app" / "static" / "app.js").read_text()
 check("NATIVE.id = it.id; NATIVE.at = Date.now(); return;" in js, "a native play is remembered")
-check("window.__msNativeClosed = () => nativeReturned(true)" in js and 'document.addEventListener("visibilitychange", () => nativeReturned())' in js
+check("window.__msNativeClosed = () =>" in js and "nativeReturned(true)" in js and 'document.addEventListener("visibilitychange", () => nativeReturned())' in js
       and 'window.addEventListener("focus", () => nativeReturned())' in js, "the page hears about the return three ways")
 check("fromApp !== true && (document.hidden || Date.now() - NATIVE.at < 1500)" in js, "the app's call is taken even while the page is still hidden")
 i = js.index("function nativeReturned(fromApp)"); body = js[i:js.index("document.addEventListener(\"visibilitychange\", () => nativeReturned", i)]

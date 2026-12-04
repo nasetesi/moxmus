@@ -5,6 +5,7 @@
 
 - The TV app (and a browser tab left open) kept running the page code it was loaded with. After the 2.11.2 install a TV still showed the old resume label until the app was force-stopped. The page now compares the version in its own `app.js?v=` stamp with `/api/health` when it comes to the front, gets focus or changes screen (at most once a minute), and reloads when they differ.
 - It does not reload while a film or music is playing, a photo or slideshow is open, a dialog is up or a text field has focus; the next check tries again. It reloads at most once per version in a tab, so a cache that serves the old page again cannot make it loop.
+- Before reloading it waits 3 s and looks again, and it holds off for a few seconds after the Android app's `playInWebPlayer()` or `__msNativeClosed()` calls: the page becomes idle and visible at the very moment the app hands a film back to the in-page player, and a reload then would lose that one call.
 - The fix arrives one update late by nature: a page loaded from 2.11.2 or earlier does not have this check and still needs one restart to get 2.11.3.
 - Tests: new `tests/test_v2113.py` (the check runs under node with a stand-in page).
 

@@ -28,6 +28,7 @@ block = js[i:j]
 check("location.reload()" in block and '"/api/health"' in block, "the check is in app.js")
 
 HARNESS = r'''
+let waits = [], duringWait = null;
 let serverVersion = "2.11.3", reloads = 0, fetches = 0, hidden = false, now = 1000000;
 let P = null, ME = { username: "u" };
 const PH = { el: null };
@@ -46,6 +47,7 @@ const document = {
 const window = { addEventListener: (n, f) => { listeners[n] = f; } };
 const fetch = async () => { fetches++; return { ok: true, json: async () => ({ status: "ok", version: serverVersion }) }; };
 const RealDate = Date; Date.now = () => now;
+const setTimeout = (f, ms) => { waits.push(ms); if (duringWait) duringWait(); f(); };
 __BLOCK__
 (async () => {
   const out = {};
@@ -62,6 +64,11 @@ __BLOCK__
   now += 61000; await updCheck(); out.again = reloads;
   now += 61000; serverVersion = "2.11.5"; await updCheck(); out.next = reloads;
   now += 61000; ME = null; serverVersion = "2.11.6"; const f1 = fetches; await updCheck(); out.signedOut = [reloads, fetches - f1];
+  ME = { username: "u" };
+  now += 61000; duringWait = () => { P = { it: 2 }; }; await updCheck(); out.startedInWait = reloads; duringWait = null; P = null;
+  now += 61000; UPD.hold = now + 5000; await updCheck(); out.held = reloads;
+  now += 61000; await updCheck(); out.afterHold = reloads;
+  out.waits = waits.filter((w) => w === 3000).length > 0;
   out.events = Object.keys(listeners).sort();
   console.log(JSON.stringify(out));
 })();
@@ -86,6 +93,10 @@ check(o.get("idle") == 1, "idle page with a new version reloads (%s)" % o.get("i
 check(o.get("again") == 1, "the same version does not reload a second time (%s)" % o.get("again"))
 check(o.get("next") == 2, "a later version reloads again (%s)" % o.get("next"))
 check(o.get("signedOut") == [2, 0], "the sign-in page does not ask (%s)" % o.get("signedOut"))
+check(o.get("startedInWait") == 2, "a film that starts during the 3 s wait stops the reload (%s)" % o.get("startedInWait"))
+check(o.get("held") == 2 and o.get("afterHold") == 3, "no reload right after the app's hand-back or closed call, then it goes (%s %s)" % (o.get("held"), o.get("afterHold")))
+check(o.get("waits") is True, "the page waits 3 s and looks again before reloading")
+check("UPD.hold = Date.now() + 8000" in js and "UPD.hold = Date.now() + 5000; nativeReturned(true)" in js, "hand-back and closed calls hold the reload")
 check(o.get("events") == ["focus", "hashchange", "visibilitychange"], "checked on front, focus and screen change (%s)" % o.get("events"))
 print("FAILED %d" % failed if failed else "all ok")
 sys.exit(1 if failed else 0)
