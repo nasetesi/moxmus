@@ -1,5 +1,10 @@
 # Changelog
 
+## Settings 1.0.6 -- 2026-12-03
+MOXMUS Settings source is in `settings/`. The public package is `org.moxmus.admin`, `versionCode` 7.
+The Release workflow builds `moxmus-settings-v1.0.6.apk` with the same signing secrets as the Android
+player. Not released yet.
+
 ## Server 2.10.0 -- 2026-12-03
 A film that had been playing for a while could fail with "HTTP 500" after a skip back: the server took a request for an already-deleted segment as proof that the video card had stalled, restarted the film at the beginning on a slower path, and gave up. The stall check now looks at whether the run has produced anything at all, and a request for a deleted segment is a seek back (only the stray request for the first entry of a short list is refused). Direct Play starts again in Chrome over https: the page's service worker no longer handles a video's own requests (it kept the film from starting, and the player converted it instead). The same-network banner moved under the header. On the TV film page, Down from "Another way to watch" lands on Play or Resume. No schema change (stays 16). Detail in `server/CHANGELOG.md`.
 

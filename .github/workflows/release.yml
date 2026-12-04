@@ -20,12 +20,13 @@ jobs:
           server="$(sed -n 's/^__version__ *= *"\(.*\)"/\1/p' server/app/version.py)"
           player="$(sed -n "s/^ *versionName *['\"]\(.*\)['\"].*/\1/p" android/app/build.gradle | head -1)"
           roku="$(awk -F= '/^major_version=/{a=$2} /^minor_version=/{b=$2} /^build_version=/{c=$2+0} END{print a"."b"."c}' roku/manifest)"
+          settings="$(sed -n "s/^ *versionName '\(.*\)'/\1/p" settings/app/build.gradle | head -1)"
           [ -n "$server" ] || { echo "::error::server version not found"; exit 1; }
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "server-v$server" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match server/app/version.py ($server); expected server-v$server"; exit 1
           fi
-          echo "server=$server" >> "$GITHUB_OUTPUT"; echo "player=$player" >> "$GITHUB_OUTPUT"; echo "roku=$roku" >> "$GITHUB_OUTPUT"
-          echo "Server $server, Android player $player, Roku channel $roku"
+          echo "server=$server" >> "$GITHUB_OUTPUT"; echo "player=$player" >> "$GITHUB_OUTPUT"; echo "roku=$roku" >> "$GITHUB_OUTPUT"; echo "settings=$settings" >> "$GITHUB_OUTPUT"
+          echo "Server $server, Android player $player, Roku channel $roku, Settings $settings"
 
       - name: Server tests (static and unit)
         run: |
@@ -62,6 +63,24 @@ jobs:
             echo "::warning::No signing secrets set -- attaching a debug-signed APK"
           fi
           cd android && ./build-apk.sh ../dist
+          cd ..
+
+      - name: Build Settings APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MOVINITE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          MOVINITE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          MOVINITE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            export MOVINITE_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$MOVINITE_KEYSTORE_FILE"
+          else
+            unset MOVINITE_KEYSTORE_PASSWORD MOVINITE_KEY_ALIAS MOVINITE_KEY_PASSWORD
+            echo "::warning::No signing secrets set -- attaching a debug-signed Settings APK"
+          fi
+          cd settings && ./build-apk.sh ../dist
+          cd ..
           rm -f "$RUNNER_TEMP/release.jks"
 
       - uses: actions/upload-artifact@v4
@@ -75,6 +94,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ github.ref_name }}" dist/* --draft --title "MOXMUS Server ${{ steps.ver.outputs.server }}" \
-            --notes "**Contains:** server ${{ steps.ver.outputs.server }}, Android player ${{ steps.ver.outputs.player }}, Roku channel ${{ steps.ver.outputs.roku }} (source in roku/). The three are numbered separately; the release is named after the server.
+            --notes "**Contains:** server ${{ steps.ver.outputs.server }}, Android player ${{ steps.ver.outputs.player }}, Roku channel ${{ steps.ver.outputs.roku }} (source in roku/), Settings ${{ steps.ver.outputs.settings }} (source in settings/). The four are numbered separately; the release is named after the server.
 
           See CHANGELOG.md and server/CHANGELOG.md. Verify downloads with the .sha256 files."
