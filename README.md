@@ -3,7 +3,10 @@
 *MOXMUS stands for Movie and Music Sharing. The project was called Movinite until November 2026.*
 
 **A self-hosted media server for your own movies, TV shows and music.** You run it on an Ubuntu server and watch in
-any browser or in the Android app. It's free and open source under the [AGPL-3.0](LICENSE).
+any browser, in the Android and Android TV app, or on a Roku. It's free and open source under the [AGPL-3.0](LICENSE).
+
+If you are looking for a simple, self-hosted alternative to Plex, Jellyfin or Emby, this is that kind of program.
+MOXMUS is an independent project and is not affiliated with any of them.
 
 Add a folder or a network share (SMB/NFS) as a library. MOXMUS scans it, fetches posters and descriptions from TMDB
 (optional, with a free API key) and plays everything in the browser. It plays a file directly when the browser can,

@@ -98,6 +98,9 @@ def _run():
 
 
 def _exts_for(kind):
+    if kind == "photos":          # 2.11: stills + the short clips next to them
+        from . import photos
+        return photos.PHOTO_LIB_EXT
     if kind == "music":
         return media.AUDIO_EXT
     if kind == "mixed":
@@ -240,6 +243,7 @@ def scan_library(library_id: int, full=False):
         now = int(time.time())
         with db.tx() as c:
             for (f, size, mtime, old_id), info in pending:
+                photo = info.pop("_photo", None)      # 2.11: photo libraries
                 cols = sorted(info.keys())
                 if old_id:
                     ms = c.execute("SELECT meta_status FROM items WHERE id=?", (old_id,)).fetchone()
@@ -248,9 +252,13 @@ def scan_library(library_id: int, full=False):
                     c.execute("UPDATE items SET %s WHERE id=?" % ",".join("%s=?" % k for k in cols),
                               [info[k] for k in cols] + [old_id])
                 else:
-                    c.execute("INSERT INTO items(library_id,path,added_at,%s) VALUES(?,?,?,%s)"
-                              % (",".join(cols), ",".join("?" * len(cols))),
-                              [library_id, f, now] + [info[k] for k in cols])
+                    cur = c.execute("INSERT INTO items(library_id,path,added_at,%s) VALUES(?,?,?,%s)"
+                                    % (",".join(cols), ",".join("?" * len(cols))),
+                                    [library_id, f, now] + [info[k] for k in cols])
+                    old_id = cur.lastrowid
+                if photo is not None:
+                    from . import photos
+                    photos.save_meta(c, old_id, photo)
         pending = []
 
     while stopped < nworkers:
@@ -371,6 +379,9 @@ def _finish(lib, st, state, error):
 
 def build_item(lib, root: Path, path: Path, size, mtime):
     kind = lib["kind"]
+    if kind == "photos":          # 2.11: no ffprobe for stills; EXIF + photo_meta (see photos.py)
+        from . import photos
+        return photos.build_item(lib, root, path, size, mtime)
     ext = path.suffix.lower()
     is_audio = ext in media.AUDIO_EXT
     probe = media.summarize_probe(media.ffprobe(str(path)))

@@ -278,6 +278,7 @@ ok "code mirrored (your .env, data/, backups/ and .venv untouched)"
 say "Python dependencies"
 "$VENV_PY" -m pip install --quiet -r "$PROJECT_DIR/requirements.txt"
 "$VENV_PY" -c 'import cryptography' 2>/dev/null || printf "    \033[33mWARN\033[0m %s\n" "python 'cryptography' did not install -- Connect Gmail is unavailable until it does (pip needs pypi.org)"
+"$VENV_PY" -c 'import PIL, pillow_heif' 2>/dev/null || printf "    \033[33mWARN\033[0m %s\n" "python 'Pillow' / 'pillow-heif' did not install -- photo libraries fall back to ffmpeg and skip HEIC until they do (pip needs pypi.org)"
 ok "dependencies up to date"
 
 system_bits

@@ -69,9 +69,16 @@ def create_user(username, password, is_admin=False, must_change=False, role=None
              role, (email or None), 1 if (all_libraries or role == "admin") else 0, invited_by),
         )
         uid = cur.lastrowid
-        if libraries and not all_libraries and role != "admin":
-            c.executemany("INSERT OR IGNORE INTO user_libraries(user_id, library_id) VALUES(?,?)",
-                          [(uid, int(l)) for l in libraries])
+        if role != "admin" and libraries:
+            if all_libraries:
+                from . import photos
+                photo = photos.photo_library_ids(fresh=True)
+                keep = [int(l) for l in libraries if int(l) in photo]
+            else:
+                keep = [int(l) for l in libraries]
+            if keep:
+                c.executemany("INSERT OR IGNORE INTO user_libraries(user_id, library_id) VALUES(?,?)",
+                              [(uid, l) for l in keep])
     invalidate_cache()
     return uid
 
@@ -191,6 +198,9 @@ def _load(th):
         u["libs"] = None
     else:
         u["libs"] = frozenset(r["library_id"] for r in db.rows("SELECT library_id FROM user_libraries WHERE user_id=?", (u["id"],)))
+    if u["role"] != "admin":          # 2.11: photo libraries are admin-only unless shared with this account
+        from . import photos
+        u["libs"] = photos.apply_photo_rule(u["id"], False, u["libs"])
     u["sid"] = th[:16]
     return u
 

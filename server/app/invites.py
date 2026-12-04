@@ -52,11 +52,39 @@ def link_for(base_url, tok):
 def _libs_for(ids):
     if ids is None:
         return None
+    if isinstance(ids, dict):
+        return ids
     ok = {r["id"] for r in db.rows("SELECT id FROM libraries")}
     return sorted({int(x) for x in ids if int(x) in ok})
 
 
-def create(admin, email, role="view", libraries=None, note="", days=7, kind="account"):
+def pack_libraries(all_libraries, libraries):
+    """Store invite library access. null = all non-photo libraries; a list is explicit;
+    {"all": true, "ids": [...]} is all non-photo libraries plus those photo ids."""
+    ids = _libs_for(libraries) or []
+    if all_libraries:
+        if not ids:
+            return None
+        return {"all": True, "ids": ids}
+    return ids
+
+
+def unpack_libraries(raw):
+    """Return (all_libraries, library_ids) from a stored invite.libraries value."""
+    data = raw
+    if isinstance(raw, str):
+        data = json.loads(raw)
+    if data is None:
+        return True, []
+    if isinstance(data, dict) and data.get("all"):
+        ids = data.get("ids") or []
+        return True, [int(x) for x in ids]
+    if isinstance(data, list):
+        return False, [int(x) for x in data]
+    return True, []
+
+
+def create(admin, email, role="view", libraries=None, note="", days=7, kind="account", all_libraries=None):
     email = (email or "").strip()
     if not valid_email(email):
         raise InviteError("Enter a valid email address")
@@ -66,8 +94,10 @@ def create(admin, email, role="view", libraries=None, note="", days=7, kind="acc
     if kind != "server" and db.row("SELECT id FROM users WHERE email=?", (email,)):
         raise InviteError("Someone with that email already has an account", 409)
     days = int(days) if int(days or 7) in EXPIRY_CHOICES else 7
-    libs = _libs_for(libraries)
-    if libs is not None and not libs and kind != "server":
+    if all_libraries is None:
+        all_libraries = libraries is None
+    packed = pack_libraries(all_libraries, libraries)
+    if packed is not None and packed == [] and kind != "server":
         raise InviteError("Pick at least one library, or choose All libraries")
     note = (note or "").strip()[:500]
     tok = secrets.token_urlsafe(32)
@@ -80,7 +110,7 @@ def create(admin, email, role="view", libraries=None, note="", days=7, kind="acc
             c.execute("UPDATE share_codes SET revoked_at=? WHERE id=? AND used_at IS NULL AND revoked_at IS NULL", (now, o[0]))
         c.execute("UPDATE invites SET revoked_at=? WHERE email=? AND accepted_at IS NULL AND revoked_at IS NULL", (now, email))
         cur = c.execute("INSERT INTO invites(token_hash,email,role,libraries,note,created_by,created_at,expires_at,kind) "
-                        "VALUES(?,?,?,?,?,?,?,?,?)", (thash(tok), email, role, json.dumps(libs) if libs is not None else None,
+                        "VALUES(?,?,?,?,?,?,?,?,?)", (thash(tok), email, role, json.dumps(packed) if packed is not None else None,
                                                        note or None, admin["id"], now, now + days * 86400, kind))
         iid = cur.lastrowid
     useractivity.record("invite_created", user=admin, detail={"email": email, "role": role, "days": days, "kind": kind})
@@ -130,7 +160,7 @@ def renew(admin, iid, base_url=""):
                 pass
             body.pop("can_download", None)
         if not body.get("libraries"):
-            body["libraries"] = [r["id"] for r in db.rows("SELECT id FROM libraries")]
+            body["libraries"] = [r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind<>'photos'")]
         _retire_share(iid)
     with db.tx() as c:
         c.execute("UPDATE invites SET token_hash=?, created_at=?, expires_at=?, revoked_at=NULL, send_error=NULL WHERE id=?",
@@ -171,9 +201,10 @@ def list_all():
     out = []
     for r in db.rows("SELECT * FROM invites ORDER BY created_at DESC LIMIT 500"):
         r.pop("token_hash", None)
-        libs = json.loads(r["libraries"]) if r.get("libraries") else None
-        r["libraries"] = libs
-        r["library_names"] = None if libs is None else [names.get(i, "?") for i in libs]
+        all_flag, libs = unpack_libraries(r.get("libraries"))
+        r["all_libraries"] = all_flag
+        r["libraries"] = None if (all_flag and not libs) else libs
+        r["library_names"] = None if (all_flag and not libs) else [names.get(i, "?") for i in libs]
         r["state"] = state(r)
         r["created_by_name"] = users.get(r.get("created_by"))
         r["accepted_username"] = users.get(r.get("accepted_user_id"))
@@ -200,11 +231,11 @@ def preview(tok):
         raise InviteError(INVALID, 404)
     by = db.row("SELECT username FROM users WHERE id=?", (inv["created_by"],))
     g = db.row("SELECT display_name FROM gmail_accounts WHERE user_id=?", (inv["created_by"],))
-    libs = json.loads(inv["libraries"]) if inv.get("libraries") else None
-    names = [r["name"] for r in db.rows("SELECT name FROM libraries " + ("WHERE id IN (%s)" % ",".join(str(int(i)) for i in libs) if libs else "") + " ORDER BY name")] if libs != [] else []
+    all_flag, libs = unpack_libraries(inv.get("libraries"))
+    names = [r["name"] for r in db.rows("SELECT name FROM libraries " + ("WHERE id IN (%s)" % ",".join(str(int(i)) for i in libs) if libs else "") + " ORDER BY name")] if libs else []
     return {"server": server_name(), "inviter": (g and g["display_name"]) or (by and by["username"]) or "An admin",
             "email": inv["email"], "role": inv["role"], "role_label": auth.ROLE_LABEL.get(inv["role"], inv["role"]),
-            "libraries": names, "all_libraries": libs is None, "note": inv.get("note"), "expires_at": inv["expires_at"]}
+            "libraries": names, "all_libraries": all_flag, "note": inv.get("note"), "expires_at": inv["expires_at"]}
 
 
 def accept(tok, username, password):
@@ -220,7 +251,7 @@ def accept(tok, username, password):
         raise InviteError("That username is taken; pick another", 409)
     if db.row("SELECT id FROM users WHERE email=?", (inv["email"],)):
         raise InviteError("Someone with that email already has an account", 409)
-    libs = json.loads(inv["libraries"]) if inv.get("libraries") else None
+    all_flag, libs = unpack_libraries(inv.get("libraries"))
     now = int(time.time())
     with db.tx() as c:   # claim the invite first so a double submit can't create two accounts
         n = c.execute("UPDATE invites SET accepted_at=?, accepted_via='account' WHERE id=? AND accepted_at IS NULL "
@@ -229,7 +260,7 @@ def accept(tok, username, password):
     if not n:
         raise InviteError(INVALID, 404)
     try:
-        uid = auth.create_user(username, password, role=inv["role"], email=inv["email"], all_libraries=libs is None,
+        uid = auth.create_user(username, password, role=inv["role"], email=inv["email"], all_libraries=all_flag,
                                libraries=libs, invited_by=inv["created_by"])
     except Exception:
         with db.tx() as c:
@@ -259,7 +290,7 @@ def compose(inv, link, sender_name, base_url, share=None):
     who = (sender_name or "").strip() or "Someone you know"
     first = who.split()[0] if who != "Someone you know" else who
     kind = inv.get("kind") or "account"
-    libs = json.loads(inv["libraries"]) if inv.get("libraries") else None
+    all_flag, libs = unpack_libraries(inv.get("libraries"))
     names = [r["name"] for r in db.rows("SELECT name FROM libraries WHERE id IN (%s) ORDER BY name" % ",".join(str(int(i)) for i in libs))] if libs else []
     if share and kind == "server":
         names = [l["name"] for l in share.get("libraries") or []]

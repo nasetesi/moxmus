@@ -206,7 +206,7 @@ def up(url):
 
 check(up(BASE_A) and up(BASE_B), "both servers started")
 check(tuple(int(x) for x in __version__.split(".")) >= (2, 7, 1), "version is 2.7.1 or later (%s)" % __version__)
-check(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"] == "16", "schema stays 16")
+check(db.row("SELECT value FROM meta WHERE key='schema_version'")["value"] == str(db.SCHEMA_VERSION), "schema stays at the current version (2.7.1 adds none)")
 ca = login(BASE_A, "admin", PW)
 cb = login(BASE_B, "admin", PW)
 check(ca is not None and cb is not None, "admins sign in on A and B")
