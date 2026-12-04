@@ -38,10 +38,33 @@ public class SettingsHandoffTest {
     @Test public void deviceIdAuthoritiesMatchSettingsPackages() {
         String[] a = SettingsHandoff.deviceIdAuthorities();
         assertEquals("com.tukuia.movinite.admin.deviceid", a[0]);
-        assertEquals("org.movinite.admin.deviceid", a[1]);
+        assertEquals("org.moxmus.admin.deviceid", a[1]);   // 2.10.4: public MOXMUS Settings 1.0.6
+        assertEquals("org.movinite.admin.deviceid", a[2]);
+        assertEquals(3, a.length);
         assertEquals("content://com.tukuia.movinite.admin.deviceid/id",
                 SettingsHandoff.deviceIdUriString(a[0]));
-        assertEquals("content://org.movinite.admin.deviceid/id",
+        assertEquals("content://org.moxmus.admin.deviceid/id",
                 SettingsHandoff.deviceIdUriString(a[1]));
+        assertEquals("content://org.movinite.admin.deviceid/id",
+                SettingsHandoff.deviceIdUriString(a[2]));
+    }
+
+    /** 2.10.4: the manifest must let Android 11+ see each Settings package, its OPEN action and its provider. */
+    @Test public void manifestQueriesEverySettingsPackage() throws Exception {
+        java.io.File f = new java.io.File("src/main/AndroidManifest.xml");
+        if (!f.isFile()) f = new java.io.File("app/src/main/AndroidManifest.xml");
+        assertTrue("manifest not found", f.isFile());
+        String xml = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+        int q = xml.indexOf("<queries>");
+        int qe = xml.indexOf("</queries>");
+        assertTrue("<queries> missing", q >= 0 && qe > q);
+        String queries = xml.substring(q, qe);
+        for (String pkg : SettingsApp.packages()) {
+            assertTrue("queries missing package " + pkg, queries.contains("<package android:name=\"" + pkg + "\" />"));
+        }
+        for (String a : SettingsHandoff.deviceIdAuthorities()) {
+            assertTrue("queries missing provider " + a, queries.contains("<provider android:authorities=\"" + a + "\" />"));
+        }
+        assertTrue(queries.contains("<action android:name=\"" + SettingsApp.ACTION + "\" />"));
     }
 }

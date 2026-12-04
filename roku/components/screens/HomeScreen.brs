@@ -25,6 +25,11 @@ sub init()
     if m.backdropA <> invalid then m.backdropA.observeField("loadStatus", "onBackdropStatus")
     if m.backdropB <> invalid then m.backdropB.observeField("loadStatus", "onBackdropStatus")
     m.btnPlay = m.top.FindNode("btnPlay")
+    ' Hidden AND non-focusable: hiding alone leaves a node that can still hold focus.
+    if m.btnPlay <> invalid
+        m.btnPlay.visible = false
+        m.btnPlay.focusable = false
+    end if
     m.playLabel = m.top.FindNode("playLabel")
     m.playBgRect = m.top.FindNode("playBgRect")
     m.playBg = m.top.FindNode("playBg")
@@ -37,7 +42,9 @@ sub init()
     m.hasHome = false
     m.homeRequested = false
     m.suppressRowFocus = false
-    m.focusTarget = "play"
+    ' "rows", not "play": the hero button is hidden, so the restore watcher must not
+    ' try to put focus back on it.
+    m.focusTarget = "rows"
     m.focusWatch = m.top.FindNode("focusWatch")
     m.rail.observeField("selected", "onRail")
     m.rows.observeField("rowItemFocused", "onRowFocus")
@@ -173,9 +180,7 @@ sub buildRows(data as Object)
         m.empty.visible = true
         m.rows.visible = false
         if m.hero <> invalid then m.hero.visible = true
-        m.btnPlay.SetFocus(true)
-        m.focusTarget = "play"
-        paintPlayFocus()
+        focusPlay()
         m.suppressRowFocus = false
         ensureHomeFocus()
     else
@@ -194,8 +199,6 @@ sub buildRows(data as Object)
 end sub
 
 sub scheduleRowFocus()
-    if m.btnPlay <> invalid then m.btnPlay.SetFocus(true)
-    paintPlayFocus()
     if m.focusTimer <> invalid
         m.focusTimer.control = "stop"
         m.focusTimer.control = "start"
@@ -208,20 +211,15 @@ sub onFocusRows()
     if m.rows <> invalid and m.rows.visible and m.rows.content <> invalid and m.rows.content.GetChildCount() > 0
         m.rows.SetFocus(true)
         m.focusTarget = "rows"
-        if not m.rows.IsInFocusChain()
-            if m.btnPlay <> invalid then m.btnPlay.SetFocus(true)
-            m.focusTarget = "play"
-        end if
+        if not m.rows.IsInFocusChain() then focusRail()
         ' Content is on screen; accept focus events and pin the hero to [0,0]
         ' unless the user already moved.
         m.suppressRowFocus = false
         updateHero(0, 0)
-    else if m.btnPlay <> invalid
-        m.btnPlay.SetFocus(true)
-        m.focusTarget = "play"
+    else
+        focusRail()
         m.suppressRowFocus = false
     end if
-    paintPlayFocus()
     ensureHomeFocus()
 end sub
 
@@ -391,7 +389,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         return true
     else if key = "up" and rowsFocused()
         if m.focusRow = 0
-            focusPlay()
+            ' Nothing above the first row any more; stay rather than jump to the rail.
             return true
         end if
         ' Let the RowList move to the previous row.
@@ -451,11 +449,19 @@ sub onRowsEscapeLeft()
     focusRail()
 end sub
 
+' The hero Resume/Play button is hidden while browsing - you pick a title and play it
+' from its details page. This used to be the default focus target and the landing spot
+' when leaving the rows, so rather than chase a dozen call sites it stays the single
+' choke point and now sends focus to the rows (or the rail when there are none).
+' Nothing may focus a hidden node: that is what locked up the Details screen before.
 sub focusPlay()
-    if m.btnPlay <> invalid then m.btnPlay.SetFocus(true)
-    m.focusTarget = "play"
-    paintPlayFocus()
-    FocusLog("focus play")
+    if m.rows <> invalid and m.rows.visible and m.rows.content <> invalid and m.rows.content.GetChildCount() > 0
+        m.rows.SetFocus(true)
+        m.focusTarget = "rows"
+        FocusLog("focus rows (hero button hidden)")
+        if m.rows.IsInFocusChain() then return
+    end if
+    focusRail()
 end sub
 
 sub focusRows()
@@ -463,11 +469,10 @@ sub focusRows()
         m.rows.SetFocus(true)
         m.focusTarget = "rows"
         FocusLog("focus rows")
-        if not m.rows.IsInFocusChain() then focusPlay()
+        if not m.rows.IsInFocusChain() then focusRail()
     else
-        focusPlay()
+        focusRail()
     end if
-    paintPlayFocus()
 end sub
 
 sub focusRail()

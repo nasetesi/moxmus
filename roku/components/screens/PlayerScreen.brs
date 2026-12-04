@@ -43,6 +43,17 @@ sub init()
     m.startWatch.duration = 12
     m.startWatch.repeat = false
     m.startWatch.observeField("fire", "onStartTimeout")
+    ' 1.0.23: a share that has stopped answering (server 2.9.4 answers 503 with a
+    ' sentence and Retry-After instead of hanging). See probeShare().
+    m.shareTimer = createObject("roSGNode", "Timer")
+    m.shareTimer.duration = 30
+    m.shareTimer.repeat = false
+    m.shareTimer.observeField("fire", "onShareRetry")
+    m.shareTries = 0
+    m.shareProbed = false
+    m.shareProbeBusy = false
+    m.probeThen = ""
+    m.pendingReason = ""
     ' Assigning content and calling "play" in the same tick as "stop" is ignored by
     ' the Video node - it is still tearing the old stream down. That is why an
     ' in-player restart (caption or quality change) hung while backing out and
@@ -60,6 +71,7 @@ sub init()
     m.cueTimer.duration = 0.25
     m.cueTimer.repeat = true
     m.cueTimer.observeField("fire", "onCueTick")
+    m.reportedPlaying = false
     m.vttTries = 0
     m.vttTimer = createObject("roSGNode", "Timer")
     m.vttTimer.duration = 3
@@ -158,6 +170,11 @@ sub onParams()
     if m.options = invalid then m.options = {}
     m.position = AsFloat(m.item.position)
     if m.options.resume = false then m.position = 0
+    ' An explicit start wins over both. Details uses `position`; a play-on command
+    ' carries `start_s`. Accepting only one of those silently dropped the other -
+    ' a play-on request with a start point began at the saved resume point instead.
+    if m.options.position <> invalid then m.position = AsFloat(m.options.position)
+    if m.options.start <> invalid then m.position = AsFloat(m.options.start)
     ' Caption timing is no longer adjustable: cues are drawn on a 0.25s tick read
     ' straight off the Video node, in title time, so there is nothing left to nudge.
     m.subDelayMs = 0
@@ -189,6 +206,10 @@ sub onHttp()
     if resp = invalid then return
     if resp.id = "item"
         if not resp.ok
+            if resp.status = 503
+                shareDown(AsStr(resp.error), AsInt(resp.retryAfter))
+                return
+            end if
             m.waitLabel.text = FirstNonEmpty(resp.error, "Could not start playback")
             return
         end if
@@ -197,6 +218,13 @@ sub onHttp()
         if m.position <= 0 and m.options.resume <> false then m.position = AsFloat(m.item.position)
         if m.duration <= 0 then m.duration = AsFloat(m.item.duration)
         m.pb = m.item.playback
+        ' The server already knows this title's share is down: ask before starting
+        ' the Video node, so the reason shows at once rather than after the start
+        ' watchdog has run out on every delivery mode in turn.
+        if m.item.offline = true
+            probeShare("start", "")
+            return
+        end if
         startBest()
     else if resp.id = "vtt"
         if not resp.ok
@@ -240,7 +268,7 @@ function containerOkForDirect() as Boolean
     if ext = ".mp4" or ext = ".m4v" then return true
     mime = ""
     if m.pb <> invalid then mime = AsStr(m.pb.mime)
-    if mime.Instr("mp4") > 0 or mime.Instr("m4v") > 0 then return true
+    if mime.Instr("mp4") >= 0 or mime.Instr("m4v") >= 0 then return true
     return false
 end function
 
@@ -340,6 +368,10 @@ sub startMode(mode as String)
     id = AsStr(AsInt(m.item.id))
     auth = AuthQuery(tok)
     caps = m.global.capsQuery
+    ' MS-105: the server logged `player=-` for these sessions, so it could not tie
+    ' the stream to this device (one transcode per player-session, and the Activity
+    ' row). Send the same id the play-on listener registers with.
+    auth = auth + "&player=" + PlayOnDeviceId()
     if mode = "direct"
         url = AppendQuery(JoinUrl(base, "/api/items/" + id + "/file"), auth)
         fmt = "mp4"
@@ -430,9 +462,15 @@ end sub
 sub onState()
     st = m.video.state
     if st = "playing"
+        if m.reportedPlaying <> true
+            m.reportedPlaying = true
+            m.top.playState = "playing"
+        end if
         m.restarting = false
         m.subFailed = false
         m.startRetries = 0
+        m.shareTries = 0
+        m.shareProbed = false
         m.sawPlaying = true
         if m.posAtPlay < 0 then m.posAtPlay = AsFloat(m.video.position)
         maybeHideWhenFramed()
@@ -461,13 +499,38 @@ end sub
 ' cannot. Three stalls inside the first 90s of playback is the trigger - enough to
 ' ride out one hiccup, few enough to act before the viewer gives up.
 sub noteStall()
-    if m.mode <> "direct" and m.mode <> "remux" then return
     if m.restarting = true then return
     if m.stallClock = invalid then return
-    if m.stallClock.TotalMilliseconds() > 90000 then return
     m.stalls = m.stalls + 1
     FocusLog("stall " + AsStr(m.stalls) + " in " + m.mode + " at " + AsStr(Int(m.position)) + "s")
     if m.stalls < 3 then return
+
+    ' A transcode that cannot keep up needs a SMALLER profile, not another mode.
+    ' MS-105: a play-on start on a 4K set asked for 2160p, which the server
+    ' produced at 12.1 Mbit/s - a single connection to this server sustains about
+    ' 9 Mbit/s, so the buffer drained and playback died after about six minutes with
+    ' nothing wrong on the server side. The old guard returned early for transcode
+    ' and only looked at the first 90s, so neither applied.
+    if m.mode = "transcode"
+        lower = nextProfileDown(pickProfile())
+        if lower = ""
+            FocusLog("stalling at the lowest profile; nothing left to step down to")
+            m.stalls = 0
+            m.stallClock = CreateObject("roTimespan")
+            return
+        end if
+        FocusLog("transcode stalling - stepping down to " + lower)
+        Toast(m.top, "Connection cannot keep up - dropping to " + lower)
+        m.forcedProfile = lower
+        restartStream("transcode")
+        return
+    end if
+
+    if m.mode <> "direct" and m.mode <> "remux" then return
+    ' Direct Play and remux carry the original bitrate and cannot be stepped down,
+    ' so for those the answer is still to switch to a transcode. Keep the 90s window
+    ' there: a file that plays for ten minutes and then hiccups is not the same fault.
+    if m.stallClock.TotalMilliseconds() > 90000 then return
     FocusLog("too many stalls in " + m.mode + " - switching to transcoding")
     Toast(m.top, "Connection cannot keep up - switching to transcoding")
     ' No need to mark direct/remux as tried: restartStream() clears m.tried, and the
@@ -563,6 +626,15 @@ end function
 sub fallback(reason as String)
     ' Stop the current attempt, then pick the next mode.
     m.video.control = "stop"
+    ' 1.0.23: before trying another mode, find out whether the share itself is the
+    ' problem - every mode would fail the same way. Once per attempt.
+    ' A probe already in flight picks the next mode when it answers; a second
+    ' failure report meanwhile must not skip a mode.
+    if m.shareProbeBusy = true then return
+    if m.shareProbed <> true
+        probeShare("fallback", reason)
+        return
+    end if
     nextMode = ""
     if m.mode = "direct"
         if RemuxEnabled() and canTry("remux") and m.pb <> invalid and m.pb.remux = true and m.burn = 0
@@ -574,6 +646,10 @@ sub fallback(reason as String)
         nextMode = "transcode"
     else
         showWait(FirstNonEmpty(reason, "Playback failed"), true)
+        if m.reportedPlaying <> true
+            m.reportedPlaying = true
+            m.top.playState = "failed: " + FirstNonEmpty(reason, "Playback failed")
+        end if
         return
     end if
     if nextMode = "transcode"
@@ -583,6 +659,100 @@ sub fallback(reason as String)
         showWait("Trying another way to play...", true)
     end if
     startMode(nextMode)
+end sub
+
+' Asks the server for one byte of the file. The Video node cannot show why a
+' playlist or file request failed, so this is how the 503 and its sentence are
+' read. One byte of a healthy file costs nothing; a share that is not answering
+' is refused at once by the server (2.9.4) with Retry-After.
+sub probeShare(andThen as String, reason as String)
+    if m.closing then return
+    m.shareProbed = true
+    m.probeThen = andThen
+    m.pendingReason = reason
+    if m.item = invalid or AsInt(m.item.id) <= 0 or m.shareProbeBusy = true
+        afterShareProbe()
+        return
+    end if
+    m.shareProbeBusy = true
+    m.startWatch.control = "stop"
+    task = createObject("roSGNode", "HttpTask")
+    m.shareProbeTask = task
+    task.observeField("response", "onShareProbe")
+    task.request = {
+        method: "GET",
+        url: JoinUrl(m.global.serverUrl, "/api/items/" + AsStr(AsInt(m.item.id)) + "/file"),
+        token: m.global.session,
+        headers: { "Range": "bytes=0-0" },
+        id: "share-probe",
+        timeout: 6000
+    }
+    task.control = "RUN"
+end sub
+
+sub onShareProbe(event as Object)
+    m.shareProbeBusy = false
+    if m.closing then return
+    resp = invalid
+    if event <> invalid then resp = event.GetData()
+    if resp = invalid and m.shareProbeTask <> invalid then resp = m.shareProbeTask.response
+    m.shareProbeTask = invalid
+    if resp <> invalid
+        FocusLog("share probe status=" + AsStr(resp.status) + " retry=" + AsStr(resp.retryAfter))
+        if resp.status = 503
+            shareDown(AsStr(resp.error), AsInt(resp.retryAfter))
+            return
+        end if
+        ' Asked up front because the server reported the share down, and the file
+        ' really is not there: say so instead of starting a stream that cannot play.
+        if m.probeThen = "start" and resp.status = 404
+            m.video.control = "stop"
+            stopPlayStartPoll()
+            showWait(FirstNonEmpty(resp.error, "This title's share is offline right now."), true)
+            return
+        end if
+    end if
+    afterShareProbe()
+end sub
+
+sub afterShareProbe()
+    andThen = m.probeThen
+    m.probeThen = ""
+    if andThen = "start"
+        startBest()
+    else if andThen = "fallback"
+        fallback(AsStr(m.pendingReason))
+    end if
+end sub
+
+' Shows the server's sentence and tries again when the server said to, rather
+' than at once. Gives up after a few rounds so the screen never loops for ever.
+sub shareDown(msg as String, retryAfter as Integer)
+    m.video.control = "stop"
+    m.startWatch.control = "stop"
+    stopPlayStartPoll()
+    if msg = "" then msg = "The share that holds this title is not answering right now."
+    secs = retryAfter
+    if secs < 5 then secs = 30
+    if secs > 120 then secs = 120
+    m.shareTries = m.shareTries + 1
+    if m.shareTries > 6
+        showWait(msg + chr(10) + "Still not answering. Press Back and try again later.", true)
+        return
+    end if
+    showWait(msg + chr(10) + "Trying again in " + AsStr(secs) + " seconds. Press Back to stop.", true)
+    m.shareTimer.control = "stop"
+    m.shareTimer.duration = secs
+    m.shareTimer.control = "start"
+end sub
+
+sub onShareRetry()
+    if m.closing then return
+    FocusLog("share retry " + AsStr(m.shareTries))
+    m.shareProbed = false
+    m.tried = {}
+    m.startRetries = 0
+    loadDetail()
 end sub
 
 sub onProgressTick()
@@ -810,6 +980,30 @@ sub setRingProgress(frac as Dynamic)
     m.ringFill.uri = "pkg:/images/ring/fill-" + name + ".png"
 end sub
 
+' Release the decoder and stop everything, but do not navigate: the caller is about
+' to remove this screen and put another player in its place.
+sub onTeardown()
+    if m.top.teardown <> true then return
+    FocusLog("player teardown: releasing the decoder")
+    m.closing = true
+    if m.startWatch <> invalid then m.startWatch.control = "stop"
+    if m.progTimer <> invalid then m.progTimer.control = "stop"
+    if m.restartTimer <> invalid then m.restartTimer.control = "stop"
+    if m.hudTimer <> invalid then m.hudTimer.control = "stop"
+    if m.cueTimer <> invalid
+        m.cueTimer.control = "stop"
+        m.cueTicking = false
+    end if
+    if m.vttTimer <> invalid then m.vttTimer.control = "stop"
+    stopPlayStartPoll()
+    reportProgress(false)
+    stopTranscode()
+    if m.video <> invalid
+        m.video.control = "stop"
+        m.video.content = invalid
+    end if
+end sub
+
 sub closePlayer()
     m.cues = []
     hideCueOverlay()
@@ -818,6 +1012,7 @@ sub closePlayer()
         m.cueTicking = false
     end if
     if m.vttTimer <> invalid then m.vttTimer.control = "stop"
+    if m.shareTimer <> invalid then m.shareTimer.control = "stop"
     stopPlayStartPoll()
     hideWait(true)
     if m.closing then return
@@ -957,6 +1152,22 @@ sub onQualitySelected()
 end sub
 
 ' pickProfile() honours a manual override; this is what Auto would choose.
+' The next smaller profile the server offers, or "" at the bottom.
+function nextProfileDown(current as String) as String
+    curH = ProfileHeight(current)
+    if curH <= 0 then return ""
+    best = ""
+    bestH = 0
+    for each p in profileList()
+        h = ProfileHeight(p)
+        if h > 0 and h < curH and h > bestH
+            bestH = h
+            best = p
+        end if
+    end for
+    return best
+end function
+
 function pickProfileAuto() as String
     saved = m.forcedProfile
     m.forcedProfile = ""
@@ -1132,9 +1343,12 @@ end sub
 
 function parseVttTime(s as String) as Float
     raw = s.Trim().Replace(",", ".")
-    ' Drop a trailing cue setting (position, align, etc.). Instr is 1-based.
+    ' Drop a trailing cue setting (position, align, etc.). Instr is 0-based, so
+    ' the index it returns is already the length of the part before the space;
+    ' Left(sp - 1) cut one character too few and clipped the last digit of the
+    ' timestamp ("00:01:02 line:90%" parsed as 00:01:0 = 60s, not 62s).
     sp = raw.Instr(" ")
-    if sp > 0 then raw = raw.Left(sp - 1)
+    if sp >= 0 then raw = raw.Left(sp)
     parts = raw.Split(":")
     if parts.Count() = 3
         return AsInt(parts[0]) * 3600 + AsInt(parts[1]) * 60 + Val(parts[2])
@@ -1215,9 +1429,10 @@ function parseVtt(body as String) as Object
         if skipLine = false and (line.Left(4) = "NOTE" or line.Left(5) = "STYLE" or line.Left(6) = "REGION") then skipLine = true
         arrow = 0
         if skipLine = false then arrow = line.Instr("-->")
-        if skipLine = false and arrow > 0
-            ' Instr is 1-based; Left(arrow-1) is the start time, Mid(arrow+3) is the rest.
-            t0 = parseVttTime(line.Left(arrow - 1))
+        if skipLine = false and arrow >= 0
+            ' Instr is 0-based: Left(arrow) is the start time (parseVttTime trims
+            ' the separating space) and Mid(arrow+3) is the rest.
+            t0 = parseVttTime(line.Left(arrow))
             t1 = parseVttTime(line.Mid(arrow + 3))
             text = ""
             while i < n

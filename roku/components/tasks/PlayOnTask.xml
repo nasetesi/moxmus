@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- MS-104: the channel as a "Play on TV" target. Keeps one long poll open on
+     /api/play-on/listen so the phone can start a title here. Its own Task, not the
+     shared HttpTask path: the server holds each call up to 25s and that must not sit
+     in the queue the UI uses. The loop lives entirely in the task thread; the only
+     thing crossing back is `command`. -->
+<component name="PlayOnTask" extends="Task">
+  <interface>
+    <field id="serverUrl" type="string" />
+    <field id="session" type="string" />
+    <field id="device" type="string" />
+    <field id="deviceName" type="string" />
+    <field id="appVersion" type="string" />
+    <!-- What this Roku is playing, so the phone can show it. invalid when idle. -->
+    <field id="playing" type="assocarray" />
+    <field id="enabled" type="boolean" value="false" />
+    <!-- A command to carry out, raised once per command. -->
+    <field id="command" type="assocarray" alwaysNotify="true" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/utils.brs" />
+  <script type="text/brightscript" uri="PlayOnTask.brs" />
+</component>

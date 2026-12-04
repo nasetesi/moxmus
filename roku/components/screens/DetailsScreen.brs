@@ -13,7 +13,7 @@ sub init()
     ApplyFont(m.titleShadow2, titleFont)
     ApplyFont(m.meta, HeroFactsFont())
     ApplyFont(m.plot, HeroPlotFont())
-    for each nm in ["playLabel", "startLabel", "watchedLabel", "moreLabel"]
+    for each nm in ["playLabel", "startLabel", "watchedLabel", "moreLabel", "waysLabel"]
         ApplyFont(m.top.FindNode(nm), UiKeyFont())
     end for
     ApplyFont(m.overlayTitle, UiTitleFont())
@@ -33,6 +33,22 @@ sub init()
     m.overlayTitle = m.top.FindNode("overlayTitle")
     m.overlayPlot = m.top.FindNode("overlayPlot")
     m.overlayHint = m.top.FindNode("overlayHint")
+    ' 1.0.23: other ways to watch
+    m.btnWays = m.top.FindNode("btnWays")
+    m.waysBg = m.top.FindNode("waysBg")
+    m.waysLabel = m.top.FindNode("waysLabel")
+    m.waysNote = m.top.FindNode("waysNote")
+    m.waysOverlay = m.top.FindNode("waysOverlay")
+    m.waysTitle = m.top.FindNode("waysTitle")
+    m.waysList = m.top.FindNode("waysList")
+    ApplyFont(m.waysTitle, UiTitleFont())
+    ApplyFont(m.waysList, UiKeyFont())
+    ApplyFont(m.top.FindNode("waysHint"), UiBodyFont())
+    ApplyFont(m.waysNote, UiBodyFont())
+    if m.waysList <> invalid then m.waysList.observeField("itemSelected", "onWaySelected")
+    m.ways = []
+    m.showWays = false
+    m.wayClock = invalid
     m.fullPlot = ""
     m.actionList = []
     m.actionSig = ""
@@ -220,6 +236,7 @@ sub paintItem(it as Object)
     m.fullPlot = ItemOverview(it)
     m.showMore = (Len(m.fullPlot) > 210)
     syncActions()
+    syncWays(it)
     pb = it.playback
     info = []
     if type(pb) = "roAssociativeArray"
@@ -261,7 +278,118 @@ sub layoutDetails()
     if m.meta <> invalid then m.meta.translation = [620, METAY]
     if m.plot <> invalid then m.plot.translation = [620, 420]
     if m.actions <> invalid then m.actions.translation = [620, 576]
-    if m.pbInfo <> invalid then m.pbInfo.translation = [620, 656]
+    ' The delivery line gives up its row to "Other ways to watch" when that shows.
+    if m.pbInfo <> invalid
+        if m.showWays = true
+            m.pbInfo.translation = [620, 736]
+        else
+            m.pbInfo.translation = [620, 656]
+        end if
+    end if
+end sub
+
+' 1.0.23: "Other ways to watch". The server lists every copy of the title in
+' item details (`ways`, 2.9.3), best first; lists already hand out the preferred
+' copy, so this only matters to someone who wants a different one.
+sub syncWays(it as Object)
+    m.ways = ItemWays(it)
+    m.showWays = (m.ways.Count() > 1)
+    if m.btnWays = invalid then return
+    if m.showWays
+        if m.ways.Count() > 2
+            m.waysLabel.text = "Other ways to watch"
+        else
+            m.waysLabel.text = "Another way to watch"
+        end if
+        ' Say where this copy plays from when there is a real choice of share.
+        note = ""
+        cur = invalid
+        srcs = {}
+        for each w in m.ways
+            if type(w) = "roAssociativeArray"
+                srcs[AsStr(w.source)] = true
+                if w.current = true then cur = w
+            end if
+        end for
+        if cur <> invalid and srcs.Count() > 1 and IsNonEmpty(cur.source)
+            note = "Playing from " + AsStr(cur.source)
+            if cur.online = false
+                note = note + ", which is offline right now"
+            else if AsStr(cur.speed) = "fast"
+                note = note + ", the faster connection"
+            else if AsStr(cur.speed) = "slow"
+                note = note + ", a slower connection"
+            end if
+        end if
+        if m.waysNote <> invalid
+            m.waysNote.text = note
+            m.waysNote.visible = (note <> "")
+        end if
+        m.btnWays.visible = true
+    else
+        ' Never leave focus on a button that is about to disappear.
+        if m.btnWays.HasFocus() and m.btnPlay <> invalid then m.btnPlay.SetFocus(true)
+        m.btnWays.visible = false
+        if m.waysNote <> invalid then m.waysNote.visible = false
+        if m.waysOverlay <> invalid and m.waysOverlay.visible = true then closeWays()
+    end if
+    layoutDetails()
+    paint()
+end sub
+
+sub openWays()
+    if m.waysOverlay = invalid or m.waysList = invalid then return
+    if m.ways.Count() < 2 then return
+    content = CreateObject("roSGNode", "ContentNode")
+    sel = 0
+    i = 0
+    for each w in m.ways
+        n = content.CreateChild("ContentNode")
+        n.title = WayLabel(w, m.ways)
+        if type(w) = "roAssociativeArray" and w.current = true then sel = i
+        i = i + 1
+    end for
+    m.waysTitle.text = FirstNonEmpty(m.waysLabel.text, "Other ways to watch")
+    m.waysList.content = content
+    m.waysList.jumpToItem = sel
+    m.waysOverlay.visible = true
+    m.waysList.SetFocus(true)
+end sub
+
+sub closeWays()
+    if m.waysOverlay = invalid then return
+    m.waysOverlay.visible = false
+    if m.btnWays <> invalid and m.btnWays.visible
+        m.btnWays.SetFocus(true)
+    else if m.btnPlay <> invalid
+        m.btnPlay.SetFocus(true)
+    end if
+    paint()
+end sub
+
+sub onWaySelected()
+    if m.waysOverlay = invalid or m.waysOverlay.visible <> true then return
+    chooseWay(AsInt(m.waysList.itemSelected))
+end sub
+
+' Reached from the list's itemSelected and, on firmware where the list does not
+' consume OK, from onKeyEvent - the debounce makes a double fire harmless.
+sub chooseWay(i as Integer)
+    if i < 0 or i >= m.ways.Count() then return
+    if m.wayClock <> invalid and m.wayClock.TotalMilliseconds() < 700 then return
+    m.wayClock = CreateObject("roTimespan")
+    w = m.ways[i]
+    if type(w) <> "roAssociativeArray" then return
+    if w.online = false
+        Toast(m.top, "That copy is offline right now")
+        return
+    end if
+    closeWays()
+    if w.current = true or AsInt(w.id) = 0 then return
+    if m.item <> invalid and AsInt(m.item.id) = AsInt(w.id) then return
+    ' Same title, another file: stay on this page and load that copy into it.
+    Busy(m.top, "Loading...")
+    loadItem(AsInt(w.id))
 end sub
 
 sub setWatchedLabel()
@@ -278,16 +406,36 @@ sub paint()
     for each b in btns
         focused = (b.node <> invalid and b.node.HasFocus())
         if focused
-            b.bg.blendColor = "0xFFFFFFFF"
-            b.label.color = "0x0F1115FF"
-        else if b.primary = true
-            b.bg.blendColor = "0x5B4A9AFF"
-            b.label.color = "0xFFFFFFFF"
+            b.bg.uri = BtnPatchFocus()
+            b.bg.blendColor = BtnFocusFill()
+            b.bg.opacity = 1.0
+            b.label.color = BtnFocusText()
         else
-            b.bg.blendColor = "0x2A2E38FF"
-            b.label.color = "0xFFFFFFFF"
+            ' Idle buttons are glass. The primary keeps the brand purple as a tint
+            ' through it; the rest tint white so they read as plain outlines.
+            b.bg.uri = BtnPatchIdle()
+            b.bg.opacity = 1.0
+            if b.primary = true
+                b.bg.blendColor = BtnPrimaryFill()
+            else
+                b.bg.blendColor = "0xFFFFFFFF"
+            end if
+            b.label.color = BtnText()
         end if
     end for
+    if m.btnWays <> invalid and m.waysBg <> invalid and m.waysLabel <> invalid
+        if m.btnWays.HasFocus()
+            m.waysBg.uri = BtnPatchFocus()
+            m.waysBg.blendColor = BtnFocusFill()
+            m.waysBg.opacity = 1.0
+            m.waysLabel.color = BtnFocusText()
+        else
+            m.waysBg.uri = BtnPatchIdle()
+            m.waysBg.blendColor = "0xFFFFFFFF"
+            m.waysBg.opacity = 1.0
+            m.waysLabel.color = BtnText()
+        end if
+    end if
 end sub
 
 ' Rebuilds the actions row. A LayoutGroup reserves space for children that are
@@ -456,8 +604,40 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         return true
     end if
 
+    ' So is the list of copies. Up/Down/OK belong to the LabelList; OK only gets
+    ' here on firmware where the list did not consume it.
+    if m.waysOverlay <> invalid and m.waysOverlay.visible = true
+        if key = "back"
+            closeWays()
+        else if key = "OK" or key = "play"
+            chooseWay(AsInt(m.waysList.itemFocused))
+        end if
+        return true
+    end if
+
     btns = actionButtons()
     i = focusedActionIndex(btns)
+
+    ' The "Other ways to watch" button is a row of its own under the actions.
+    onWays = false
+    if m.btnWays <> invalid
+        if m.btnWays.visible and m.btnWays.HasFocus() then onWays = true
+    end if
+    if onWays
+        if key = "OK" or key = "play"
+            openWays()
+        else if key = "up"
+            focusAction(0)
+        else if key = "down"
+            if m.eps.visible
+                m.eps.SetFocus(true)
+                paint()
+            end if
+        else if key = "back"
+            Nav(m.top, { action: "back" })
+        end if
+        return true
+    end if
 
     ' Focus drifted off the row (or was never seated) - put it back rather than
     ' silently swallowing every key, which is what made the screen feel locked.
@@ -474,12 +654,21 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     else if key = "left" and i >= 0
         if i > 0 then focusAction(i - 1)
         return true
+    else if key = "down" and i >= 0 and m.btnWays <> invalid and m.btnWays.visible
+        m.btnWays.SetFocus(true)
+        paint()
+        return true
     else if key = "down" and i >= 0 and m.eps.visible
         m.eps.SetFocus(true)
         paint()
         return true
     else if key = "up" and m.eps.HasFocus()
-        focusAction(0)
+        if m.btnWays <> invalid and m.btnWays.visible
+            m.btnWays.SetFocus(true)
+            paint()
+        else
+            focusAction(0)
+        end if
         return true
     else if key = "OK" or key = "play"
         if i < 0 then return false

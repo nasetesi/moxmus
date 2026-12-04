@@ -44,7 +44,9 @@
       <Label id="heroTitle" width="1100" height="250" color="0xFFFFFFFF" wrap="true" lineSpacing="6" maxLines="2" text="" />
       <Label id="heroMeta" translation="[0, 266]" width="1240" height="40" color="0xFFFFFFFF" text="" />
       <Label id="heroPlot" translation="[0, 320]" width="1000" height="110" color="0xF2F2F2FF" wrap="true" maxLines="3" text="" />
-      <Group id="btnPlay" focusable="true" translation="[0, 406]">
+      <!-- Hidden while browsing: play from the details page. Kept in the tree (not
+           deleted) so the layout code and paintPlayFocus have something to address. -->
+      <Group id="btnPlay" focusable="false" visible="false" translation="[0, 464]">
         <Rectangle id="playBgRect" width="240" height="56" color="0x5B4A9AFF" />
         <Poster id="playBg" width="240" height="56" uri="pkg:/images/patches/round-8.9.png" blendColor="0x5B4A9AFF"/>
         <Label id="playLabel" width="240" height="56" horizAlign="center" vertAlign="center" text="Play" color="0xFFFFFFFF" />

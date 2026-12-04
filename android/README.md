@@ -3,7 +3,7 @@
 A native Android app for your MOXMUS server. It has a native sign-in screen, and once you're signed in it shows
 the server's web app in a WebView, with picture-in-picture, rotate-to-full-screen, and (from 2.0) offline downloads.
 
-* Package `org.moxmus.app` (it was `org.movinite.app` until 2.9.8), Android 7.0+ (minSdk 24, targetSdk 34). **2.10.2** is `versionCode` 54.
+* Package `org.moxmus.app` (it was `org.movinite.app` until 2.9.8), Android 7.0+ (minSdk 24, targetSdk 34). **2.10.4** is `versionCode` 56.
 * **First launch:** a welcome screen asks for your server's address (for example `https://movies.example.com`, or
   `http://192.0.2.10:8099` on your home network). **Test** checks it with the server's `/api/health`, and **Connect** saves it.
   Then the native **Sign in** screen appears.

@@ -104,6 +104,11 @@ sub onHttp()
         else
             m.status.text = AsStr(n) + " results"
         end if
+        ' 1.0.23: server 2.9.0 adds near matches when the exact search finds little
+        ' ("Isolated" finds "The Isolate Thief") and says so with closest = true.
+        if type(data) = "roAssociativeArray" and data.closest = true
+            m.status.text = m.status.text + "  -  includes the closest titles to what you typed"
+        end if
         m.grid.visible = true
         showHint("")
     end if

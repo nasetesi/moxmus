@@ -14,6 +14,9 @@ public class TvLibrariesTest {
         assertEquals("TV shows", TvLibraries.kindLabel("tv"));
         assertEquals("Music", TvLibraries.kindLabel("music"));
         assertEquals("Videos", TvLibraries.kindLabel("other"));
+        assertEquals("Photos", TvLibraries.kindLabel("photos"));   // 2.10.5
+        assertEquals("Photos", TvLibraries.kindLabel(" Photos "));
+        assertEquals("Photos  ·  7 items", TvLibraries.subtitle("photos", null, 7));
         assertEquals("Videos", TvLibraries.kindLabel(null));
         assertEquals("1 movie", TvLibraries.countText(1, 3));
         assertEquals("12 movies", TvLibraries.countText(12, 14));

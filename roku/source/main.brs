@@ -5,6 +5,7 @@ sub Main(args as Dynamic)
     g = screen.GetGlobalNode()
     g.AddFields({
         serverUrl: "",
+        publicUrl: "",
         session: "",
         username: "",
         capsQuery: "",

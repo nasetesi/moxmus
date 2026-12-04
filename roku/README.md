@@ -4,10 +4,9 @@ A sideloadable Roku channel for your own [Movinite](../README.md) server. Versio
 (`AppVersion()` 1.0.0, `manifest` 1.0.00000). It is the source of the 0.1.47 build, numbered 1.0
 for its first publication.
 
-The current channel in this folder is **1.0.4** (`AppVersion()` 1.0.4, manifest `build_version` 00004). The first public source release was 1.0.0.
+The current channel in this folder is **1.0.38** (`AppVersion()` 1.0.38, manifest `build_version` 00038). The first public source release was 1.0.0.
 
-**Status: runs on three Roku TVs on a home network, but it has not been confirmed fully working and is not in the Roku
-Channel Store.** It is sideloaded through Developer Mode. See [Known issues](#known-issues).
+**Status: sideloaded through Developer Mode; it is not in the Roku Channel Store.** See [Known issues](#known-issues).
 
 ![Sign-in with a phone code and a QR code](docs/roku-login-code-qr.png)
 
@@ -18,6 +17,7 @@ Channel Store.** It is sideloaded through Developer Mode. See [Known issues](#kn
 - **Home, Libraries, Search** (an on-screen keyboard), a **details page** with Play and Mark watched, resume and progress.
 - **Playback:** HLS transcode, or Direct Play of MP4 when the Roku can decode it, with a 12-second watchdog that falls back to a transcode.
   Text captions (WebVTT), and burned-in captions for picture subtitles (PGS / VobSub). A purple loading ring while it starts.
+- **Photos** (server 2.11.0 or later): Albums and Timeline, a full-screen viewer and a slideshow, and short clips. On an older server the Photos screen shows "not available".
 - The first screen asks for your server's address, for example `https://movies.example.com` or `http://192.0.2.10:8099` on your home network.
 
 | Details | Search | Starting a stream |
@@ -56,8 +56,7 @@ Do not publish a Roku developer password, a signing key or a packaged `.pkg` in 
 
 ## Known issues
 
-- **Not confirmed fully working.** It signs in, loads Home, and plays on three TVs (an onn. 40" H510X, a TCL 65S421 and one more, all Roku OS 16.0.4),
-  but boot timing and the HUD chips still want a human check on more panels.
+- **Not confirmed fully working.** It signs in, loads Home, and plays on more than one Roku, but boot timing and the HUD chips still want a human check on more panels.
 - **Remux is off.** Remux delivery of HEVC (`RemuxEnabled()` in `source/utils.brs`) is disabled: with server 2.6.8 the playlist request
   still failed quickly, so the channel transcodes instead. Do not turn it back on without a title that plays end to end through remux.
 - **Direct Play can stall on a slow single connection.** Direct Play sends the original bitrate over one connection; if three stalls happen in

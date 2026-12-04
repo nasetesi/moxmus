@@ -1,5 +1,5 @@
 function AppVersion() as String
-    return "1.0.5"
+    return "1.0.38"
 end function
 
 function DebugFocus() as Boolean
@@ -166,13 +166,114 @@ function IsEnglishTrack(t as Object) as Boolean
     lang = LCase(AsStr(t.lang))
     lang = lang.Trim()
     if lang = "eng" or lang = "en" or lang = "english" or lang = "en-us" or lang = "en-gb" then return true
-    label = LCase(AsStr(t.label))
-    if label <> "" and (label.Instr("english") >= 0 or label.Instr("eng") >= 0) then return true
+    label = LCase(AsStr(t.label)).Trim()
+    if label = "" then return false
+    ' Whole words only. A substring test matched "Bengali", which contains "eng".
+    for each word in label.Tokenize(" -_()[]/,.;:+")
+        if word = "eng" or word = "en" or word = "english" then return true
+    end for
     return false
+end function
+
+' Button colours, matched to the web / Android TV app (app/static/style.css and
+' tv-plex.css). Those use --acc-fill #8424EA for the primary action, --panel2 #1F232C
+' with a --line #2A2F3A border for a ghost button, and white fill with #111 text on
+' focus. The Roku was still on the pre-rename purple 0x5B4A9A and fully opaque.
+'
+' The alpha is the point: unfocused buttons sit over artwork, so they are translucent
+' like the app's glass panels. The focused button stays solid white - a focus ring you
+' can see through is not a focus ring.
+function BtnFocusFill() as String
+    return "0xFFFFFFFF"
+end function
+function BtnFocusText() as String
+    return "0x111111FF"
+end function
+' The alpha byte in blendColor is ignored on this firmware - round-8.9.png is opaque
+' with hard 0/255 alpha and came out solid - so the colours below are opaque and the
+' translucency is applied with node .opacity, which is honoured. Set opacity on the
+' background Poster only, never the button Group, or the label fades with it.
+function BtnPrimaryFill() as String
+    return "0x8424EAFF"      ' brand purple --acc-fill
+end function
+function BtnGhostFill() as String
+    return "0x1F232CFF"      ' panel2
+end function
+function BtnPrimaryAlpha() as Float
+    return 1.0
+end function
+function BtnGhostAlpha() as Float
+    return 1.0
+end function
+
+' Two patches, swapped by focus. The translucency is baked into glass-8.9.png itself
+' (fill alpha 70, rim 210) because this firmware ignores the alpha byte in blendColor
+' and .opacity at 0.7 over a dark page still read as a solid slab. A texture with a
+' see-through middle and a bright rim is the app's ghost-button look: you can see the
+' artwork through it, and the edge still defines the shape.
+function BtnPatchIdle() as String
+    return "pkg:/images/patches/glass-8.9.png"
+end function
+function BtnPatchFocus() as String
+    return "pkg:/images/patches/round-8.9.png"
+end function
+function BtnText() as String
+    return "0xFFFFFFFF"
+end function
+
+' MS-104. GetChannelClientId() is stable for this channel on this device and is
+' already in the [A-Za-z0-9._:-] set the server requires, so there is nothing to
+' store or generate. It changes if the channel is reinstalled, which is fine - the
+' server keys listeners by (account, device) and prunes stale ones.
+function PlayOnDeviceId() as String
+    di = CreateObject("roDeviceInfo")
+    id = ""
+    if FindMemberFunction(di, "GetChannelClientId") <> invalid then id = AsStr(di.GetChannelClientId())
+    id = CleanDeviceId(id)
+    if id <> "" then return id
+    ' Fall back to a value made once and kept in the registry.
+    id = CleanDeviceId(RegGet("playon_device", ""))
+    if id <> "" then return id
+    id = "roku-" + CleanDeviceId(AsStr(CreateObject("roDeviceInfo").GetRandomUUID()))
+    if Len(id) < 6 then id = "roku-device"
+    RegSet("playon_device", id)
+    return id
+end function
+
+function CleanDeviceId(v as String) as String
+    out = ""
+    i = 0
+    while i < Len(v)
+        c = v.Mid(i, 1)
+        ok = (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")
+        if ok or c = "." or c = "_" or c = ":" or c = "-" then out = out + c
+        i = i + 1
+    end while
+    if Len(out) > 64 then out = out.Left(64)
+    return out
+end function
+
+' What the phone shows in its target list.
+function PlayOnDeviceName() as String
+    di = CreateObject("roDeviceInfo")
+    n = ""
+    if FindMemberFunction(di, "GetFriendlyName") <> invalid then n = AsStr(di.GetFriendlyName()).Trim()
+    if n = "" and FindMemberFunction(di, "GetModelDisplayName") <> invalid
+        n = AsStr(di.GetModelDisplayName()).Trim()
+    end if
+    if n = "" then n = "Roku"
+    if Len(n) > 60 then n = n.Left(60)
+    return n
 end function
 
 function DefaultServer() as String
     return "https://movies.example.com"
+end function
+
+' Hook for a hostname that has been replaced. Unused in the published channel;
+' a non-empty return would rewrite a saved address in place and keep the session.
+function RenamedServer(url as String) as String
+    return ""
 end function
 
 function RegGet(key as String, defaultValue = "" as String) as String
@@ -304,6 +405,7 @@ function LibCountLabel(lib as Object) as String
     if kind = "movies" and AsInt(lib.film_count) > 0 then word = "films"
     if kind = "tv" then word = "episodes"
     if kind = "music" then word = "tracks"
+    if kind = "photos" then word = "items"   ' 1.0.38
     return FormatCount(n) + " " + word
 end function
 
@@ -383,7 +485,7 @@ end function
 
 function AppendQuery(url as String, extra as String) as String
     if extra = invalid or extra = "" then return url
-    if url.Instr("?") > 0 then return url + "&" + extra
+    if url.Instr("?") >= 0 then return url + "&" + extra
     return url + "?" + extra
 end function
 
@@ -614,14 +716,16 @@ end function
 function FileExt(path as String) as String
     if path = invalid then return ""
     p = path
-    ' item paths are often just the filename or a full path; use the last dot
-    i = 1
-    last = 0
-    while i <= p.Len()
+    ' item paths are often just the filename or a full path; use the last dot.
+    ' Mid() is 0-based on this firmware, so walk 0 .. Len()-1: the old 1-based
+    ' walk could not see a dot at index 0 and read one past the end.
+    i = 0
+    last = -1
+    while i < p.Len()
         if p.Mid(i, 1) = "." then last = i
         i = i + 1
     end while
-    if last < 1 then return ""
+    if last < 0 then return ""
     return LCase(p.Mid(last))
 end function
 
@@ -637,20 +741,24 @@ function AaStr(aa as Object, key as String, defaultValue = "" as String) as Stri
     return defaultValue
 end function
 
+'  Instr() is 0-based and answers -1 when there is no match, so the index it
+' returns is already the number of characters in front of it: Left(i), not
+' Left(i - 1). The old form cut one character short, so any address with a port
+' or a path lost its last letter ("movies.example.com/" -> "movies.example.co").
 function UrlHost(url as String) as String
     if url = invalid then return ""
     s = url
     i = s.Instr("://")
-    if i > 0 then s = s.Mid(i + 3)
+    if i >= 0 then s = s.Mid(i + 3)
     c = s.Instr(":")
     sl = s.Instr("/")
-    cut = 0
-    if c > 0 and (sl = 0 or c < sl) then
+    cut = -1
+    if c >= 0 and (sl < 0 or c < sl) then
         cut = c
     else
         cut = sl
     end if
-    if cut > 0 then s = s.Left(cut - 1)
+    if cut >= 0 then s = s.Left(cut)
     return s
 end function
 
@@ -746,16 +854,19 @@ function CookieValue(header as Dynamic, prefix as String) as String
     ' may be multiple cookies joined; find name=
     low = LCase(header)
     needle = LCase(prefix)
+    ' 0-based: idx = 0 is a cookie at the very start of the header, which is the
+    ' ordinary single-cookie case; a miss is -1. Testing "= 0" threw that case
+    ' away and let a miss through into Mid(-1 + len).
     idx = low.Instr(needle)
-    if idx = 0 then return ""
+    if idx < 0 then return ""
     ' reject a match that is only a suffix of a longer cookie name
-    if idx > 1
+    if idx > 0
         prev = low.Mid(idx - 1, 1)
         if prev <> " " and prev <> "," and prev <> ";" and prev <> ":" then return ""
     end if
     rest = header.Mid(idx + prefix.Len())
     cut = rest.Instr(";")
-    if cut > 0 then rest = rest.Left(cut - 1)
+    if cut >= 0 then rest = rest.Left(cut)
     return rest.Trim()
 end function
 
@@ -813,3 +924,111 @@ sub BusyOff(node as Object)
     sc = SceneOf(node)
     if sc <> invalid then sc.busyText = "-"
 end sub
+
+' ---------------------------------------------------------------------------
+' 1.0.23: helpers for the server's 2.9.x additions
+' ---------------------------------------------------------------------------
+
+' One response header by name, whatever shape roUrlEvent handed back (an AA, or an
+' array of one-entry AAs) and whatever case the server used.
+function HeaderValue(headers as Object, name as String) as String
+    want = LCase(name)
+    if type(headers) = "roAssociativeArray"
+        for each k in headers
+            if LCase(k) = want then return AsStr(headers[k])
+        end for
+    else if type(headers) = "roArray"
+        for each row in headers
+            if type(row) = "roAssociativeArray"
+                for each k in row
+                    if LCase(k) = want then return AsStr(row[k])
+                end for
+            end if
+        end for
+    end if
+    return ""
+end function
+
+' The "same network" address is only ever followed when it is plain http to a
+' literal private IPv4 address. The session token is sent to it, so a name, a
+' public address or anything else is refused outright.
+function IsPrivateLanUrl(url as Dynamic) as Boolean
+    if url = invalid or GetInterface(url, "ifString") = invalid then return false
+    u = LCase(url.Trim())
+    if u.Left(7) <> "http://" then return false
+    host = UrlHost(u)
+    parts = host.Split(".")
+    if parts.Count() <> 4 then return false
+    nums = []
+    for each part in parts
+        if part = "" or part.Len() > 3 then return false
+        i = 0
+        while i < part.Len()
+            ch = part.Mid(i, 1)
+            if ch < "0" or ch > "9" then return false
+            i = i + 1
+        end while
+        n = part.ToInt()
+        if n > 255 then return false
+        nums.Push(n)
+    end for
+    if nums[0] = 10 then return true
+    if nums[0] = 192 and nums[1] = 168 then return true
+    if nums[0] = 172 and nums[1] >= 16 and nums[1] <= 31 then return true
+    return false
+end function
+
+' "12 Mbps" / "4.5 Mbps" from bits per second; "" when unknown.
+function MbpsLabel(bitrate as Dynamic) as String
+    b = AsFloat(bitrate)
+    if b <= 0 then return ""
+    tenths = Int(b / 100000 + 0.5)
+    whole = Int(tenths / 10)
+    if whole >= 10 then return whole.ToStr() + " Mbps"
+    frac = tenths - whole * 10
+    return whole.ToStr() + "." + frac.ToStr() + " Mbps"
+end function
+
+' One row of "Other ways to watch" (item details `ways`, server 2.9.3). Same
+' wording as the web page: quality, where the copy lives, and why it is or is
+' not the one the server would pick.
+function WayLabel(w as Object, ways as Object) as String
+    if type(w) <> "roAssociativeArray" then return ""
+    bits = []
+    if IsNonEmpty(w.res) then bits.Push(AsStr(w.res))
+    if IsNonEmpty(w.vcodec) then bits.Push(UCase(AsStr(w.vcodec)))
+    mb = MbpsLabel(w.bitrate)
+    if mb <> "" then bits.Push(mb)
+    s = JoinSep(bits, "  ")
+    src = FirstNonEmpty(w.source, w.library, "")
+    ' The library is only worth naming when one share holds more than one copy.
+    if IsNonEmpty(w.source) and IsNonEmpty(w.library) and type(ways) = "roArray"
+        same = 0
+        for each o in ways
+            if type(o) = "roAssociativeArray" and AsStr(o.source) = AsStr(w.source) then same = same + 1
+        end for
+        if same > 1 then src = src + " (" + AsStr(w.library) + ")"
+    end if
+    if src <> ""
+        if s <> "" then s = s + "  -  "
+        s = s + src
+    end if
+    tag = ""
+    if w.online = false
+        tag = "offline"
+    else if w.preferred = true
+        if AsStr(w.speed) = "fast" then tag = "fastest" else tag = "recommended"
+    else if AsStr(w.speed) = "slow"
+        tag = "slower connection"
+    end if
+    if tag <> "" then s = s + "  -  " + tag
+    if w.current = true then s = s + "  (this one)"
+    return s
+end function
+
+' The ways list of an item, or [] when there is only one way to watch it.
+function ItemWays(it as Object) as Object
+    if type(it) <> "roAssociativeArray" then return []
+    if type(it.ways) <> "roArray" or it.ways.Count() < 2 then return []
+    return it.ways
+end function

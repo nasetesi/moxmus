@@ -1,6 +1,6 @@
 {
   "name": "roku",
-  "version": "1.0.5",
+  "version": "1.0.0",
   "description": "A sideloadable Roku channel that talks to your MOXMUS server. This first version covers sign-in, Home, Libraries, Search, a details page, resume / progress, HLS playback, Direct Play of MP4 when the Roku can decode it, text captions (WebVTT), and burn-in for picture-based captions (PGS / VobSub).",
   "main": "index.js",
   "directories": {

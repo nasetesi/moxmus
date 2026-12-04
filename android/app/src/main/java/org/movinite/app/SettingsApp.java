@@ -12,12 +12,15 @@ import android.content.pm.PackageManager;
  *
  * Intent: action {@link #ACTION}, extras {@link #EXTRA_DESTINATION} (see DEST_*),
  * {@link #EXTRA_SERVER} and {@link #EXTRA_CODE} (2.8.1 hand-off).
- * Packages tried, in order: {@link #PACKAGE_PRIVATE} (signed builds),
- * {@link #PACKAGE_PUBLIC} (public source).
+ * Packages tried, in order: {@link #PACKAGE_PRIVATE} (private signed builds),
+ * {@link #PACKAGE_PUBLIC_MOXMUS} (public MOXMUS Settings, 2.10.4),
+ * {@link #PACKAGE_PUBLIC} (older public source).
  */
 final class SettingsApp {
     static final String PACKAGE_PRIVATE = "com.tukuia.movinite.admin";
     static final String PACKAGE_PUBLIC = "org.movinite.admin";
+    /** 2.10.4: the public MOXMUS Settings build (Settings 1.0.6 and later). */
+    static final String PACKAGE_PUBLIC_MOXMUS = "org.moxmus.admin";
     static final String ACTION = "org.movinite.admin.OPEN";
     static final String EXTRA_DESTINATION = "destination";
     /** 2.8.1: base URL of the server the player is signed in to (no trailing path). */
@@ -33,7 +36,7 @@ final class SettingsApp {
     private SettingsApp() {}
 
     static String[] packages() {
-        return new String[] { PACKAGE_PRIVATE, PACKAGE_PUBLIC };
+        return new String[] { PACKAGE_PRIVATE, PACKAGE_PUBLIC_MOXMUS, PACKAGE_PUBLIC };
     }
 
     /** Known destinations only; anything else becomes {@link #DEST_HOME}. */

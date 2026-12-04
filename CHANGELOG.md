@@ -1,5 +1,7 @@
 # Changelog
 
+## Player 2.10.6 (versionCode 58) -- 2026-12-04
+- Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise.
 
 ## Server 2.11.3 -- 2026-12-04
 A TV or browser tab that is never closed now picks up a server update by itself: the page reloads when the server's version changes, but not while something is playing, a photo is open, a dialog is up or you are typing. No schema change.
@@ -10,11 +12,12 @@ Pressing skip back many times in a row could freeze the picture for up to 45 sec
 ## Server 2.11.1 -- 2026-12-04
 Photo libraries are shared from Settings → Users with the same library picker as movies and music. They stay admin-only by default: "All libraries" does not include them until you tick one. The Who can see and extra Scan buttons are gone from the Photos screen (Scan was already in Settings). Albums, Timeline and Slideshow stay. No schema change. Needs a server update; the Android app is unchanged besides a 2.10.6 version bump.
 
-## Server 2.11.0 -- 2026-12-03
-Photo libraries. Add a "Photos" library and get albums (the folders), a timeline by month, a full-screen viewer and a slideshow on the web, the phone and TV mode, with HEIC photos and short clips. A second copy on another share can be set as a fallback, so each photo shows once. Photo libraries are admin-only until shared with named users. GPS is read but never shown or returned: thumbnails and shared clips carry no metadata, and the original file is admin-only. Schema 17 (backup first); needs Pillow and pillow-heif from pip. Detail in `server/CHANGELOG.md`.
+## Player 2.10.5 (versionCode 57) -- 2026-12-03 11:33 PM MST
+- TV library list labels photo libraries (server 2.11.0) as "Photos". The Photos pages, viewer and slideshow are the server 2.11.0 web UI shown in the app's WebView.
+- Built on 2.10.4, so it includes the Settings hand-off fix. 190 unit tests pass.
 
-## Server 2.10.1 -- 2026-12-03
-A 1080p stream could stop with "Playback error" about six seconds in when the browser asked for surround sound: the cached opening clip is stereo, and the live segments after it were 5.1. The cached clip is now used only for plays with the same audio (first track, stereo, no burned-in subtitles). No schema change.
+## Player 2.10.4 -- 2026-12-03
+"Open MOXMUS Settings" from the player now finds the public MOXMUS Settings app (`org.moxmus.admin`, Settings 1.0.6 and later) and reads its `org.moxmus.admin.deviceid` provider for the password-less hand-off. The private `com.tukuia.movinite.admin` and the older public `org.movinite.admin` still work and are tried in the same order as before, with `org.moxmus.admin` between them. The manifest now has a `<queries>` block for the three Settings packages, the `org.movinite.admin.OPEN` action and their `deviceid` providers, so Android 11 and later let the player see Settings. `versionCode` 56.
 
 ## Settings 1.0.6 -- 2026-12-03
 MOXMUS Settings source is in `settings/`. The public package is `org.moxmus.admin`, `versionCode` 7.

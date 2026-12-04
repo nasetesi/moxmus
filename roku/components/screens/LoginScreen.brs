@@ -124,8 +124,11 @@ end sub
 
 sub showPairCode(disp as String)
     if disp = invalid or disp = "" then disp = "------"
-    if disp.Len() = 6 and disp.Instr("-") = 0
-        disp = disp.Left(3) + "-" + disp.Mid(4)
+    ' Instr is 0-based with -1 for no match, so "= 0" was never true for a code
+    ' without a dash and the group separator was never drawn. Mid() is 0-based
+    ' too: the second group starts at index 3, not 4.
+    if disp.Len() = 6 and disp.Instr("-") < 0
+        disp = disp.Left(3) + "-" + disp.Mid(3)
     end if
     if m.codeLabel <> invalid then m.codeLabel.text = disp
 end sub
