@@ -129,6 +129,7 @@ final class TvLibraries {
             case "movies": return "Movies";
             case "tv": return "TV shows";
             case "music": return "Music";
+            case "photos": return "Photos";   // 2.10.5: photo libraries (server 2.11.0)
             default: return "Videos";
         }
     }
