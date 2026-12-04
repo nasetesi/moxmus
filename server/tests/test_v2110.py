@@ -90,7 +90,7 @@ def tags_of(data):
 
 
 def main():
-    check(version.__version__ == "2.11.1", "version 2.11.1 (%s)" % version.__version__)
+    check(tuple(int(x) for x in version.__version__.split(".")) >= (2, 11, 1), "version 2.11.1 or later (%s)" % version.__version__)
     check(db.SCHEMA_VERSION == 17, "schema 17")
     lib_dir = Path(TMP) / "primary" / "Photos"
     make_photomedia.main(lib_dir)

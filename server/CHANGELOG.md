@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.11.3 -- 2026-12-04
+**A page that is never closed now picks up a server update by itself.** `app/static/app.js`. No schema change (stays 17).
+
+- The TV app (and a browser tab left open) kept running the page code it was loaded with. After the 2.11.2 install a TV still showed the old resume label until the app was force-stopped. The page now compares the version in its own `app.js?v=` stamp with `/api/health` when it comes to the front, gets focus or changes screen (at most once a minute), and reloads when they differ.
+- It does not reload while a film or music is playing, a photo or slideshow is open, a dialog is up or a text field has focus; the next check tries again. It reloads at most once per version in a tab, so a cache that serves the old page again cannot make it loop.
+- Before reloading it waits 3 s and looks again, and it holds off for a few seconds after the Android app's `playInWebPlayer()` or `__msNativeClosed()` calls: the page becomes idle and visible at the very moment the app hands a film back to the in-page player, and a reload then would lose that one call.
+- The fix arrives one update late by nature: a page loaded from 2.11.2 or earlier does not have this check and still needs one restart to get 2.11.3.
+- Tests: new `tests/test_v2113.py` (the check runs under node with a stand-in page).
+
+## 2.11.2 -- 2026-12-04
+**Skipping back many times in a row no longer ends in a 45 second hold; the film page shows the new resume point after the Android player closes; the TV home screen shows the file's running time.** `app/transcode.py`, `app/static/app.js`, `app/static/tv-plex.js`. No schema change (stays 17). These were written as 2.10.1 before 2.11.0 existed and are carried over; the cached-clip audio fix from that work is already in 2.11.0.
+
+- **Rewinding again and again.** Each -10s press that lands before the converted part restarts ffmpeg five segments (or fewer) further back, and the next press replaces that run before it has output. The restart guard (three starts without output within five segments of each other in a minute) took that for a loop and held all restarts for 45 s; seen on 2026-12-04 on a TV as a picture that did not move. A start asked for by a segment request behind the run, at an earlier place than the last start, now begins a new count (`Session.start(seg, seek=True)`). The same segment asked for three times is still a loop.
+- **Film page under the Android player.** The app plays in its own screen on top of the page, and the page kept the resume point from before: after watching to 2:33 and pressing Back, it still offered "Resume from 1:14:54", and pressing it restarted there. The page now remembers that it handed a title to the native player and draws itself again when it comes back to the front (`visibilitychange`, window `focus`, or the app calling `window.__msNativeClosed()`, which player 2.10.7 does). If Resume is pressed before that, it asks the server for the position first.
+- **TV home screen running time.** The hero line used the catalogue's running time (the cinema cut) while the film page shows the length of the file, so an extended edition read "2 hr 24 min" on one and "2h 44m" on the other. The hero now uses the file's length and falls back to the catalogue only when there is none.
+- Tests: new `tests/test_v2112.py`; more checks in `tests/test_v2101.py`.
+
 ## 2.11.1 -- 2026-12-04
 **Photo libraries use the same per-user sharing as movies and music.** The Photos screen keeps Albums, Timeline and Slideshow; the extra Scan and Who can see buttons are gone from that header (Scan was already in Settings → Libraries). There is no separate Who can see control. In Settings → Users, a Photos library appears in the library picker next to the others. "All libraries" still means movies, TV and music (and any of those added later); photo libraries stay admin-only until you tick them. The same picker is used when inviting someone. Grants are stored in `user_libraries` (existing `photo_access` rows are copied over). No schema change (stays 17). The phone, TV and web all use this UI, so they pick it up when this server package is installed.
 

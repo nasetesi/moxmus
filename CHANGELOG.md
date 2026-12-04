@@ -1,6 +1,12 @@
 # Changelog
 
 
+## Server 2.11.3 -- 2026-12-04
+A TV or browser tab that is never closed now picks up a server update by itself: the page reloads when the server's version changes, but not while something is playing, a photo is open, a dialog is up or you are typing. No schema change.
+
+## Server 2.11.2 -- 2026-12-04
+Pressing skip back many times in a row could freeze the picture for up to 45 seconds, because the server took the quick restarts for a fault; it no longer does. On Android, the film page now shows the new resume point after you back out of the player, and the TV home screen shows the same running time as the film page. No schema change.
+
 ## Server 2.11.1 -- 2026-12-04
 Photo libraries are shared from Settings → Users with the same library picker as movies and music. They stay admin-only by default: "All libraries" does not include them until you tick one. The Who can see and extra Scan buttons are gone from the Photos screen (Scan was already in Settings). Albums, Timeline and Slideshow stay. No schema change. Needs a server update; the Android app is unchanged besides a 2.10.6 version bump.
 
