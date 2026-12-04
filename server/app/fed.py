@@ -428,6 +428,8 @@ def create_share_code(admin, body: dict, base_url: str = "", invite_id=None, ema
     for i in ids:
         if not db.row("SELECT id FROM libraries WHERE id=?", (i,)):
             raise HTTPException(400, "Unknown library %s" % i)
+        if db.row("SELECT id FROM libraries WHERE id=? AND kind='photos'", (i,)):
+            raise HTTPException(400, "Photo libraries can't be shared with another server")   # 2.11
     perms = (body.get("perms") or body.get("permission") or "stream").strip().lower()
     if perms not in ("stream", "download", "stream+download"):
         perms = "stream" if perms != "download" else "download"
@@ -817,7 +819,7 @@ def fed_library_items(peer, library_id: int, since: int = 0, offset: int = 0, li
     if not _grant(peer["id"], library_id):
         raise HTTPException(403, "This library is not shared with you")
     lib = db.row("SELECT id, name, kind FROM libraries WHERE id=?", (library_id,))
-    if not lib:
+    if not lib or lib["kind"] == "photos":       # 2.11: photo libraries never leave this server
         raise HTTPException(404, "No such library")
     limit = max(1, min(int(limit or 200), 500))
     offset = max(0, int(offset or 0))
@@ -2518,6 +2520,8 @@ def set_grants(admin, peer_id: int, grants: list):
             raise HTTPException(400, "Bad library")
         if lid <= 0 or not db.row("SELECT id FROM libraries WHERE id=?", (lid,)):
             raise HTTPException(400, "Unknown library %s" % lid)
+        if db.row("SELECT id FROM libraries WHERE id=? AND kind='photos'", (lid,)):
+            raise HTTPException(400, "Photo libraries can't be shared with another server")   # 2.11
         old = cur.get(lid) or {}
         q = str(g.get("max_quality") or old.get("max_quality") or "1080p").lower()
         if q not in QUALITIES:

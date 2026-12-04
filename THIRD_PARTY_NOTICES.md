@@ -42,6 +42,8 @@ The versions below were checked with a clean `pip install -r server/requirements
 | websockets | BSD-3-Clause |
 | python-dotenv | BSD-3-Clause |
 | PyYAML | MIT |
+| Pillow (2.11.0+, photo libraries) | MIT-CMU (HPND) |
+| pillow-heif (2.11.0+, HEIC photos) | BSD-3-Clause; its wheels bundle libheif and libde265 (LGPL-3.0) and x265 (GPL-2.0-or-later), see the package's `LICENSES_bundled.txt` |
 
 ## System packages (installed from Ubuntu's repositories, not bundled)
 

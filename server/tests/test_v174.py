@@ -64,7 +64,7 @@ def main():
           and "${KIND_ICON.music}<span>Music</span>" in js
           and "${KIND_ICON.other}<span>Other videos</span>" in js,
           "Add library type picker includes the outlined icons")
-    check('b.querySelector("span") || b).textContent.trim()' in js,
+    check('b.querySelector("span:last-child") || b).textContent.trim()' in js or 'b.querySelector("span") || b).textContent.trim()' in js,
           "Add library auto-name uses the label, not the SVG")
 
     print("theme CSS")

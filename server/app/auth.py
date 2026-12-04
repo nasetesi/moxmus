@@ -191,6 +191,9 @@ def _load(th):
         u["libs"] = None
     else:
         u["libs"] = frozenset(r["library_id"] for r in db.rows("SELECT library_id FROM user_libraries WHERE user_id=?", (u["id"],)))
+    if u["role"] != "admin":          # 2.11: photo libraries are admin-only unless shared with this account
+        from . import photos
+        u["libs"] = photos.apply_photo_rule(u["id"], False, u["libs"])
     u["sid"] = th[:16]
     return u
 

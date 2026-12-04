@@ -201,9 +201,11 @@ check(wait_up(BASE_B), "server B started")
 section("version, schema and migration 15 -> 16")
 check(tuple(int(x) for x in __version__.split(".")) >= (2, 7, 0), "version is 2.7.0 or later (%s)" % __version__)
 src_db = (ROOT / "app/db.py").read_text()
-check("SCHEMA_VERSION = 16" in src_db and "_backup_db(c, 16)" in src_db, "SCHEMA_VERSION is 16 and migrate snapshots pre-schema16")
+import re as _re
+_sv = int(_re.search(r"SCHEMA_VERSION = (\d+)", src_db).group(1))
+check(_sv >= 16 and "_backup_db(c, 16)" in src_db, "SCHEMA_VERSION is 16 or later (%d) and migrate snapshots pre-schema16" % _sv)
 v = db.row("SELECT value FROM meta WHERE key='schema_version'")
-check(v and v["value"] == "16", "fresh database is schema 16")
+check(v and int(v["value"]) >= 16, "fresh database is schema 16 or later")
 for t in ("password_resets", "peer_streams"):
     check(db.row("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (t,)), "table %s exists" % t)
 src_server = (ROOT / "app/server.py").read_text()

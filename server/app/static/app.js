@@ -236,6 +236,7 @@ const KIND_ICON = {   // 1.7.4: outlined theme icons (24px grid, currentColor)
   movies: `<span class="k-ic">${ico(`<path d="M5.25 10.25h12.5A2 2 0 0 1 19.75 12.25v6.75A2 2 0 0 1 17.75 21H5.25A2 2 0 0 1 3.25 19V12.25A2 2 0 0 1 5.25 10.25Z"/><path d="M3.25 10.25 5.5 3.4h16.5L19.75 10.25"/><path d="M9.7 3.4 7.45 10.25"/><path d="M13.7 3.4 11.45 10.25"/><path d="M17.7 3.4 15.45 10.25"/>`)}</span>`,
   tv: `<span class="k-ic">${ico(`<path d="M5 3.75h14A2.25 2.25 0 0 1 21.25 6v8.25A2.25 2.25 0 0 1 19 16.5H5A2.25 2.25 0 0 1 2.75 14.25V6A2.25 2.25 0 0 1 5 3.75Z"/><path d="M6.15 5.85h11.7A1.1 1.1 0 0 1 18.95 6.95v6.35A1.1 1.1 0 0 1 17.85 14.4H6.15A1.1 1.1 0 0 1 5.05 13.3V6.95A1.1 1.1 0 0 1 6.15 5.85Z"/><path d="M12 16.5v3.15"/><path d="M7.75 20.75h8.5"/>`)}</span>`,
   music: `<span class="k-ic">${ico(`<ellipse cx="8.35" cy="17.35" rx="3.85" ry="2.65" transform="rotate(-20 8.35 17.35)"/><path d="M12.05 16.15V4.55"/><path d="M12.05 4.55c4.35.15 7.15 2.55 6.85 6.55-1.7-2.55-4.35-3.35-6.85-3.15"/>`)}</span>`,
+  photos: `<span class="k-ic">${ico(`<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.75"/><path d="M21 16.5l-5.25-5.25L6.5 19"/>`)}</span>`,   // 2.11.0
   other: `<span class="k-ic">${ico(`<path d="M3.55 8.45h11.15A2 2 0 0 1 16.7 10.45v6.1A2 2 0 0 1 14.7 18.55H3.55A2 2 0 0 1 1.55 16.55v-6.1A2 2 0 0 1 3.55 8.45Z"/><circle cx="19.3" cy="13.5" r="3.35"/><circle cx="19.3" cy="13.5" r="1.5"/><path d="M5.15 5.6h5.7A1.1 1.1 0 0 1 11.95 6.7v1.75H5.15A1.1 1.1 0 0 1 4.05 7.35V6.7A1.1 1.1 0 0 1 5.15 5.6Z"/>`)}</span>`
 };
 
@@ -1163,7 +1164,8 @@ async function route() {
     if (/^add-share/.test(parts[0] || "")) { setActive("settings"); await viewAddShare(v); } else
     switch (parts[0]) {
       case "library": setActive("lib" + parts[1]);
-        if (parts[2] === "collections") await viewCollections(+parts[1]);
+        if ((LIBS.find(l => l.id === +parts[1]) || {}).kind === "photos") await viewPhotos(+parts[1], parts[2] || "", parts.slice(3).join("/"));
+        else if (parts[2] === "collections") await viewCollections(+parts[1]);
         else if (parts[2] === "smart") await viewSmart(+parts[1], parts[3]);
         else if (parts[2] === "playlists") await viewPlaylists(+parts[1]);
         else if (parts[2] === "playlist") await viewPlaylist(+parts[3], +parts[1]);
@@ -1727,6 +1729,224 @@ async function viewHome(live) {
   viewHome._last = html;
   const tok = route._token;
   route._live = { every: 5000, fn: () => viewHome(tok) };
+}
+
+// ---------------------------------------------------------------- photos (2.11.0)
+// A photos library has its own pages: Albums (the folders) and Timeline (by month), a viewer with clips, and a slideshow
+// (keyboard, D-pad on TV). Everything goes through /api/photos/*; no response carries a location.
+const PH = { el: null, items: [], i: 0, play: false, timer: null, secs: 5, more: null, hideT: null };
+const PH_PAGE = 300;
+function phMonthLabel(k) { const p = String(k).split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, 1)).toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "long" }); }
+function phWhen(t) { return t == null ? "No date" : new Date(t * 1000).toLocaleString(undefined, { timeZone: "UTC", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+function phRange(a, b) {
+  if (a == null) return "";
+  const f = (t) => new Date(t * 1000).toLocaleDateString(undefined, { timeZone: "UTC", year: "numeric", month: "short" });
+  return b != null && f(a) !== f(b) ? f(a) + " – " + f(b) : f(a);
+}
+function phTile(it, idx) {
+  return `<button type="button" class="ph-tile${it.kind === "clip" ? " clip" : ""}" data-i="${idx}" tabindex="0" aria-label="${esc((it.kind === "clip" ? "Clip " : "Photo ") + it.title)}">`
+    + `<img loading="lazy" decoding="async" src="${esc(it.thumb)}" alt="" onerror="this.parentNode.classList.add('ph-bad')">`
+    + (it.kind === "clip" ? `<span class="ph-dur">&#9654; ${fmtDur(it.duration)}</span>` : "") + `</button>`;
+}
+function phCount(n, clips) { return nf(n - (clips || 0)) + " photo" + (n - (clips || 0) === 1 ? "" : "s") + (clips ? " · " + nf(clips) + " clip" + (clips === 1 ? "" : "s") : ""); }
+function phHash(id, mode, arg) { return "#/library/" + id + "/" + mode + (arg != null && arg !== "" ? "/" + enc(arg) : ""); }
+
+async function viewPhotos(id, mode, arg) {
+  const v = $("#view");
+  const lib = LIBS.find(l => l.id === id) || { id, name: "Photos", kind: "photos" };
+  mode = mode === "timeline" || mode === "month" ? mode : "albums";
+  arg = arg || "";
+  const tok = route._token;
+  const head = (crumbs, extra) => `<div class="ph-head"><div class="ph-title"><h1>${KIND_ICON.photos} ${esc(lib.name)}</h1>${crumbs || ""}</div>
+    <div class="ph-tools"><div class="seg ph-tabs"><a class="btn small ghost${mode !== "timeline" && mode !== "month" ? " on" : ""}" href="${phHash(id, "albums")}" tabindex="0">Albums</a><a class="btn small ghost${mode === "timeline" || mode === "month" ? " on" : ""}" href="${phHash(id, "timeline")}" tabindex="0">Timeline</a></div>
+    ${extra || ""}${ME.is_admin ? `<button class="btn small ghost" id="ph-access" tabindex="0">Who can see</button><button class="btn small ghost" id="ph-scan" tabindex="0">Scan</button>` : ""}</div></div>`;
+  const bindTools = () => {
+    const a = $("#ph-access"); if (a) a.onclick = () => photoAccessDialog(lib);
+    const s = $("#ph-scan"); if (s) s.onclick = async () => { try { await api("/api/libraries/" + id + "/scan", { method: "POST" }); toast("Scanning " + lib.name); pollActivity(); } catch (e) { toast(e.message, true); } };
+  };
+  const grid = async (qs, slideQs, emptyMsg) => {   // a paged grid of tiles; the slideshow walks slideQs (all of it)
+    const g = $("#ph-grid"); let off = 0, total = 0; PH.list = [];
+    const page = async () => {
+      const d = await api(`/api/photos/${id}/items?${qs}&offset=${off}&limit=${PH_PAGE}`);
+      if (tok !== route._token) return;
+      total = d.total; const start = PH.list.length; PH.list = PH.list.concat(d.items); off += d.items.length;
+      g.insertAdjacentHTML("beforeend", d.items.map((it, k) => phTile(it, start + k)).join(""));
+      const mb = $("#ph-more"); if (mb) mb.hidden = off >= total || !d.items.length;
+      if (!total) g.innerHTML = `<div class="empty small">${esc(emptyMsg)}</div>`;
+    };
+    PH.more = async () => { if (off < total) { await page(); return true; } return false; };
+    await page();
+    const mb = $("#ph-more"); if (mb) mb.onclick = () => page().catch(e => toast(e.message, true));
+    g.onclick = (e) => { const t = e.target.closest(".ph-tile"); if (t) photoOpen(PH.list, +t.dataset.i, false); };
+    const ss = $("#ph-slide"); if (ss) ss.onclick = async () => {
+      try {
+        const all = slideQs === qs && off >= total ? PH.list : (await api(`/api/photos/${id}/items?${slideQs}&limit=1000`)).items;
+        if (!all.length) return toast("Nothing to show here");
+        photoOpen(all, 0, true);
+      } catch (e) { toast(e.message, true); }
+    };
+  };
+  if (mode === "timeline") {
+    const d = await api(`/api/photos/${id}/timeline`);
+    if (tok !== route._token) return;
+    const years = {}; d.months.forEach(m => (years[m.year] = years[m.year] || []).push(m));
+    const ys = Object.keys(years).sort((a, b) => b - a);
+    v.innerHTML = head(`<div class="muted">${nf(d.months.reduce((s, m) => s + m.count, 0))} dated${d.undated ? " · " + nf(d.undated) + " without a date" : ""}</div>`)
+      + (ys.length ? ys.map(y => `<h2 class="ph-year">${y}</h2><div class="ph-albums">${years[y].map(m => `<a class="ph-album" href="${phHash(id, "month", m.month)}" tabindex="0">
+        <span class="ph-cover"${m.cover_thumb ? ` style="background-image:url('${esc(m.cover_thumb)}')"` : ""}></span><b>${esc(phMonthLabel(m.month))}</b><span class="muted">${phCount(m.count, m.clips)}</span></a>`).join("")}</div>`).join("")
+        : `<div class="empty">No dated photos yet.${ME.is_admin ? " Scan the library, or check the folder." : ""}</div>`);
+    bindTools(); return;
+  }
+  if (mode === "month") {
+    v.innerHTML = head(`<nav class="ph-crumbs"><a href="${phHash(id, "timeline")}" tabindex="0">Timeline</a> › <span>${esc(phMonthLabel(arg))}</span></nav>`,
+      `<button class="btn small" id="ph-slide" tabindex="0">&#9654; Slideshow</button>`) + `<div class="ph-grid" id="ph-grid"></div><div class="ph-morew"><button class="btn ghost" id="ph-more" hidden>Show more</button></div>`;
+    bindTools();
+    const qs = "month=" + enc(arg) + "&order=taken";
+    await grid(qs, qs, "Nothing from this month.");
+    return;
+  }
+  // albums: sub-folders first, then what sits directly in this folder
+  const d = await api(`/api/photos/${id}/albums?parent=${enc(arg)}`);
+  if (tok !== route._token) return;
+  const parts = arg ? arg.split("/") : [];
+  const crumbs = `<nav class="ph-crumbs"><a href="${phHash(id, "albums")}" tabindex="0">All albums</a>${parts.map((p, k) => ` › ${k === parts.length - 1 ? `<span>${esc(p)}</span>` : `<a href="${phHash(id, "albums", parts.slice(0, k + 1).join("/"))}" tabindex="0">${esc(p)}</a>`}`).join("")}</nav>`;
+  const any = d.albums.length || d.here;
+  v.innerHTML = head(crumbs, any ? `<button class="btn small" id="ph-slide" tabindex="0">&#9654; Slideshow</button>` : "")
+    + (d.albums.length ? `<div class="ph-albums">${d.albums.map(a => `<a class="ph-album" href="${phHash(id, "albums", a.path)}" tabindex="0">
+      <span class="ph-cover"${a.cover_thumb ? ` style="background-image:url('${esc(a.cover_thumb)}')"` : ""}></span><b>${esc(a.name)}</b><span class="muted">${phCount(a.count, a.clips)}${a.t0 != null ? " · " + esc(phRange(a.t0, a.t1)) : ""}</span></a>`).join("")}</div>` : "")
+    + (d.here ? `${d.albums.length ? `<h2 class="ph-year">In this folder</h2>` : ""}<div class="ph-grid" id="ph-grid"></div><div class="ph-morew"><button class="btn ghost" id="ph-more" hidden>Show more</button></div>` : "")
+    + (!any ? `<div class="empty">No photos here yet.${ME.is_admin ? " Scan the library, or check the folder and its fallback copy." : ""}</div>` : "");
+  bindTools();
+  const slideQs = "album=" + enc(arg) + "&recursive=1&order=taken";
+  if (d.here) await grid("album=" + enc(arg) + "&order=taken", d.albums.length ? slideQs : "album=" + enc(arg) + "&order=taken", "Nothing in this folder.");
+  else { const ss = $("#ph-slide"); if (ss) ss.onclick = async () => { try { const r = await api(`/api/photos/${id}/items?${slideQs}&limit=1000`); if (!r.items.length) return toast("Nothing to show here"); photoOpen(r.items, 0, true); } catch (e) { toast(e.message, true); } }; }
+}
+
+function photoOpen(items, i, play) {
+  photoClose();
+  PH.items = items; PH.i = i; PH.play = !!play;
+  const el = document.createElement("div"); el.id = "phbox"; el.className = "phbox" + (play ? " playing" : "");
+  el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Photo viewer");
+  el.innerHTML = `<div class="ph-stage"></div>
+    <div class="ph-bar"><span class="ph-info"></span><span class="ph-btns">
+      <button type="button" class="ph-b" data-a="prev" aria-label="Previous">&#8249;</button>
+      <button type="button" class="ph-b" data-a="play" aria-label="Slideshow">&#9654;</button>
+      <button type="button" class="ph-b" data-a="next" aria-label="Next">&#8250;</button>
+      <button type="button" class="ph-b" data-a="info" aria-label="Details">i</button>
+      <button type="button" class="ph-b" data-a="close" aria-label="Close">&#10005;</button></span></div>
+    <div class="ph-detail" hidden></div>`;
+  document.body.appendChild(el); PH.el = el;
+  el.querySelector(".ph-btns").onclick = (e) => { const b = e.target.closest(".ph-b"); if (b) photoAct(b.dataset.a); };
+  el.querySelector(".ph-stage").onclick = (e) => { if (e.target.tagName !== "VIDEO") photoAct(e.clientX < window.innerWidth / 3 ? "prev" : e.clientX > window.innerWidth * 2 / 3 ? "next" : "chrome"); };
+  el.addEventListener("mousemove", photoChrome);
+  let tx = null; el.addEventListener("touchstart", (e) => { tx = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener("touchend", (e) => { if (tx == null) return; const dx = e.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 50) photoAct(dx < 0 ? "next" : "prev"); }, { passive: true });
+  window.addEventListener("keydown", photoKey, true);
+  window.addEventListener("hashchange", photoClose);
+  photoShow();
+}
+function photoClose() {
+  if (!PH.el) return false;
+  clearTimeout(PH.timer); clearTimeout(PH.hideT);
+  const vd = PH.el.querySelector("video"); if (vd) { vd.pause(); vd.removeAttribute("src"); vd.load(); }
+  PH.el.remove(); PH.el = null; PH.play = false;
+  window.removeEventListener("keydown", photoKey, true); window.removeEventListener("hashchange", photoClose);
+  const t = $(`#ph-grid .ph-tile[data-i="${PH.i}"]`); if (t && PH.items === PH.list) { try { t.focus({ preventScroll: false }); } catch (e) {} }
+  return true;
+}
+function photoChrome() {
+  if (!PH.el) return;
+  PH.el.classList.remove("idle"); clearTimeout(PH.hideT);
+  PH.hideT = setTimeout(() => PH.el && PH.el.classList.add("idle"), PH.play ? 2500 : 5000);
+}
+function photoSrc(it) { return (window.TV && TV.on) ? it.preview.replace(/\/preview$/, "/tv") : it.preview; }
+function photoShow() {
+  const el = PH.el; if (!el) return;
+  clearTimeout(PH.timer);
+  const it = PH.items[PH.i]; if (!it) return;
+  const st = el.querySelector(".ph-stage");
+  const old = st.querySelector("video"); if (old) { old.pause(); old.removeAttribute("src"); old.load(); }
+  if (it.kind === "clip") {
+    st.innerHTML = `<video class="ph-media" src="${esc(it.clip)}" poster="${esc(photoSrc(it))}" controls playsinline autoplay preload="metadata"></video>`;
+    const vd = st.querySelector("video");
+    vd.onended = () => { if (PH.play) photoStep(1, true); };
+    vd.onerror = () => { if (PH.play) PH.timer = setTimeout(() => photoStep(1, true), 2000); else toast("This clip can't play here", true); };
+  } else {
+    const img = new Image(); img.className = "ph-media"; img.alt = it.title; img.decoding = "async";
+    img.onload = () => { if (PH.el && PH.items[PH.i] === it) { st.innerHTML = ""; st.appendChild(img); photoArm(); } };
+    img.onerror = () => { if (PH.el && PH.items[PH.i] === it) { st.innerHTML = `<div class="ph-miss">${it.heic ? "HEIC photos need pillow-heif on the server." : "This photo isn't available right now."}</div>`; photoArm(); } };
+    img.src = photoSrc(it);
+    const nx = PH.items[PH.i + 1]; if (nx && nx.kind !== "clip") { const p = new Image(); p.src = photoSrc(nx); }
+  }
+  el.classList.toggle("playing", PH.play);
+  el.querySelector('[data-a="play"]').innerHTML = PH.play ? "&#10074;&#10074;" : "&#9654;";
+  el.querySelector('[data-a="play"]').setAttribute("aria-label", PH.play ? "Pause slideshow" : "Slideshow");
+  el.querySelector(".ph-info").textContent = `${phWhen(it.taken_at)} · ${PH.i + 1} of ${PH.items.length}${PH.items === PH.list && PH.more && PH.items.length % PH_PAGE === 0 ? "+" : ""}`;
+  const dt = el.querySelector(".ph-detail"); if (!dt.hidden) photoDetail();
+  photoChrome();
+}
+function photoArm() { clearTimeout(PH.timer); const it = PH.items[PH.i]; if (PH.play && it && it.kind !== "clip") PH.timer = setTimeout(() => photoStep(1, true), PH.secs * 1000); }
+async function photoStep(d, auto) {
+  let n = PH.i + d;
+  if (n >= PH.items.length && PH.items === PH.list && PH.more) { try { await PH.more(); PH.items = PH.list; } catch (e) {} }
+  if (n >= PH.items.length) { if (auto) n = 0; else return; }
+  if (n < 0) return;
+  PH.i = n; photoShow();
+}
+async function photoDetail() {
+  const dt = PH.el.querySelector(".ph-detail"), it = PH.items[PH.i];
+  try {
+    const d = await api("/api/photos/item/" + it.id);
+    if (!PH.el || PH.items[PH.i] !== it) return;
+    const row = (k, val) => val ? `<div><span class="muted">${k}</span> ${esc(val)}</div>` : "";
+    dt.innerHTML = row("Taken", phWhen(d.taken_at)) + row("Album", d.album || "(top folder)") + row("File", d.file) + row("Size", (d.width && d.height ? d.width + " × " + d.height + " · " : "") + fmtSize(d.size))
+      + row("Camera", d.camera) + (d.kind === "clip" ? row("Length", fmtDur(d.duration)) : "")
+      + (ME.is_admin ? row("Location", d.has_location ? "recorded in the file (hidden)" : "none") + `<div><a class="btn small ghost" href="${esc(d.original)}" download>Download original</a></div>` : "");
+  } catch (e) { dt.textContent = e.message; }
+}
+function photoAct(a) {
+  if (!PH.el) return;
+  if (a === "close") return photoClose();
+  if (a === "prev") return photoStep(-1);
+  if (a === "next") return photoStep(1);
+  if (a === "play") { PH.play = !PH.play; photoShow(); if (PH.play) { const vd = PH.el.querySelector("video"); if (vd && vd.paused) vd.play().catch(() => {}); } return; }
+  if (a === "info") { const dt = PH.el.querySelector(".ph-detail"); dt.hidden = !dt.hidden; if (!dt.hidden) photoDetail(); return; }
+  if (a === "chrome") { if (PH.el.classList.contains("idle")) photoChrome(); else PH.el.classList.add("idle"); }
+}
+function photoKey(e) {
+  if (!PH.el) return;
+  const k = e.key, c = e.keyCode;
+  const back = k === "Escape" || k === "BrowserBack" || k === "GoBack" || k === "Backspace" || c === 4 || c === 166;
+  const vd = PH.el.querySelector("video");
+  let used = true;
+  if (back) photoClose();
+  else if (k === "ArrowRight" || k === "MediaTrackNext" || k === "MediaFastForward") photoStep(1);
+  else if (k === "ArrowLeft" || k === "MediaTrackPrevious" || k === "MediaRewind") photoStep(-1);
+  else if (k === " " || k === "MediaPlayPause" || k === "Enter" || k === "Select" || c === 23) {
+    if (vd && !PH.play && (k === " " || k === "MediaPlayPause")) { vd.paused ? vd.play().catch(() => {}) : vd.pause(); } else photoAct("play");
+  }
+  else if (k === "ArrowUp" || k === "ArrowDown" || k === "i") photoAct("info");
+  else used = false;
+  if (used) { e.preventDefault(); e.stopPropagation(); photoChrome(); }
+}
+
+async function photoAccessDialog(lib) {
+  let d; try { d = await api(`/api/photos/${lib.id}/access`); } catch (e) { return toast(e.message, true); }
+  const users = d.users;
+  modal(`<h2>Who can see ${esc(lib.name)}</h2>
+    <p class="muted">Photo libraries are private: only admins see them until you share them here. "All libraries" on a user does not include photos.</p>
+    <div class="ph-acl">${users.map(u => `<label class="ph-acl-u${u.disabled ? " muted" : ""}"><input type="checkbox" data-u="${u.id}"${u.granted ? " checked" : ""}${u.admin ? " disabled" : ""}>
+      <span>${esc(u.username)}</span><span class="muted">${u.admin ? "admin, always" : esc(u.role)}${u.disabled ? " · disabled" : ""}</span></label>`).join("")}</div>
+    <div class="err" id="pa-err"></div>
+    <div class="modal-actions"><button class="btn ghost" id="pa-cancel">Cancel</button><button class="btn" id="pa-save">Save</button></div>`, () => {
+    $("#pa-cancel").onclick = closeModal;
+    $("#pa-save").onclick = async () => {
+      const ids = $$(".ph-acl input[data-u]").filter(x => x.checked && !x.disabled).map(x => +x.dataset.u);
+      try { const r = await api(`/api/photos/${lib.id}/access`, { method: "PUT", body: { user_ids: ids } }); closeModal();
+        const n = r.users.filter(u => u.granted && !u.admin).length; toast(n ? `Shared with ${n} user${n === 1 ? "" : "s"}` : "Only admins can see it now"); }
+      catch (e) { $("#pa-err").textContent = e.message; }
+    };
+  });
 }
 
 async function viewLibrary(id, sub, collId) {
@@ -3955,14 +4175,16 @@ function addLibraryDialog() {
   let stype = "local";
   modal(`<h2>Add library</h2><div class="form">
     <label>Name</label><input type="text" id="al-name" placeholder="Movies">
-    <label>Type</label><div class="seg" id="al-kind"><button data-k="movies" class="on">${KIND_ICON.movies}<span>Movies</span></button><button data-k="tv">${KIND_ICON.tv}<span>TV shows</span></button><button data-k="music">${KIND_ICON.music}<span>Music</span></button><button data-k="other">${KIND_ICON.other}<span>Other videos</span></button></div>
+    <label>Type</label><div class="seg" id="al-kind"><button data-k="movies" class="on">${KIND_ICON.movies}<span>Movies</span></button><button data-k="tv">${KIND_ICON.tv}<span>TV shows</span></button><button data-k="music">${KIND_ICON.music}<span>Music</span></button><button data-k="other">${KIND_ICON.other}<span>Other videos</span></button><button data-k="photos">${KIND_ICON.photos}<span>Photos</span></button></div>
     <label>Source</label><div class="seg" id="al-src"><button data-s="local" class="on">Folder on this server</button><button data-s="smb">SMB / Windows share</button><button data-s="nfs">NFS share</button></div>
     <div class="full" id="al-srcform"></div>
+    <label class="al-fb" hidden>Fallback copy</label><div class="al-fb" hidden><input type="text" id="al-fb" placeholder="/media/photos-copy (optional)">
+      <div class="help">A second copy of the same photos (e.g. another NAS), read only when a file is missing from the main folder. Each photo shows once. Photo libraries start admin-only; use <b>Who can see</b> to share them.</div></div>
     <label>Automatic scan</label><select id="al-int">${intervalOpts(6)}</select>
   </div><div class="err" id="al-err"></div>
   <div class="modal-actions"><button class="btn ghost" id="al-cancel">Cancel</button><button class="btn" id="al-save">Add library</button></div>`, (box) => {
     let kind = "movies";
-    $$("#al-kind button").forEach(b => b.onclick = () => { kind = b.dataset.k; $$("#al-kind button").forEach(x => x.classList.toggle("on", x === b)); if (!$("#al-name").value || $("#al-name").dataset.auto) { $("#al-name").value = (b.querySelector("span") || b).textContent.trim(); $("#al-name").dataset.auto = "1"; } });
+    $$("#al-kind button").forEach(b => b.onclick = () => { kind = b.dataset.k; $$("#al-kind button").forEach(x => x.classList.toggle("on", x === b)); $$(".al-fb").forEach(x => x.hidden = kind !== "photos"); if (!$("#al-name").value || $("#al-name").dataset.auto) { $("#al-name").value = (b.querySelector("span:last-child") || b).textContent.trim(); $("#al-name").dataset.auto = "1"; } });
     $("#al-name").oninput = () => delete $("#al-name").dataset.auto;
     const browseBtn = `<button class="btn ghost fp-open" type="button" id="al-browse"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg><span>Browse</span></button>`;
     // 1.5.3: "Existing connection" -- reuse a share that is already set up (its login stays on the server)
@@ -4056,7 +4278,7 @@ function addLibraryDialog() {
       else { src.remote = $("#al-remote").value; src.subpath = $("#al-sub").value; src.options = $("#al-ver").value;
         if (stype === "smb") { src.username = $("#al-user").value; src.password = $("#al-pass").value; src.domain = $("#al-dom").value; } }
       const btn = $("#al-save"); btn.disabled = true; btn.textContent = stype === "local" ? "Adding..." : "Mounting...";
-      let r; try { r = await api("/api/libraries", { method: "POST", body: { name: $("#al-name").value, kind, source: src, scan_interval_h: +$("#al-int").value } });
+      let r; try { r = await api("/api/libraries", { method: "POST", body: Object.assign({ name: $("#al-name").value, kind, source: src, scan_interval_h: +$("#al-int").value }, kind === "photos" && $("#al-fb").value.trim() ? { fallback_path: $("#al-fb").value.trim() } : {}) });
         closeModal(); toast("Library added -- scanning now"); await refreshLibs(); pollActivity(); location.hash = "#/library/" + (r && r.id ? r.id : ""); route(); }
       catch (e) { $("#al-err").textContent = e.message; btn.disabled = false; btn.textContent = "Add library"; }
     };
@@ -4070,7 +4292,8 @@ function editLibraryDialog(l) {
     <label>Automatic scan</label><select id="el-int">${intervalOpts(l.scan_interval_h)}</select>
     <label>${sh ? "Sub-folder" : "Folder"}</label><div><div class="fp-field"><input type="text" id="el-path" value="${esc(sh ? sub0 : l.path)}" placeholder="${sh ? "(the whole share)" : "/mnt/media/movies"}">
       <button class="btn ghost fp-open" type="button" id="el-browse"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg><span>Browse</span></button></div>
-      <div class="help">${sh ? "On " + esc(sh.remote) + " (the share stays mounted as it is). " : ""}Changing the folder starts a full rescan.</div></div></div><div class="err" id="el-err"></div>
+      <div class="help">${sh ? "On " + esc(sh.remote) + " (the share stays mounted as it is). " : ""}Changing the folder starts a full rescan.</div></div>
+    ${l.kind === "photos" ? `<label>Fallback copy</label><div><input type="text" id="el-fb" value="${esc(l.fallback_path || "")}" placeholder="(none)"><div class="help">Read only when a photo is missing from the main folder. Leave empty for none.</div></div>` : ""}</div><div class="err" id="el-err"></div>
     <div class="modal-actions"><button class="btn ghost" id="el-cancel">Cancel</button><button class="btn" id="el-save">Save</button></div>`);
   $("#el-browse").onclick = () => folderPicker({ title: "Choose the library folder", start: $("#el-path").value.trim(),
     load: (path) => api("/api/libraries/" + l.id + "/browse?path=" + enc(path || "")),
@@ -4080,6 +4303,7 @@ function editLibraryDialog(l) {
     const body = { name: $("#el-name").value, scan_interval_h: +$("#el-int").value };
     const pv = $("#el-path").value.trim();
     if (sh) { if (pv !== sub0) body.subpath = pv; } else if (pv && pv !== l.path) body.path = pv;
+    if (l.kind === "photos" && $("#el-fb") && $("#el-fb").value.trim() !== (l.fallback_path || "")) body.fallback_path = $("#el-fb").value.trim();
     try { await api("/api/libraries/" + l.id, { method: "PUT", body }); closeModal(); if (body.subpath !== undefined || body.path) { toast("Folder changed -- rescanning"); pollActivity(); } await refreshLibs(); route(); } catch (e) { $("#el-err").textContent = e.message; } };
 }
 
@@ -7075,6 +7299,7 @@ const TV = {
     return true;
   },
   back() {
+    if (PH.el) { photoClose(); return true; }   // 2.11.0: the photo viewer / slideshow
     if (!this.on) return false;
     const d = document;
     const player = d.getElementById("player");
