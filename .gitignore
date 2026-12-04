@@ -30,3 +30,9 @@ __pycache__/
 # Roku channel tooling
 roku/node_modules/
 roku/out/
+
+settings/build/
+settings/app/build/
+settings/.gradle/
+settings/local.properties
+settings/keystore/
