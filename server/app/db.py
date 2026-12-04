@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from . import config
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 SCHEMA = """
 -- 1.4: categories
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS shares (
 CREATE TABLE IF NOT EXISTS libraries (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    kind TEXT NOT NULL,            -- movies | tv | music | other
+    kind TEXT NOT NULL,            -- movies | tv | music | other | photos (2.11)
     path TEXT NOT NULL,
     share_id INTEGER REFERENCES shares(id) ON DELETE SET NULL,
     scan_interval_h INTEGER NOT NULL DEFAULT 6,
@@ -77,8 +77,8 @@ CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY,
     library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     path TEXT NOT NULL UNIQUE,
-    media_type TEXT NOT NULL,      -- video | audio
-    kind TEXT NOT NULL,            -- movie | episode | track | video
+    media_type TEXT NOT NULL,      -- video | audio | image (2.11)
+    kind TEXT NOT NULL,            -- movie | episode | track | video | photo | clip (2.11)
     title TEXT NOT NULL,
     sort_title TEXT,
     year INTEGER,
@@ -414,6 +414,29 @@ CREATE TABLE IF NOT EXISTS intro_cache (
 );
 CREATE INDEX IF NOT EXISTS intro_cache_status ON intro_cache(status, checked_at);
 CREATE TRIGGER IF NOT EXISTS items_drop_intro AFTER DELETE ON items BEGIN DELETE FROM intro_cache WHERE item_id=old.id; END;
+
+-- 2.11: photo libraries (schema 17). GPS stays in this table only: no API sends it to anyone (see PHOTOS-PLAN.md).
+CREATE TABLE IF NOT EXISTS photo_meta (
+    item_id INTEGER PRIMARY KEY,
+    taken_at INTEGER,              -- unix time; EXIF DateTimeOriginal, clip creation_time, or file mtime
+    taken_src TEXT,                -- exif | video | mtime
+    album TEXT,                    -- folder relative to the library root ('' = the root)
+    make TEXT, model TEXT,
+    orientation INTEGER,           -- EXIF orientation 1-8 (thumbnails are already turned upright)
+    lat REAL, lon REAL,            -- hidden: never returned by any API
+    is_heic INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS photo_meta_taken ON photo_meta(taken_at);
+CREATE INDEX IF NOT EXISTS photo_meta_album ON photo_meta(album);
+CREATE TRIGGER IF NOT EXISTS items_drop_photo AFTER DELETE ON items BEGIN DELETE FROM photo_meta WHERE item_id=old.id; END;
+-- 2.11: photo libraries are admin-only; a non-admin sees one only with a row here (all_libraries does not cover them)
+CREATE TABLE IF NOT EXISTS photo_access (
+    user_id INTEGER NOT NULL,
+    library_id INTEGER NOT NULL,
+    PRIMARY KEY (user_id, library_id)
+);
+CREATE TRIGGER IF NOT EXISTS libraries_drop_photo_access AFTER DELETE ON libraries BEGIN DELETE FROM photo_access WHERE library_id=old.id; END;
+CREATE TRIGGER IF NOT EXISTS users_drop_photo_access AFTER DELETE ON users BEGIN DELETE FROM photo_access WHERE user_id=old.id; END;
 """
 
 _local = threading.local()
@@ -530,6 +553,8 @@ ADDED_COLUMNS = [
     ("peers", "expose_names", "INTEGER NOT NULL DEFAULT 1"),
     ("peers", "ticket_epoch", "INTEGER NOT NULL DEFAULT 0"),
     ("peer_grants", "max_streams_per_user", "INTEGER DEFAULT 1"),
+    # 2.11 (schema 17): photo libraries
+    ("libraries", "fallback_path", "TEXT"),          # a second copy of the same tree (another NAS), read when the main one is offline
 ]
 
 
@@ -561,6 +586,8 @@ def migrate():
             _backup_db(c, 15)             # 2.5: snapshot before shared-title watch progress (idempotent)
         if old_pre and int(old_pre[0]) < 16:
             _backup_db(c, 16)             # 2.7: snapshot before password reset / sharing-by-code (idempotent)
+        if old_pre and int(old_pre[0]) < 17:
+            _backup_db(c, 17)             # 2.11: snapshot before photo libraries (idempotent)
         c.executescript(SCHEMA)
         for table, col, typ in ADDED_COLUMNS:
             have = {r[1] for r in c.execute("PRAGMA table_info(%s)" % table)}
@@ -585,6 +612,11 @@ def migrate():
                   "(status IS NULL OR status='')")
         _upgrade_10(c)                  # 1.9: idempotent (roles from is_admin, hash old session tokens)
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL")
+        # 2.11.1: photo shares use the same user_libraries rows as movies and music (idempotent)
+        try:
+            c.execute("INSERT OR IGNORE INTO user_libraries(user_id, library_id) SELECT user_id, library_id FROM photo_access")
+        except Exception:
+            pass
         c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         c.commit()
     finally:

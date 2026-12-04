@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.11.1 -- 2026-12-04
+**Photo libraries use the same per-user sharing as movies and music.** The Photos screen keeps Albums, Timeline and Slideshow; the extra Scan and Who can see buttons are gone from that header (Scan was already in Settings → Libraries). There is no separate Who can see control. In Settings → Users, a Photos library appears in the library picker next to the others. "All libraries" still means movies, TV and music (and any of those added later); photo libraries stay admin-only until you tick them. The same picker is used when inviting someone. Grants are stored in `user_libraries` (existing `photo_access` rows are copied over). No schema change (stays 17). The phone, TV and web all use this UI, so they pick it up when this server package is installed.
+
+
+## 2.11.0 -- 2026-12-03
+**Photo libraries: albums, a timeline, a viewer and a slideshow, with HEIC, short clips, a fallback copy, per-user sharing and hidden locations.** New `app/photos.py`; `app/db.py`, `app/scanner.py`, `app/auth.py`, `app/server.py`, `app/fed.py`, `app/static/app.js`, `app/static/style.css`. **Schema 17** (a backup of the database is taken first). New Python requirements: Pillow and pillow-heif (pip wheels; no system packages). The version rolls from 2.10.1 to 2.11.0 because this is a new library type, not a fix.
+
+- **New library type "Photos".** Stills (`.jpg .jpeg .png .webp .gif .bmp .tif .tiff .heic .heif`) and video clips in the same folders. Sidecars (`.aae`), `Thumbs.db`, archives and documents are skipped. Albums are the folders; the timeline uses the EXIF date taken, then a clip's QuickTime / `creation_time` tag, then the file time, kept as the camera's wall clock. Photo facts live in the new `photo_meta` table.
+- **Fallback copy.** A photo library can have a `fallback_path` (Add / Edit library): the same photos on another share. Only the main folder is scanned; when a file can't be read there, the same relative path in the fallback folder is used. Each photo shows once.
+- **Images.** Thumbnails (480 px), previews (2048 px) and TV images (1920 px) are made on first view, turned upright from the EXIF orientation, saved as JPEG with no EXIF, and cached under `data/thumbs/photos`. At most three renders run at a time. HEIC is decoded with pillow-heif; without it a HEIC photo answers 415 and shows a placeholder. `install.sh` / `update.sh` warn when Pillow or pillow-heif won't import.
+- **Clips.** Admins get the original file when a browser can play it. Everyone else gets an MP4 with all metadata removed: H.264 / HEVC copied as is, anything else converted to H.264 (at most 720p). Cached, oldest dropped first above 5 GB. Range requests work.
+- **Who can see.** Photo libraries are admin-only until an admin shares them with named users (new `photo_access` table, `GET|PUT /api/photos/{id}/access`, "Who can see" on the Photos page). "All libraries" on a user does not include photos.
+- **Locations stay hidden.** GPS is read from EXIF / clip tags and stored only in the server database. No API answer contains coordinates; admins get only `has_location`. Thumbnails, previews and non-admin clips carry no metadata. The original file (with its EXIF) is admin-only. Photo libraries can't be shared with another server.
+- **Kept apart.** Photo items are not in search, Home rows or Continue watching, and the generic item / file / stream calls answer 404 for them; everything goes through `/api/photos/*`.
+- **Web (and the phone app, which uses it).** Albums with covers, counts and dates; Timeline by year and month; a full-screen viewer (arrows, swipe, keyboard, clip playback, details); a slideshow (5 s per photo, clips play through; Enter / Space pause; Esc / Back close); the 1920 px image and the D-pad in TV mode.
+- **Add library:** choosing a type fills in the name again (it was left empty since the type buttons got icons).
+- Tests: new `tests/test_v2110.py` (live server on a synthetic library) and `tests/test_v2110_web.py` (headless Chrome; skipped without Playwright). `test_v270.py` / `test_v271.py` now accept schema 16 or later.
+
+## 2.10.1 -- 2026-12-03
+**A 1080p stream for a surround-capable browser could stop with "Playback error" about six seconds in.** `app/preload.py`. No schema change (stays 16).
+
+- The server keeps a cached opening clip (three segments, 1080p) for resume points and new titles, built with the first audio track in stereo. `apply_to_session()` gave it to any 1080p play. A play that asked for surround then got three stereo segments followed by live 5.1 ones, and Chrome stopped at the join with `PIPELINE_ERROR_DECODE` (audio). Found by QA on 2.10.0 on a 4K title with AAC 5.1; the fault is older than 2.10.0 and only shows when a cached clip exists for the exact resume point.
+- The cached clip is now used only when the play has the same audio as the cache: first audio track, stereo output, no burned-in subtitles. Other plays start from live segments as they did when no clip was cached.
+- Tests: new `tests/test_v2101.py`.
+
 ## 2.10.0 -- 2026-12-03
 **A film that had been playing for a while could fail with "HTTP 500" after a skip back; Direct Play starts again in Chrome over https; on the TV film page, Down from "Another way to watch" now lands on Play.** `app/transcode.py`, `app/server.py` (service worker), `app/static/app.js`, `app/static/style.css`. No schema change (stays 16). The version rolls from 2.9.10 to 2.10.0 because the third number stops at .10.
 

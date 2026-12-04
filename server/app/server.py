@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import photos  # noqa: E402  (2.11)
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
@@ -471,11 +472,20 @@ def list_users(u=Depends(auth.require_admin)):
     out = []
     for x in db.rows("SELECT id, username, is_admin, role, email, all_libraries, disabled_at, invited_by, created_at FROM users ORDER BY username"):
         role = auth.norm_role(x.get("role"), x.get("is_admin"))
-        libs = None if (role == "admin" or x.get("all_libraries")) else sorted(libmap.get(x["id"], []))
+        all_libs = role == "admin" or bool(x.get("all_libraries"))
+        explicit = sorted(libmap.get(x["id"], []))
+        if role == "admin":
+            libs = None
+        elif all_libs:
+            photo = {r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind='photos'")}
+            libs = [i for i in explicit if i in photo]
+        else:
+            libs = explicit
         sess = db.row("SELECT COUNT(*) n, MAX(last_seen) seen FROM sessions WHERE user_id=? AND expires_at>?", (x["id"], now))
         g = db.row("SELECT email, status FROM gmail_accounts WHERE user_id=?", (x["id"],))
         out.append({"id": x["id"], "username": x["username"], "is_admin": role == "admin", "role": role,
-                    "role_label": auth.ROLE_LABEL[role], "email": x.get("email"), "libraries": libs,
+                    "role_label": auth.ROLE_LABEL[role], "email": x.get("email"),
+                    "all_libraries": all_libs, "libraries": libs,
                     "library_names": None if libs is None else [names.get(i, "?") for i in libs],
                     "disabled": bool(x.get("disabled_at")), "created_at": x["created_at"], "devices": sess["n"],
                     "last_seen": sess["seen"], "gmail": g})
@@ -483,15 +493,25 @@ def list_users(u=Depends(auth.require_admin)):
 
 
 def _parse_libs(body):
-    if body.get("all_libraries", True) in (True, 1, "1", "true", None) and not body.get("libraries"):
-        return None
-    if body.get("all_libraries") in (True, 1, "1", "true"):
-        return None
+    """Return (all_libraries, library_ids).
+
+    all_libraries means every non-photo library (including ones added later).
+    Photo libraries are never implied by that flag; they must be listed in
+    library_ids. Callers always persist those photo ids in user_libraries.
+    """
     ok = {r["id"] for r in db.rows("SELECT id FROM libraries")}
-    libs = sorted({int(x) for x in (body.get("libraries") or []) if str(x).isdigit() and int(x) in ok})
-    if not libs:
+    photo = {r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind='photos'")}
+    requested = sorted({int(x) for x in (body.get("libraries") or [])
+                        if str(x).lstrip("-").isdigit() and int(x) in ok})
+    if "all_libraries" not in body:
+        all_flag = not body.get("libraries")
+    else:
+        all_flag = body.get("all_libraries") in (True, 1, "1", "true")
+    if all_flag:
+        return True, [i for i in requested if i in photo]
+    if not requested:
         raise HTTPException(400, "Pick at least one library, or choose All libraries")
-    return libs
+    return False, requested
 
 
 @app.post("/api/users")
@@ -506,8 +526,11 @@ def add_user(body: dict = Body(...), u=Depends(auth.require_admin)):
         raise HTTPException(400, "Enter a valid email address")
     if email and db.row("SELECT id FROM users WHERE email=?", (email,)):
         raise HTTPException(409, "Someone already has that email")
-    libs = None if role == "admin" else _parse_libs(body)
-    uid = auth.create_user(username, password, role=role, email=email, all_libraries=libs is None, libraries=libs,
+    if role == "admin":
+        all_flag, libs = True, []
+    else:
+        all_flag, libs = _parse_libs(body)
+    uid = auth.create_user(username, password, role=role, email=email, all_libraries=all_flag, libraries=libs,
                            invited_by=u["id"], must_change=True)       # 2.7: the first sign-in must choose a new password
     useractivity.record("user_created", user=u, detail={"username": username, "role": role})
     return {"id": uid}
@@ -543,8 +566,8 @@ def edit_user(uid: int, body: dict = Body(...), u=Depends(auth.require_admin)):
             c.execute("UPDATE users SET all_libraries=1 WHERE id=?", (uid,))
             c.execute("DELETE FROM user_libraries WHERE user_id=?", (uid,))
         elif "libraries" in body or "all_libraries" in body:
-            libs = _parse_libs(body)
-            c.execute("UPDATE users SET all_libraries=? WHERE id=?", (1 if libs is None else 0, uid))
+            all_flag, libs = _parse_libs(body)
+            c.execute("UPDATE users SET all_libraries=? WHERE id=?", (1 if all_flag else 0, uid))
             c.execute("DELETE FROM user_libraries WHERE user_id=?", (uid,))
             if libs:
                 c.executemany("INSERT INTO user_libraries(user_id, library_id) VALUES(?,?)", [(uid, l) for l in libs])
@@ -680,12 +703,16 @@ def list_invites(u=Depends(auth.require_admin)):
 SHARE_KEYS = ("max_quality", "max_streams", "max_streams_per_user", "max_mbps", "allow_transcode", "perms")
 
 
-def _invite_share_body(body, libs):
+def _invite_share_body(body, all_flag, libs):
     """The share-code options of a combined / server-only invite."""
     sb = {k: body[k] for k in SHARE_KEYS if k in body}
     share_libs = body.get("share_libraries")
     if share_libs is None:
-        share_libs = libs if libs is not None else [r["id"] for r in db.rows("SELECT id FROM libraries")]
+        if all_flag:
+            # implicit "all" never includes photo libraries
+            share_libs = [r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind<>'photos'")] + list(libs or [])
+        else:
+            share_libs = list(libs or [])
     sb["libraries"] = share_libs
     return sb
 
@@ -693,17 +720,24 @@ def _invite_share_body(body, libs):
 @app.post("/api/invites")
 def create_invite(request: Request, body: dict = Body(...), u=Depends(auth.require_admin)):
     kind = body.get("kind") if body.get("kind") in invites.KINDS else "account"
-    libs = None if body.get("all_libraries", True) in (True, 1, "1", "true") else (body.get("libraries") or [])
+    try:
+        all_flag, libs = _parse_libs(body)
+    except HTTPException:
+        if kind == "server" and not body.get("libraries"):
+            all_flag, libs = True, []
+        else:
+            raise
     days = int(body.get("days") or 7)
     base = _base_url(request)
     try:
-        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "", days, kind)
+        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "", days, kind,
+                                  all_libraries=all_flag)
     except invites.InviteError as e:
         _inv_err(e)
     share = None
     if kind in ("both", "server"):
         try:
-            share = invites.attach_share(u, iid, (body.get("email") or "").strip(), base, _invite_share_body(body, libs),
+            share = invites.attach_share(u, iid, (body.get("email") or "").strip(), base, _invite_share_body(body, all_flag, libs),
                                          days if days in invites.EXPIRY_CHOICES else 7)
         except HTTPException:
             invites.revoke(u, iid)
@@ -1113,7 +1147,7 @@ def _refuse_if_share_stuck(it):
 # ---------------------------------------------------------------------------
 # libraries + shares
 # ---------------------------------------------------------------------------
-LIB_KINDS = ("movies", "tv", "music", "other")
+LIB_KINDS = ("movies", "tv", "music", "other", "photos")
 
 
 def _snap(d):
@@ -1173,7 +1207,8 @@ def _lib_out(lib):
 
 @app.get("/api/libraries")
 def list_libraries(u=Depends(auth.require_user)):
-    out = [_lib_out(l) for l in db.rows("SELECT * FROM libraries " + liborder.ORDER_SQL)]
+    out = [_lib_out(l) for l in db.rows("SELECT * FROM libraries " + liborder.ORDER_SQL)
+           if l["kind"] != "photos" or auth.can_see_library(u, l["id"])]      # 2.11: photo libraries are admin-only by default
     out.extend(fed.list_remote_libraries(user=u))
     fed.health_refresh()          # 2.7.1: a cheap background check of the servers that share with this one (never blocks)
     return out
@@ -1290,11 +1325,15 @@ def add_library(body: dict = Body(...), u=Depends(auth.require_admin)):
             raise HTTPException(400, "Sub-folder %s does not exist on %s" % (sub, remote))
     else:
         raise HTTPException(400, "Unknown source type")
+    fallback = _fallback_path(kind, body.get("fallback_path"), path) if body.get("fallback_path") else None
     with db.tx() as c:
-        cur = c.execute("INSERT INTO libraries(name,kind,path,share_id,scan_interval_h,created_at) VALUES(?,?,?,?,?,?)",
-                        (name, kind, path, share_id, interval, now))
+        cur = c.execute("INSERT INTO libraries(name,kind,path,share_id,scan_interval_h,created_at,fallback_path) VALUES(?,?,?,?,?,?,?)",
+                        (name, kind, path, share_id, interval, now, fallback))
         lib_id = cur.lastrowid
         liborder.assign_missing(c)      # 1.6: placed by type (Movies, TV, Other videos, Music), custom order kept
+    if kind == "photos":
+        photos.forget_kinds()
+        auth.invalidate_cache()         # 2.11: every non-admin loses sight of the new photo library at once
     scanner.request_scan(lib_id)
     useractivity.record("library_added", user=u, item={"library_id": lib_id, "title": name}, detail={"kind": kind})
     return _lib_out(db.row("SELECT * FROM libraries WHERE id=?", (lib_id,)))
@@ -1332,6 +1371,10 @@ def edit_library(lib_id: int, body: dict = Body(...), u=Depends(auth.require_adm
         new_path = cand
     if new_path and os.path.normpath(new_path) == os.path.normpath(lib["path"]):
         new_path = None
+    if lib["kind"] == "photos" and "fallback_path" in body:      # 2.11: a second copy (another NAS), read when the main one is offline
+        fb = _fallback_path("photos", body.get("fallback_path"), new_path or lib["path"]) if body.get("fallback_path") else None
+        with db.tx() as c:
+            c.execute("UPDATE libraries SET fallback_path=? WHERE id=?", (fb, lib_id))
     with db.tx() as c:
         c.execute("UPDATE libraries SET name=?, scan_interval_h=?, art_write=?, art_fanart=?, art_nfo=?, art_overwrite=?, "
                   "art_thumbs=? WHERE id=?", (name, interval, art["art_write"], art["art_fanart"], art["art_nfo"],
@@ -1400,6 +1443,9 @@ def delete_library(lib_id: int, u=Depends(auth.require_admin)):
         c.execute("DELETE FROM libraries WHERE id=?", (lib_id,))
     scanner.status.pop(lib_id, None)
     scanner.logs.pop(lib_id, None)
+    if lib["kind"] == "photos":
+        photos.forget_kinds()
+        auth.invalidate_cache()
     useractivity.record("library_removed", user=u, item={"title": lib["name"]}, detail={"kind": lib["kind"], "library_id": lib_id})
     if lib["share_id"]:
         others = db.row("SELECT COUNT(*) n FROM libraries WHERE share_id=?", (lib["share_id"],))["n"]
@@ -2517,7 +2563,7 @@ def _get_item(item_id):
             raise HTTPException(404, "No such item")
         return it
     it = db.row("SELECT * FROM items WHERE id=?", (item_id,))
-    if not it:
+    if not it or it["library_id"] in photos.photo_library_ids():     # 2.11: photos only through /api/photos/*
         raise HTTPException(404, "No such item")
     return it
 
@@ -4269,3 +4315,148 @@ async def not_found(request: Request, exc):
         detail = getattr(exc, "detail", "Not found")
         return JSONResponse({"detail": detail}, status_code=404)
     return _index_response()
+
+
+# ---------------------------------------------------------------------------
+# 2.11: photo libraries (see photos.py and PHOTOS-PLAN.md)
+# ---------------------------------------------------------------------------
+def _fallback_path(kind, raw, main_path):
+    if kind != "photos":
+        raise HTTPException(400, "A fallback folder is only used by photo libraries")
+    cand = os.path.realpath(str(raw).strip())
+    if not os.path.isdir(cand):
+        raise HTTPException(400, "Fallback folder not found on the server: %s" % raw)
+    if not os.access(cand, os.R_OK | os.X_OK):
+        raise HTTPException(400, "The media-server service user cannot read %s" % cand)
+    if os.path.normpath(cand) == os.path.normpath(os.path.realpath(main_path)):
+        raise HTTPException(400, "The fallback folder is the library folder itself")
+    return cand
+
+
+def _photo_lib(lib_id, u):
+    lib = db.row("SELECT * FROM libraries WHERE id=? AND kind='photos'", (lib_id,))
+    if not lib or not auth.can_see_library(u, lib_id):
+        raise HTTPException(404, "No such photo library")
+    return lib
+
+
+def _photo_item(item_id, u):
+    it = db.row("SELECT * FROM items WHERE id=?", (item_id,))
+    if not it or it["library_id"] not in photos.photo_library_ids() or not auth.can_see_library(u, it["library_id"]):
+        raise HTTPException(404, "No such photo")
+    return it, db.row("SELECT * FROM libraries WHERE id=?", (it["library_id"],))
+
+
+_PHOTO_CACHE = {"Cache-Control": "private, max-age=2592000"}
+
+
+@app.get("/api/photos/capabilities")
+def photo_capabilities(u=Depends(auth.require_admin)):
+    return photos.capabilities()
+
+
+@app.get("/api/photos/{lib_id}/albums")
+def photo_albums(lib_id: int, parent: str = "", u=Depends(auth.require_user)):
+    lib = _photo_lib(lib_id, u)
+    out = photos.albums(lib_id, parent)
+    out["library"] = {"id": lib["id"], "name": lib["name"]}
+    return out
+
+
+@app.get("/api/photos/{lib_id}/timeline")
+def photo_timeline(lib_id: int, u=Depends(auth.require_user)):
+    lib = _photo_lib(lib_id, u)
+    out = photos.timeline(lib_id)
+    out["library"] = {"id": lib["id"], "name": lib["name"]}
+    return out
+
+
+@app.get("/api/photos/{lib_id}/items")
+def photo_items(lib_id: int, album: str = None, recursive: int = 0, month: str = "", year: int = 0, order: str = "taken",
+                offset: int = 0, limit: int = 200, kind: str = "", u=Depends(auth.require_user)):
+    _photo_lib(lib_id, u)
+    out = photos.list_items(lib_id, album=None if album is None else album.strip("/"), month=month or None, year=year or None,
+                            recursive=bool(recursive), order=order, offset=offset, limit=limit, admin=bool(u["is_admin"]))
+    if kind in ("photo", "clip"):
+        out["items"] = [i for i in out["items"] if i["kind"] == kind]
+    return out
+
+
+@app.get("/api/photos/{lib_id}/access")
+def photo_access_get(lib_id: int, u=Depends(auth.require_admin)):
+    _photo_lib(lib_id, u)
+    return {"users": photos.access_list(lib_id)}
+
+
+@app.put("/api/photos/{lib_id}/access")
+def photo_access_put(lib_id: int, body: dict = Body(...), u=Depends(auth.require_admin)):
+    lib = _photo_lib(lib_id, u)
+    keep = photos.set_access(lib_id, body.get("user_ids") or [])
+    auth.invalidate_cache()
+    useractivity.record("photo_access_changed", user=u, item={"library_id": lib_id, "title": lib["name"]}, detail={"users": len(keep)})
+    return {"users": photos.access_list(lib_id)}
+
+
+@app.get("/api/photos/item/{item_id}")
+def photo_detail(item_id: int, u=Depends(auth.require_user)):
+    it, lib = _photo_item(item_id, u)
+    return photos.detail(it, admin=bool(u["is_admin"]))
+
+
+def _photo_image(item_id, u, size):
+    it, lib = _photo_item(item_id, u)
+    p = photos.image(it, lib, size)
+    if not p:
+        if it["kind"] == "photo" and Path(it["path"]).suffix.lower() in photos.HEIC_EXT and not photos.heic_supported():
+            raise HTTPException(415, "HEIC photos need pillow-heif on the server")
+        raise HTTPException(404, "Photo not available (share offline?)")
+    return FileResponse(p, media_type="image/jpeg", headers=_PHOTO_CACHE)
+
+
+@app.get("/api/photos/item/{item_id}/thumb")
+def photo_thumb(item_id: int, u=Depends(auth.require_user)):
+    return _photo_image(item_id, u, "thumb")
+
+
+@app.get("/api/photos/item/{item_id}/preview")
+def photo_preview(item_id: int, u=Depends(auth.require_user)):
+    return _photo_image(item_id, u, "preview")
+
+
+@app.get("/api/photos/item/{item_id}/tv")
+def photo_tv(item_id: int, u=Depends(auth.require_user)):
+    """1920 px upright JPEG for TV slideshows (Android TV, Roku)."""
+    return _photo_image(item_id, u, "tv")
+
+
+@app.get("/api/photos/item/{item_id}/clip")
+def photo_clip(item_id: int, request: Request, u=Depends(auth.require_user)):
+    """A clip from a photo library. Admins get the original when a browser can play it; everyone else gets
+    a cached MP4 with the metadata (and so any location) removed."""
+    it, lib = _photo_item(item_id, u)
+    if it["kind"] != "clip":
+        raise HTTPException(400, "Not a clip")
+    if u["is_admin"] and not photos.clip_needs_convert(it):
+        src = photos.resolve(lib, it["path"])
+        if not src:
+            raise HTTPException(404, "Clip not available (share offline?)")
+        ext = Path(src).suffix.lower()
+        return _range_response(src, request, "video/quicktime" if ext == ".mov" else "video/mp4")
+    p = photos.clean_clip(it, lib)
+    if not p:
+        raise HTTPException(404, "Clip not available (share offline or could not be converted)")
+    return _range_response(str(p), request, "video/mp4")
+
+
+@app.get("/api/photos/item/{item_id}/original")
+def photo_original(item_id: int, request: Request, u=Depends(auth.require_admin)):
+    """Admin only: the file as it is on the share (it may carry the location in its EXIF)."""
+    it, lib = _photo_item(item_id, u)
+    src = photos.resolve(lib, it["path"])
+    if not src:
+        raise HTTPException(404, "File not available (share offline?)")
+    resp = _range_response(src, request, MIME.get(Path(src).suffix.lower()) or mimetypes.guess_type(src)[0] or "application/octet-stream")
+    if isinstance(resp, StreamingResponse):
+        from urllib.parse import quote
+        resp.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(os.path.basename(src).replace('"', ""))
+    return resp

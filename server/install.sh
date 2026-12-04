@@ -161,6 +161,7 @@ VENV_PY="$PROJECT_DIR/.venv/bin/python"
 say "Installing Python dependencies (requirements.txt)"
 "$VENV_PY" -m pip install --quiet -r requirements.txt
 "$VENV_PY" -c 'import fastapi, uvicorn' 2>/dev/null || die "fastapi/uvicorn did not install -- pip needs internet access to pypi.org; re-run."
+"$VENV_PY" -c 'import PIL, pillow_heif' 2>/dev/null || echo "WARN: Pillow / pillow-heif did not install -- photo libraries fall back to ffmpeg and skip HEIC (2.11)"
 ok "dependencies installed"
 
 # ---------------------------------------------------------------------------

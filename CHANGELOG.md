@@ -1,5 +1,15 @@
 # Changelog
 
+
+## Server 2.11.1 -- 2026-12-04
+Photo libraries are shared from Settings → Users with the same library picker as movies and music. They stay admin-only by default: "All libraries" does not include them until you tick one. The Who can see and extra Scan buttons are gone from the Photos screen (Scan was already in Settings). Albums, Timeline and Slideshow stay. No schema change. Needs a server update; the Android app is unchanged besides a 2.10.6 version bump.
+
+## Server 2.11.0 -- 2026-12-03
+Photo libraries. Add a "Photos" library and get albums (the folders), a timeline by month, a full-screen viewer and a slideshow on the web, the phone and TV mode, with HEIC photos and short clips. A second copy on another share can be set as a fallback, so each photo shows once. Photo libraries are admin-only until shared with named users. GPS is read but never shown or returned: thumbnails and shared clips carry no metadata, and the original file is admin-only. Schema 17 (backup first); needs Pillow and pillow-heif from pip. Detail in `server/CHANGELOG.md`.
+
+## Server 2.10.1 -- 2026-12-03
+A 1080p stream could stop with "Playback error" about six seconds in when the browser asked for surround sound: the cached opening clip is stereo, and the live segments after it were 5.1. The cached clip is now used only for plays with the same audio (first track, stereo, no burned-in subtitles). No schema change.
+
 ## Settings 1.0.6 -- 2026-12-03
 MOXMUS Settings source is in `settings/`. The public package is `org.moxmus.admin`, `versionCode` 7.
 The Release workflow builds `moxmus-settings-v1.0.6.apk` with the same signing secrets as the Android
