@@ -472,11 +472,20 @@ def list_users(u=Depends(auth.require_admin)):
     out = []
     for x in db.rows("SELECT id, username, is_admin, role, email, all_libraries, disabled_at, invited_by, created_at FROM users ORDER BY username"):
         role = auth.norm_role(x.get("role"), x.get("is_admin"))
-        libs = None if (role == "admin" or x.get("all_libraries")) else sorted(libmap.get(x["id"], []))
+        all_libs = role == "admin" or bool(x.get("all_libraries"))
+        explicit = sorted(libmap.get(x["id"], []))
+        if role == "admin":
+            libs = None
+        elif all_libs:
+            photo = {r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind='photos'")}
+            libs = [i for i in explicit if i in photo]
+        else:
+            libs = explicit
         sess = db.row("SELECT COUNT(*) n, MAX(last_seen) seen FROM sessions WHERE user_id=? AND expires_at>?", (x["id"], now))
         g = db.row("SELECT email, status FROM gmail_accounts WHERE user_id=?", (x["id"],))
         out.append({"id": x["id"], "username": x["username"], "is_admin": role == "admin", "role": role,
-                    "role_label": auth.ROLE_LABEL[role], "email": x.get("email"), "libraries": libs,
+                    "role_label": auth.ROLE_LABEL[role], "email": x.get("email"),
+                    "all_libraries": all_libs, "libraries": libs,
                     "library_names": None if libs is None else [names.get(i, "?") for i in libs],
                     "disabled": bool(x.get("disabled_at")), "created_at": x["created_at"], "devices": sess["n"],
                     "last_seen": sess["seen"], "gmail": g})
@@ -484,15 +493,25 @@ def list_users(u=Depends(auth.require_admin)):
 
 
 def _parse_libs(body):
-    if body.get("all_libraries", True) in (True, 1, "1", "true", None) and not body.get("libraries"):
-        return None
-    if body.get("all_libraries") in (True, 1, "1", "true"):
-        return None
+    """Return (all_libraries, library_ids).
+
+    all_libraries means every non-photo library (including ones added later).
+    Photo libraries are never implied by that flag; they must be listed in
+    library_ids. Callers always persist those photo ids in user_libraries.
+    """
     ok = {r["id"] for r in db.rows("SELECT id FROM libraries")}
-    libs = sorted({int(x) for x in (body.get("libraries") or []) if str(x).isdigit() and int(x) in ok})
-    if not libs:
+    photo = {r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind='photos'")}
+    requested = sorted({int(x) for x in (body.get("libraries") or [])
+                        if str(x).lstrip("-").isdigit() and int(x) in ok})
+    if "all_libraries" not in body:
+        all_flag = not body.get("libraries")
+    else:
+        all_flag = body.get("all_libraries") in (True, 1, "1", "true")
+    if all_flag:
+        return True, [i for i in requested if i in photo]
+    if not requested:
         raise HTTPException(400, "Pick at least one library, or choose All libraries")
-    return libs
+    return False, requested
 
 
 @app.post("/api/users")
@@ -507,8 +526,11 @@ def add_user(body: dict = Body(...), u=Depends(auth.require_admin)):
         raise HTTPException(400, "Enter a valid email address")
     if email and db.row("SELECT id FROM users WHERE email=?", (email,)):
         raise HTTPException(409, "Someone already has that email")
-    libs = None if role == "admin" else _parse_libs(body)
-    uid = auth.create_user(username, password, role=role, email=email, all_libraries=libs is None, libraries=libs,
+    if role == "admin":
+        all_flag, libs = True, []
+    else:
+        all_flag, libs = _parse_libs(body)
+    uid = auth.create_user(username, password, role=role, email=email, all_libraries=all_flag, libraries=libs,
                            invited_by=u["id"], must_change=True)       # 2.7: the first sign-in must choose a new password
     useractivity.record("user_created", user=u, detail={"username": username, "role": role})
     return {"id": uid}
@@ -544,8 +566,8 @@ def edit_user(uid: int, body: dict = Body(...), u=Depends(auth.require_admin)):
             c.execute("UPDATE users SET all_libraries=1 WHERE id=?", (uid,))
             c.execute("DELETE FROM user_libraries WHERE user_id=?", (uid,))
         elif "libraries" in body or "all_libraries" in body:
-            libs = _parse_libs(body)
-            c.execute("UPDATE users SET all_libraries=? WHERE id=?", (1 if libs is None else 0, uid))
+            all_flag, libs = _parse_libs(body)
+            c.execute("UPDATE users SET all_libraries=? WHERE id=?", (1 if all_flag else 0, uid))
             c.execute("DELETE FROM user_libraries WHERE user_id=?", (uid,))
             if libs:
                 c.executemany("INSERT INTO user_libraries(user_id, library_id) VALUES(?,?)", [(uid, l) for l in libs])
@@ -681,12 +703,16 @@ def list_invites(u=Depends(auth.require_admin)):
 SHARE_KEYS = ("max_quality", "max_streams", "max_streams_per_user", "max_mbps", "allow_transcode", "perms")
 
 
-def _invite_share_body(body, libs):
+def _invite_share_body(body, all_flag, libs):
     """The share-code options of a combined / server-only invite."""
     sb = {k: body[k] for k in SHARE_KEYS if k in body}
     share_libs = body.get("share_libraries")
     if share_libs is None:
-        share_libs = libs if libs is not None else [r["id"] for r in db.rows("SELECT id FROM libraries")]
+        if all_flag:
+            # implicit "all" never includes photo libraries
+            share_libs = [r["id"] for r in db.rows("SELECT id FROM libraries WHERE kind<>'photos'")] + list(libs or [])
+        else:
+            share_libs = list(libs or [])
     sb["libraries"] = share_libs
     return sb
 
@@ -694,17 +720,24 @@ def _invite_share_body(body, libs):
 @app.post("/api/invites")
 def create_invite(request: Request, body: dict = Body(...), u=Depends(auth.require_admin)):
     kind = body.get("kind") if body.get("kind") in invites.KINDS else "account"
-    libs = None if body.get("all_libraries", True) in (True, 1, "1", "true") else (body.get("libraries") or [])
+    try:
+        all_flag, libs = _parse_libs(body)
+    except HTTPException:
+        if kind == "server" and not body.get("libraries"):
+            all_flag, libs = True, []
+        else:
+            raise
     days = int(body.get("days") or 7)
     base = _base_url(request)
     try:
-        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "", days, kind)
+        iid, tok = invites.create(u, body.get("email"), body.get("role") or "view", libs, body.get("note") or "", days, kind,
+                                  all_libraries=all_flag)
     except invites.InviteError as e:
         _inv_err(e)
     share = None
     if kind in ("both", "server"):
         try:
-            share = invites.attach_share(u, iid, (body.get("email") or "").strip(), base, _invite_share_body(body, libs),
+            share = invites.attach_share(u, iid, (body.get("email") or "").strip(), base, _invite_share_body(body, all_flag, libs),
                                          days if days in invites.EXPIRY_CHOICES else 7)
         except HTTPException:
             invites.revoke(u, iid)

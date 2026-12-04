@@ -612,6 +612,11 @@ def migrate():
                   "(status IS NULL OR status='')")
         _upgrade_10(c)                  # 1.9: idempotent (roles from is_admin, hash old session tokens)
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL")
+        # 2.11.1: photo shares use the same user_libraries rows as movies and music (idempotent)
+        try:
+            c.execute("INSERT OR IGNORE INTO user_libraries(user_id, library_id) SELECT user_id, library_id FROM photo_access")
+        except Exception:
+            pass
         c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         c.commit()
     finally:

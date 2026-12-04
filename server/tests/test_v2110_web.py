@@ -1,5 +1,5 @@
 """2.11.0: the web Photos pages in a real headless Chrome -- Add library (Photos + fallback field), Albums / Timeline,
-the viewer (keys, clips, details), the slideshow, TV Back, and "Who can see". Synthetic photos only.
+the viewer (keys, clips, details), the slideshow, TV Back, and photo sharing through Settings → Users (same picker as movies and music). Synthetic photos only.
 Skips when Playwright or Chrome is missing.
 
     python3 tests/test_v2110_web.py
@@ -118,10 +118,13 @@ def run(lid, ta, tv, viewer_id):
         pg.wait_for_selector('#navlibs a[data-nav="lib%d"]' % lid, timeout=15000)
         nav = pg.inner_html('#navlibs a[data-nav="lib%d"]' % lid)
         check("Family Photos" in nav and "<svg" in nav, "the photos library is in the side bar with an icon")
-        pg.goto(BASE + "/#/library/%d" % lid); pg.wait_for_selector(".ph-album", timeout=15000)
+        pg.goto(BASE + "/#/library/%d" % lid); pg.wait_for_selector(".ph-album", timeout=15000); pg.screenshot(path=str(Path(TMP) / "photos-header.png"))
         names = pg.eval_on_selector_all(".ph-album b", "els => els.map(e => e.textContent)")
         check(names == ["2019 Trip", "Old Camera", "Phone"], "Albums lists the top folders (%s)" % names)
-        check(pg.is_visible("#ph-access") and pg.is_visible("#ph-scan"), "admin sees Who can see and Scan")
+        check(pg.is_visible(".ph-tabs a:has-text('Albums')") and pg.is_visible(".ph-tabs a:has-text('Timeline')") and pg.is_visible("#ph-slide"),
+              "Albums, Timeline and Slideshow stay on the Photos screen")
+        check(not pg.query_selector("#ph-access") and not pg.query_selector("#ph-scan") and "Who can see" not in pg.inner_text(".ph-head"),
+              "Who can see and Scan are not on the Photos header")
         pg.click('.ph-album:has-text("2019 Trip")'); pg.wait_for_function("() => location.hash.includes('/albums/2019')")
         pg.wait_for_selector(".ph-album b:text('Day 1')", timeout=10000)
         check(pg.inner_text(".ph-crumbs").replace("\u203a", ">").split() [:4] == ["All", "albums", ">", "2019"], "breadcrumb All albums > 2019 Trip (%s)" % pg.inner_text(".ph-crumbs"))
@@ -175,12 +178,23 @@ def run(lid, ta, tv, viewer_id):
         pg.screenshot(path=str(Path(TMP) / "month.png"))
         html = pg.content()
         check("40.5" not in html and "111.9" not in html, "no coordinates anywhere in the page")
-        # Who can see
-        pg.goto(BASE + "/#/library/%d" % lid); pg.wait_for_selector("#ph-access")
-        pg.click("#ph-access"); pg.wait_for_selector(".ph-acl input", timeout=10000)
-        rows = pg.eval_on_selector_all(".ph-acl-u", "els => els.map(e => [e.querySelector('span').textContent, e.querySelector('input').checked, e.querySelector('input').disabled])")
-        check(["admin2110w", True, True] in rows and ["viewer2110w", False, False] in rows, "Who can see: admin always, viewer off (%s)" % rows)
-        pg.check('.ph-acl input[data-u="%d"]' % viewer_id); pg.click("#pa-save"); pg.wait_for_selector("#toast:has-text('Shared with 1 user')", timeout=10000)
+        # Scan stays in Settings → Libraries; there is no separate Who can see control
+        pg.goto(BASE + "/#/settings/libraries"); pg.wait_for_selector("tr:has-text('Family Photos') [data-scan]", timeout=10000)
+        row = pg.locator("tr:has-text('Family Photos')")
+        check(row.locator("[data-scan]").count() == 1 and row.locator("[data-ph-access]").count() == 0,
+              "Family Photos row has Scan and no Who can see button")
+        check(pg.locator("[data-ph-access]").count() == 0, "no Who can see button in Settings")
+        pg.screenshot(path=str(Path(TMP) / "settings-libraries-photos.png"))
+        # Share the photo library from Settings → Users, in the same picker as movies and music
+        pg.goto(BASE + "/#/settings/users"); pg.wait_for_selector("tr:has-text('viewer2110w')", timeout=10000)
+        pg.locator("tr:has-text('viewer2110w') [data-edit]").click()
+        pg.wait_for_selector("#eu-libs [data-all]", timeout=10000)
+        check(pg.is_checked("#eu-libs [data-all]"), "viewer still has All libraries")
+        photo_box = pg.locator('#eu-libs [data-kind="photos"][data-lib]')
+        check(photo_box.count() == 1 and not photo_box.is_checked() and photo_box.is_enabled(),
+              "Family Photos is in the picker, off, and still clickable with All libraries on")
+        pg.screenshot(path=str(Path(TMP) / "settings-users-libs.png"))
+        photo_box.check(); pg.click("#eu-save"); pg.wait_for_selector("#toast:has-text('Saved')", timeout=10000)
         acc = req("/api/photos/%d/access" % lid, ta)["users"]
         check([u for u in acc if u["id"] == viewer_id][0]["granted"], "Save shares the library with the viewer")
         # Add library: Photos + fallback field only for photos
@@ -200,7 +214,12 @@ def run(lid, ta, tv, viewer_id):
         pv, errs2 = page_for(tv)
         pv.wait_for_selector('#navlibs a[data-nav="lib%d"]' % lid, state="attached", timeout=15000)
         pv.goto(BASE + "/#/library/%d/albums/Phone" % lid); pv.wait_for_selector("#ph-grid .ph-tile", timeout=10000)
-        check(not pv.query_selector("#ph-access") and not pv.query_selector("#ph-scan"), "viewer: no admin buttons")
+        check(not pv.query_selector("#ph-access") and not pv.query_selector("#ph-scan") and not pv.query_selector("[data-ph-access]"),
+              "viewer: no admin buttons on the Photos screen")
+        pv.goto(BASE + "/#/settings"); pv.wait_for_timeout(800)
+        tabs = pv.eval_on_selector_all(".set-tabs button", "els => els.map(e => e.textContent)")
+        check("Libraries" not in tabs and "Scans" not in tabs, "viewer does not get admin Settings tabs (%s)" % tabs)
+        pv.goto(BASE + "/#/library/%d/albums/Phone" % lid); pv.wait_for_selector("#ph-grid .ph-tile", timeout=10000)
         pv.click("#ph-grid .ph-tile >> nth=0"); pv.wait_for_selector("#phbox", timeout=10000)
         pv.keyboard.press("i"); pv.wait_for_selector("#phbox .ph-detail:not([hidden]) >> text=Taken", timeout=10000)
         det = pv.inner_text("#phbox .ph-detail")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11.1 -- 2026-12-04
+**Photo libraries use the same per-user sharing as movies and music.** The Photos screen keeps Albums, Timeline and Slideshow; the extra Scan and Who can see buttons are gone from that header (Scan was already in Settings → Libraries). There is no separate Who can see control. In Settings → Users, a Photos library appears in the library picker next to the others. "All libraries" still means movies, TV and music (and any of those added later); photo libraries stay admin-only until you tick them. The same picker is used when inviting someone. Grants are stored in `user_libraries` (existing `photo_access` rows are copied over). No schema change (stays 17). The phone, TV and web all use this UI, so they pick it up when this server package is installed.
+
+
 ## 2.11.0 -- 2026-12-03
 **Photo libraries: albums, a timeline, a viewer and a slideshow, with HEIC, short clips, a fallback copy, per-user sharing and hidden locations.** New `app/photos.py`; `app/db.py`, `app/scanner.py`, `app/auth.py`, `app/server.py`, `app/fed.py`, `app/static/app.js`, `app/static/style.css`. **Schema 17** (a backup of the database is taken first). New Python requirements: Pillow and pillow-heif (pip wheels; no system packages). The version rolls from 2.10.1 to 2.11.0 because this is a new library type, not a fix.
 

@@ -285,14 +285,29 @@ def forget_kinds():
     _kinds["t"] = 0
 
 
+def _granted_photo_ids(user_id, photo):
+    """Photo libraries this user may see. Same user_libraries rows as movies and music.
+    all_libraries does not include photos; they have to be listed. Leftover photo_access
+    rows (2.11.0) still count until they are copied into user_libraries.
+    """
+    granted = frozenset(r["library_id"] for r in db.rows(
+        "SELECT library_id FROM user_libraries WHERE user_id=?", (user_id,))) & photo
+    try:
+        granted |= frozenset(r["library_id"] for r in db.rows(
+            "SELECT library_id FROM photo_access WHERE user_id=?", (user_id,))) & photo
+    except Exception:
+        pass
+    return granted
+
+
 def apply_photo_rule(user_id, is_admin, libs, all_ids=None):
-    """Narrow a user's library set: photo libraries need a photo_access row (admins see all)."""
+    """Narrow a user's library set: photo libraries need an explicit share (admins see all)."""
     if is_admin:
         return libs
     photo = photo_library_ids(fresh=True)
     if not photo:
         return libs
-    granted = frozenset(r["library_id"] for r in db.rows("SELECT library_id FROM photo_access WHERE user_id=?", (user_id,))) & photo
+    granted = _granted_photo_ids(user_id, photo)
     if libs is None:
         hidden = photo - granted
         if not hidden:
@@ -304,7 +319,11 @@ def apply_photo_rule(user_id, is_admin, libs, all_ids=None):
 
 
 def access_list(lib_id):
-    granted = {r["user_id"] for r in db.rows("SELECT user_id FROM photo_access WHERE library_id=?", (lib_id,))}
+    granted = {r["user_id"] for r in db.rows("SELECT user_id FROM user_libraries WHERE library_id=?", (lib_id,))}
+    try:
+        granted |= {r["user_id"] for r in db.rows("SELECT user_id FROM photo_access WHERE library_id=?", (lib_id,))}
+    except Exception:
+        pass
     out = []
     for u in db.rows("SELECT id, username, role, is_admin, disabled_at FROM users ORDER BY username"):
         admin = (u.get("role") == "admin") or bool(u.get("is_admin"))
@@ -318,8 +337,13 @@ def set_access(lib_id, user_ids):
     ok = {r["id"] for r in db.rows("SELECT id FROM users WHERE COALESCE(role,'')<>'admin' AND COALESCE(is_admin,0)=0")}
     keep = [x for x in keep if x in ok]
     with db.tx() as c:
-        c.execute("DELETE FROM photo_access WHERE library_id=?", (lib_id,))
-        c.executemany("INSERT INTO photo_access(user_id, library_id) VALUES(?,?)", [(x, lib_id) for x in keep])
+        c.execute("DELETE FROM user_libraries WHERE library_id=?", (lib_id,))
+        c.executemany("INSERT OR IGNORE INTO user_libraries(user_id, library_id) VALUES(?,?)", [(x, lib_id) for x in keep])
+        try:
+            c.execute("DELETE FROM photo_access WHERE library_id=?", (lib_id,))
+            c.executemany("INSERT OR IGNORE INTO photo_access(user_id, library_id) VALUES(?,?)", [(x, lib_id) for x in keep])
+        except Exception:
+            pass
     return keep
 
 

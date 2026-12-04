@@ -69,9 +69,16 @@ def create_user(username, password, is_admin=False, must_change=False, role=None
              role, (email or None), 1 if (all_libraries or role == "admin") else 0, invited_by),
         )
         uid = cur.lastrowid
-        if libraries and not all_libraries and role != "admin":
-            c.executemany("INSERT OR IGNORE INTO user_libraries(user_id, library_id) VALUES(?,?)",
-                          [(uid, int(l)) for l in libraries])
+        if role != "admin" and libraries:
+            if all_libraries:
+                from . import photos
+                photo = photos.photo_library_ids(fresh=True)
+                keep = [int(l) for l in libraries if int(l) in photo]
+            else:
+                keep = [int(l) for l in libraries]
+            if keep:
+                c.executemany("INSERT OR IGNORE INTO user_libraries(user_id, library_id) VALUES(?,?)",
+                              [(uid, l) for l in keep])
     invalidate_cache()
     return uid
 

@@ -90,7 +90,7 @@ def tags_of(data):
 
 
 def main():
-    check(version.__version__ == "2.11.0", "version 2.11.0 (%s)" % version.__version__)
+    check(version.__version__ == "2.11.1", "version 2.11.1 (%s)" % version.__version__)
     check(db.SCHEMA_VERSION == 17, "schema 17")
     lib_dir = Path(TMP) / "primary" / "Photos"
     make_photomedia.main(lib_dir)
@@ -171,10 +171,19 @@ def run(ta, tv, tl, lib_dir, fb_dir, limited_id):
               "/api/photos/item/%d" % i1["id"], "/api/photos/item/%d/thumb" % i1["id"], "/api/photos/item/%d/clip" % v["id"]):
         check(req(p, tv)[0] == 404, "viewer gets 404 for %s" % p.split("/api/photos/")[1])
     check(req("/api/photos/%d/access" % lid, tv)[0] == 403, "viewer cannot read the share list")
-    with db.tx() as c:
-        c.execute("INSERT INTO user_libraries(user_id, library_id) VALUES(?,?)", (limited_id, lid))
-    auth.invalidate_cache()
-    check(req("/api/photos/%d/items" % lid, tl)[0] == 404, "the normal library picker does not open a photo library")
+    # Grant and revoke through the Users API (same picker as movies and music), with All libraries still on
+    s, users, _ = req("/api/users", ta)
+    vid = [u["id"] for u in users if u["username"] == "viewer2110"][0]
+    s, _, _ = req("/api/users/%d" % vid, ta, "PUT", {"all_libraries": True, "libraries": [lid]})
+    s, users, _ = req("/api/users", ta)
+    vrow = [u for u in users if u["id"] == vid][0]
+    check(s == 200 and vrow.get("all_libraries") and lid in (vrow.get("libraries") or []),
+          "Users API keeps All libraries and lists the photo share")
+    s, libs, _ = req("/api/libraries", tv)
+    check(lid in [l["id"] for l in libs], "viewer sees the photo library after a Users API share")
+    req("/api/users/%d" % vid, ta, "PUT", {"all_libraries": True, "libraries": []})
+    s, libs, _ = req("/api/libraries", tv)
+    check(lid not in [l["id"] for l in libs], "clearing the photo share hides it again, All libraries still excludes it")
     # generic item endpoints never serve photos
     for p in ("/api/items/%d" % i1["id"], "/api/items/%d/file" % v["id"]):
         check(req(p, ta)[0] == 404, "generic %s is 404 for photo items (admin too)" % p)

@@ -1759,11 +1759,7 @@ async function viewPhotos(id, mode, arg) {
   const tok = route._token;
   const head = (crumbs, extra) => `<div class="ph-head"><div class="ph-title"><h1>${KIND_ICON.photos} ${esc(lib.name)}</h1>${crumbs || ""}</div>
     <div class="ph-tools"><div class="seg ph-tabs"><a class="btn small ghost${mode !== "timeline" && mode !== "month" ? " on" : ""}" href="${phHash(id, "albums")}" tabindex="0">Albums</a><a class="btn small ghost${mode === "timeline" || mode === "month" ? " on" : ""}" href="${phHash(id, "timeline")}" tabindex="0">Timeline</a></div>
-    ${extra || ""}${ME.is_admin ? `<button class="btn small ghost" id="ph-access" tabindex="0">Who can see</button><button class="btn small ghost" id="ph-scan" tabindex="0">Scan</button>` : ""}</div></div>`;
-  const bindTools = () => {
-    const a = $("#ph-access"); if (a) a.onclick = () => photoAccessDialog(lib);
-    const s = $("#ph-scan"); if (s) s.onclick = async () => { try { await api("/api/libraries/" + id + "/scan", { method: "POST" }); toast("Scanning " + lib.name); pollActivity(); } catch (e) { toast(e.message, true); } };
-  };
+    ${extra || ""}</div></div>`;
   const grid = async (qs, slideQs, emptyMsg) => {   // a paged grid of tiles; the slideshow walks slideQs (all of it)
     const g = $("#ph-grid"); let off = 0, total = 0; PH.list = [];
     const page = async () => {
@@ -1794,13 +1790,12 @@ async function viewPhotos(id, mode, arg) {
     v.innerHTML = head(`<div class="muted">${nf(d.months.reduce((s, m) => s + m.count, 0))} dated${d.undated ? " · " + nf(d.undated) + " without a date" : ""}</div>`)
       + (ys.length ? ys.map(y => `<h2 class="ph-year">${y}</h2><div class="ph-albums">${years[y].map(m => `<a class="ph-album" href="${phHash(id, "month", m.month)}" tabindex="0">
         <span class="ph-cover"${m.cover_thumb ? ` style="background-image:url('${esc(m.cover_thumb)}')"` : ""}></span><b>${esc(phMonthLabel(m.month))}</b><span class="muted">${phCount(m.count, m.clips)}</span></a>`).join("")}</div>`).join("")
-        : `<div class="empty">No dated photos yet.${ME.is_admin ? " Scan the library, or check the folder." : ""}</div>`);
-    bindTools(); return;
+        : `<div class="empty">No dated photos yet.${ME.is_admin ? " Scan it from Settings → Libraries, or check the folder." : ""}</div>`);
+    return;
   }
   if (mode === "month") {
     v.innerHTML = head(`<nav class="ph-crumbs"><a href="${phHash(id, "timeline")}" tabindex="0">Timeline</a> › <span>${esc(phMonthLabel(arg))}</span></nav>`,
       `<button class="btn small" id="ph-slide" tabindex="0">&#9654; Slideshow</button>`) + `<div class="ph-grid" id="ph-grid"></div><div class="ph-morew"><button class="btn ghost" id="ph-more" hidden>Show more</button></div>`;
-    bindTools();
     const qs = "month=" + enc(arg) + "&order=taken";
     await grid(qs, qs, "Nothing from this month.");
     return;
@@ -1815,8 +1810,7 @@ async function viewPhotos(id, mode, arg) {
     + (d.albums.length ? `<div class="ph-albums">${d.albums.map(a => `<a class="ph-album" href="${phHash(id, "albums", a.path)}" tabindex="0">
       <span class="ph-cover"${a.cover_thumb ? ` style="background-image:url('${esc(a.cover_thumb)}')"` : ""}></span><b>${esc(a.name)}</b><span class="muted">${phCount(a.count, a.clips)}${a.t0 != null ? " · " + esc(phRange(a.t0, a.t1)) : ""}</span></a>`).join("")}</div>` : "")
     + (d.here ? `${d.albums.length ? `<h2 class="ph-year">In this folder</h2>` : ""}<div class="ph-grid" id="ph-grid"></div><div class="ph-morew"><button class="btn ghost" id="ph-more" hidden>Show more</button></div>` : "")
-    + (!any ? `<div class="empty">No photos here yet.${ME.is_admin ? " Scan the library, or check the folder and its fallback copy." : ""}</div>` : "");
-  bindTools();
+    + (!any ? `<div class="empty">No photos here yet.${ME.is_admin ? " Scan it from Settings → Libraries, or check the folder and its fallback copy." : ""}</div>` : "");
   const slideQs = "album=" + enc(arg) + "&recursive=1&order=taken";
   if (d.here) await grid("album=" + enc(arg) + "&order=taken", d.albums.length ? slideQs : "album=" + enc(arg) + "&order=taken", "Nothing in this folder.");
   else { const ss = $("#ph-slide"); if (ss) ss.onclick = async () => { try { const r = await api(`/api/photos/${id}/items?${slideQs}&limit=1000`); if (!r.items.length) return toast("Nothing to show here"); photoOpen(r.items, 0, true); } catch (e) { toast(e.message, true); } }; }
@@ -1930,24 +1924,6 @@ function photoKey(e) {
   if (used) { e.preventDefault(); e.stopPropagation(); photoChrome(); }
 }
 
-async function photoAccessDialog(lib) {
-  let d; try { d = await api(`/api/photos/${lib.id}/access`); } catch (e) { return toast(e.message, true); }
-  const users = d.users;
-  modal(`<h2>Who can see ${esc(lib.name)}</h2>
-    <p class="muted">Photo libraries are private: only admins see them until you share them here. "All libraries" on a user does not include photos.</p>
-    <div class="ph-acl">${users.map(u => `<label class="ph-acl-u${u.disabled ? " muted" : ""}"><input type="checkbox" data-u="${u.id}"${u.granted ? " checked" : ""}${u.admin ? " disabled" : ""}>
-      <span>${esc(u.username)}</span><span class="muted">${u.admin ? "admin, always" : esc(u.role)}${u.disabled ? " · disabled" : ""}</span></label>`).join("")}</div>
-    <div class="err" id="pa-err"></div>
-    <div class="modal-actions"><button class="btn ghost" id="pa-cancel">Cancel</button><button class="btn" id="pa-save">Save</button></div>`, () => {
-    $("#pa-cancel").onclick = closeModal;
-    $("#pa-save").onclick = async () => {
-      const ids = $$(".ph-acl input[data-u]").filter(x => x.checked && !x.disabled).map(x => +x.dataset.u);
-      try { const r = await api(`/api/photos/${lib.id}/access`, { method: "PUT", body: { user_ids: ids } }); closeModal();
-        const n = r.users.filter(u => u.granted && !u.admin).length; toast(n ? `Shared with ${n} user${n === 1 ? "" : "s"}` : "Only admins can see it now"); }
-      catch (e) { $("#pa-err").textContent = e.message; }
-    };
-  });
-}
 
 async function viewLibrary(id, sub, collId) {
   const v = $("#view");
@@ -2973,20 +2949,50 @@ async function copyText(t, okMsg) {
   try { await navigator.clipboard.writeText(t); toast(okMsg || "Copied"); }
   catch (e) { const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); toast(okMsg || "Copied"); } catch (e2) { toast("Copy failed; select the text and copy it", true); } ta.remove(); }
 }
-function libPicker(id, sel) {   // sel: null = all, or a list of library ids
-  const all = sel == null;
-  return `<div class="lib-pick" id="${id}"><label class="chk"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All libraries</b> <span class="help">(and any added later)</span></label>
-    <div class="lib-pick-list${all ? " off" : ""}">${LIBS.filter(l => !l.is_remote).map(l => `<label class="chk"><input type="checkbox" data-lib="${l.id}" ${all || (sel || []).includes(l.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`).join("")}</div></div>`;
+function libAccessSummary(x) {
+  if (x.role === "admin" || (x.all_libraries && !(x.libraries || []).length)) return `<span class="muted">All</span>`;
+  if (x.all_libraries) return `<span class="muted">All</span> + ${esc((x.library_names || []).join(", "))}`;
+  return esc((x.library_names || []).join(", ") || "none");
+}
+function libPicker(id, sel, allLibraries) {
+  // allLibraries: every non-photo library (and any added later). Photo libraries stay
+  // admin-only until ticked, even when All is on. sel is the list of explicitly granted ids
+  // (photo ids when All is on; the full list otherwise).
+  const all = allLibraries === true || (allLibraries !== false && sel == null);
+  const granted = sel || [];
+  const rows = LIBS.filter(l => !l.is_remote).map(l => {
+    const isPhoto = l.kind === "photos";
+    const checked = isPhoto ? granted.includes(l.id) : (all || granted.includes(l.id));
+    const disabled = all && !isPhoto;
+    return `<label class="chk"${isPhoto ? ` data-kind="photos"` : ""}><input type="checkbox" data-lib="${l.id}" data-kind="${esc(l.kind)}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""}> ${esc(l.name)} <span class="help">${esc(l.kind)}</span></label>`;
+  }).join("");
+  return `<div class="lib-pick" id="${id}"><label class="chk"><input type="checkbox" data-all ${all ? "checked" : ""}> <b>All libraries</b> <span class="help">(movies, TV and music, including any added later)</span></label>
+    <p class="lib-pick-hint">Photo libraries stay admin-only until you tick them, the same way you share movies and music.</p>
+    <div class="lib-pick-list${all ? " is-all" : ""}">${rows || `<div class="help">No libraries yet.</div>`}</div></div>`;
 }
 function bindLibPicker(id) {
   const root = $("#" + id); if (!root) return;
   const all = root.querySelector("[data-all]");
-  all.onchange = () => { root.querySelector(".lib-pick-list").classList.toggle("off", all.checked); root.querySelectorAll("[data-lib]").forEach(c => { c.disabled = all.checked; if (all.checked) c.checked = true; }); };
+  const sync = () => {
+    const on = all.checked;
+    const list = root.querySelector(".lib-pick-list");
+    if (list) { list.classList.toggle("is-all", on); list.classList.remove("off"); }
+    root.querySelectorAll("[data-lib]").forEach(c => {
+      const isPhoto = c.dataset.kind === "photos";
+      if (isPhoto) c.disabled = false;
+      else { c.disabled = on; if (on) c.checked = true; }
+    });
+  };
+  all.onchange = sync;
 }
 function readLibPicker(id) {
   const root = $("#" + id);
-  if (root.querySelector("[data-all]").checked) return { all_libraries: true };
-  return { all_libraries: false, libraries: [...root.querySelectorAll("[data-lib]:checked")].map(c => +c.dataset.lib) };
+  const checked = [...root.querySelectorAll("[data-lib]:checked")].map(c => +c.dataset.lib);
+  if (root.querySelector("[data-all]").checked) {
+    const photos = new Set(LIBS.filter(l => l.kind === "photos").map(l => l.id));
+    return { all_libraries: true, libraries: checked.filter(id => photos.has(id)) };
+  }
+  return { all_libraries: false, libraries: checked };
 }
 
 function inviteResultDialog(r, email) {
@@ -3110,7 +3116,7 @@ function editUserDialog(x) {
   modal(`<h2>${esc(x.username)}</h2>
     <div class="form"><label for="eu-email">Email</label><input type="text" id="eu-email" value="${esc(x.email || "")}" placeholder="optional">
     <label for="eu-role">Role</label><select id="eu-role">${["view", "download", "admin"].map(r => `<option value="${r}" ${x.role === r ? "selected" : ""}>${ROLE_NAMES[r]}</option>`).join("")}</select>
-    <label>Libraries</label><div id="eu-libwrap">${libPicker("eu-libs", x.libraries)}</div></div>
+    <label>Libraries</label><div id="eu-libwrap">${libPicker("eu-libs", x.libraries, x.all_libraries)}</div></div>
     <p class="help">Viewers can watch. Viewer + Downloads will also be able to download for offline use in the Android app (2.0). Admins can change settings, libraries and users, and always see every library.</p>
     <div class="err" id="eu-err"></div>
     <div class="modal-actions">${x.id !== ME.id ? `<button class="btn ghost" id="eu-dis">${x.disabled ? "Turn account on" : "Turn account off"}</button>` : ""}<span style="flex:1"></span><button class="btn ghost" id="eu-cancel">Cancel</button><button class="btn" id="eu-save">Save</button></div>`, () => {
@@ -3160,11 +3166,11 @@ async function viewUsers(v, html) {
     <div class="gm-line">${gmLine}</div>
     <table class="users-tbl"><tr><th>User</th><th>Role</th><th>Libraries</th><th>Last active</th><th>Devices</th><th></th></tr>
     ${users.map(x => `<tr class="${x.disabled ? "u-off" : ""}"><td><b>${esc(x.username)}</b>${x.id === ME.id ? ` <span class="help">(you)</span>` : ""}${x.disabled ? ` <span class="chip bad pill">off</span>` : ""}${x.email ? `<div class="help">${esc(x.email)}</div>` : ""}</td>
-      <td>${roleChip(x.role)}</td><td>${x.libraries == null ? `<span class="muted">All</span>` : esc(x.library_names.join(", ") || "none")}</td>
+      <td>${roleChip(x.role)}</td><td>${libAccessSummary(x)}</td>
       <td>${x.last_seen ? esc(ago(x.last_seen)) : `<span class="muted">—</span>`}</td><td>${x.devices}</td>
       <td><div class="row-actions"><button class="btn ghost small" data-edit="${x.id}">Edit</button><button class="btn ghost small" data-dev="${x.id}">Devices</button><a class="btn ghost small" href="#/settings/activity" data-act="${x.id}">Activity</a><button class="btn ghost small" data-pw="${x.id}">Reset password</button>${x.id !== ME.id ? `<button class="btn danger small" data-deluser="${x.id}">Delete</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Pending invites</h3>${pending.length ? `<table class="inv-tbl"><tr><th>Email</th><th>Role</th><th>Libraries</th><th>Sent</th><th>Expires</th><th></th></tr>
-    ${pending.map(i => `<tr><td>${esc(i.email)}${i.kind === "both" ? ` <span class="chip pill" title="One email with a server code and an account link">login + server</span>` : i.kind === "server" ? ` <span class="chip pill" title="A code for their own MOXMUS server">server code</span>` : ""}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${i.libraries == null ? `<span class="muted">All</span>` : esc(i.library_names.join(", "))}</td>
+    ${pending.map(i => `<tr><td>${esc(i.email)}${i.kind === "both" ? ` <span class="chip pill" title="One email with a server code and an account link">login + server</span>` : i.kind === "server" ? ` <span class="chip pill" title="A code for their own MOXMUS server">server code</span>` : ""}${i.note ? `<div class="help">“${esc(i.note.slice(0, 80))}${i.note.length > 80 ? "…" : ""}”</div>` : ""}</td><td>${roleChip(i.role)}</td><td>${libAccessSummary(i)}</td>
       <td>${(i.sent_via === "gmail" || i.sent_via === "email") && i.sent_at ? `Emailed · ${esc(ago(i.sent_at))}` : i.send_error ? `<span class="inv-warn" title="${esc(i.send_error)}">not emailed</span>` : `link only`}</td><td>${esc(inTime(i.expires_at).replace("in ", ""))}</td>
       <td><div class="row-actions"><button class="btn ghost small" data-resend="${i.id}">${ms.ready ? "Resend" : "New link"}</button><button class="btn ghost small" data-newlink="${i.id}">Copy new link</button><button class="btn danger small" data-revoke="${i.id}">Revoke</button></div></td></tr>`).join("")}</table>`
     : `<div class="muted">None. Press <b>Invite by email</b> to add someone; they choose their own username and password.</div>`}
@@ -4179,7 +4185,7 @@ function addLibraryDialog() {
     <label>Source</label><div class="seg" id="al-src"><button data-s="local" class="on">Folder on this server</button><button data-s="smb">SMB / Windows share</button><button data-s="nfs">NFS share</button></div>
     <div class="full" id="al-srcform"></div>
     <label class="al-fb" hidden>Fallback copy</label><div class="al-fb" hidden><input type="text" id="al-fb" placeholder="/media/photos-copy (optional)">
-      <div class="help">A second copy of the same photos (e.g. another NAS), read only when a file is missing from the main folder. Each photo shows once. Photo libraries start admin-only; use <b>Who can see</b> to share them.</div></div>
+      <div class="help">A second copy of the same photos (e.g. another NAS), read only when a file is missing from the main folder. Each photo shows once. Photo libraries start admin-only; share them from Settings → Users the same way as movies and music.</div></div>
     <label>Automatic scan</label><select id="al-int">${intervalOpts(6)}</select>
   </div><div class="err" id="al-err"></div>
   <div class="modal-actions"><button class="btn ghost" id="al-cancel">Cancel</button><button class="btn" id="al-save">Add library</button></div>`, (box) => {
