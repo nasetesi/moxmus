@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from . import photos  # noqa: E402  (2.11)
+from . import tls  # 2.12.0: built-in HTTPS on MS_HTTPS_PORT (8443)
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
@@ -78,6 +79,23 @@ async def _startup_playon():
     """2.9.10: an `async` hook runs on the main thread, where signal handlers may be set."""
     import asyncio
     playon.hook_shutdown(asyncio.get_running_loop())
+
+
+@app.on_event("startup")
+async def _startup_https():
+    """2.12.0: HTTPS on 8443 next to HTTP on 8099 (same process). Never stops the server from starting."""
+    try:
+        await tls.boot(app)
+    except Exception:
+        log.exception("HTTPS boot")
+
+
+@app.on_event("shutdown")
+async def _shutdown_https():
+    try:
+        await tls.shutdown()
+    except Exception:
+        log.exception("HTTPS shutdown")
 
 
 @app.on_event("shutdown")
@@ -159,6 +177,10 @@ def _base_url(request):
     pu = (settings.get("public_url", "") or "").strip().rstrip("/")
     if pu:
         return pu
+    if tls.local_cert_request(request):
+        # 2.12.0: on the built-in HTTPS port with this server's own certificate, links for other people, servers
+        # and TVs use plain HTTP on the LAN port: their apps and browsers do not trust the local CA (yet).
+        return "http://%s:%d" % (_host_only(request.headers.get("host") or request.url.netloc), tls.http_port())
     peer = request.client.host if request.client else None
     proto = request.url.scheme
     if peer and netutil._is_trusted(peer, netutil.trusted_nets()):
@@ -167,8 +189,34 @@ def _base_url(request):
     return "%s://%s" % (proto, host)
 
 
+def _host_only(hostport):
+    h = (hostport or "").strip()
+    if h.startswith("["):
+        return h.split("]", 1)[0] + "]"
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
+def _is_https(request):
+    """2.12.0: the browser's connection is https: our own HTTPS port, or X-Forwarded-Proto from a trusted proxy
+    (uvicorn already applies it for 127.0.0.1). An untrusted client can no longer flip the flag with that header."""
+    if request.url.scheme == "https":
+        return True
+    peer = request.client.host if request.client else None
+    xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return xfp == "https" and bool(peer) and netutil._is_trusted(peer, netutil.trusted_nets())
+
+
 def _set_cookie(request, response, tok):
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    """Secure only on https. 2.12.0: a plain-HTTP sign-in from a browser also sets ms_http_session, because a browser that once
+    signed in over https keeps a Secure ms_session for this host and refuses to let an http page replace it, so the
+    http sign-in would silently not stick. The apps read ms_session and still get it first."""
+    secure = _is_https(request)
+    # Only for the web page (its api() sends X-MS-Web: 1; browsers send no Sec-Fetch-* on plain http): clients that
+    # keep one Set-Cookie value per header name may keep either the first or the last one, so the Roku channel, the
+    # apps' native code and scripts must only ever see ms_session. ms_session also goes last.
+    if not secure and request.headers.get("x-ms-web") and "roku" not in (request.headers.get("user-agent") or "").lower():
+        response.set_cookie(auth.COOKIE_HTTP, tok, httponly=True, samesite="lax", secure=False,
+                            max_age=config.SESSION_DAYS * 86400, path="/")
     response.set_cookie(auth.COOKIE, tok, httponly=True, samesite="lax", secure=secure,
                         max_age=config.SESSION_DAYS * 86400, path="/")
 
@@ -250,7 +298,8 @@ def logout(request: Request, response: Response):
         if u:
             useractivity.record("logout", user=u, ip=netutil.client_ip(request), device=auth._device_name(request.headers.get("user-agent")))
         auth.end_session(tok)
-    response.delete_cookie(auth.COOKIE, path="/")
+    response.delete_cookie(auth.COOKIE, path="/", secure=_is_https(request), httponly=True, samesite="lax")
+    response.delete_cookie(auth.COOKIE_HTTP, path="/")
     return {"ok": True}
 
 
@@ -1107,6 +1156,91 @@ def put_network(body: dict = Body(...), u=Depends(auth.require_admin)):
     netutil.last_proxy_hint.clear()
     useractivity.record("settings_changed", user=u, detail={"keys": ["trusted_proxies"]})
     return {"ok": True, "trusted_proxies": spec}
+
+
+# ---- 2.12.0: built-in HTTPS (Settings > System > HTTPS) and the pinning facts the apps read
+@app.get("/api/tls/info")
+def tls_info(request: Request):
+    """Public on purpose: certificates are shown to every client in the TLS handshake anyway. Apps pin `pin.sha256`
+    (the local CA) or `pin.spki_sha256` (base64 SHA-256 of its public key, OkHttp style). Compare it with what the admin
+    sees in Settings > System > HTTPS before trusting it."""
+    st = tls.status()
+    host = _host_only(request.headers.get("host") or request.url.netloc)
+    out = {k: st[k] for k in ("enabled", "running", "port", "http_port", "source", "ca", "leaf", "pin")}
+    out["https_url"] = ("https://%s:%d" % (host, st["port"])) if st["running"] and host else None
+    out["this_request_https"] = _is_https(request)
+    out["version"] = __version__
+    return out
+
+
+@app.get("/api/tls/ca.pem")
+def tls_ca_pem():
+    b = tls.ca_pem()
+    if not b:
+        raise HTTPException(404, "No local CA yet")
+    return Response(b, media_type="application/x-pem-file",
+                    headers={"Content-Disposition": 'attachment; filename="moxmus-local-ca.pem"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/tls/ca.crt")
+def tls_ca_crt():
+    """The same CA in DER form (what Android's and Windows' "install a certificate" screens expect)."""
+    b = tls.ca_pem()
+    if not b:
+        raise HTTPException(404, "No local CA yet")
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+    der = x509.load_pem_x509_certificate(b).public_bytes(serialization.Encoding.DER)
+    return Response(der, media_type="application/x-x509-ca-cert",
+                    headers={"Content-Disposition": 'attachment; filename="moxmus-local-ca.crt"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/settings/https")
+def get_https_settings(request: Request, u=Depends(auth.require_admin)):
+    st = tls.status()
+    st["setting_enabled"] = settings.get("https_enabled", "1") != "0"
+    st["cert_path"] = settings.get("https_cert_path", "") or ""
+    st["key_path"] = settings.get("https_key_path", "") or ""
+    st["env_cert"] = bool(os.environ.get("MS_TLS_CERT"))
+    st["host"] = _host_only(request.headers.get("host") or request.url.netloc)
+    st["this_request_https"] = _is_https(request)
+    return st
+
+
+@app.put("/api/settings/https")
+def put_https_settings(body: dict = Body(...), u=Depends(auth.require_admin)):
+    changed = []
+    if "enabled" in body:
+        settings.put("https_enabled", "1" if body.get("enabled") else "0")
+        changed.append("https_enabled")
+    if "cert_path" in body or "key_path" in body:
+        c = (body.get("cert_path") or "").strip()
+        k = (body.get("key_path") or "").strip()
+        if bool(c) != bool(k):
+            raise HTTPException(400, "Give both the certificate (full chain) and the key file, or neither")
+        if c:
+            try:
+                tls.check_pair(c, k)
+            except Exception as e:
+                raise HTTPException(400, "Those files can't be used as a certificate and key: %s" % e)
+        settings.put("https_cert_path", c)
+        settings.put("https_key_path", k)
+        changed.append("https_cert")
+    if changed:
+        useractivity.record("settings_changed", user=u, detail={"keys": changed})
+        tls.poke()
+    return {"ok": True, "changed": changed}
+
+
+@app.post("/api/settings/https/renew")
+def renew_https(u=Depends(auth.require_admin)):
+    """Make a new server certificate now (the CA, and so the apps' pins, stay the same)."""
+    try:
+        tls.ensure_leaf(force=True)
+    except Exception as e:
+        raise HTTPException(500, "Could not make a new certificate: %s" % e)
+    tls.poke()
+    return {"ok": True}
 
 
 # ---- 2.9.4: Settings > Libraries: play from the faster share (the 2.9.3 rule) and the measured speeds

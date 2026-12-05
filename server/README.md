@@ -382,6 +382,17 @@ Each library has an **Automatic scan** setting: Off, Hourly, Every 6 hours (defa
 The libraries table shows when the next scan is due. A scan only reads new or changed files, so an
 hourly scan of a big share is cheap. **Scan** / **Full rescan** still work any time.
 
+## Built-in HTTPS (2.12)
+
+MOXMUS serves HTTPS on port **8443** next to plain HTTP on 8099, in the same service. It is on by default, also after an update.
+
+- **Certificate:** each server makes its own local CA and a server certificate for its hostname, `<hostname>.local` and LAN addresses (in `data/secrets/tls/`, kept in update backups). Browsers warn until you trust the CA on that device (Settings > System > HTTPS has a download). The MOXMUS apps check the CA fingerprint shown there instead (pinning, coming in the next app versions).
+- **Your own certificate:** Settings > System > HTTPS > Use my own certificate, or `MS_TLS_CERT` / `MS_TLS_KEY` in `.env` (full-chain PEM and key, readable by the service user).
+- **Firewall:** if you use one, open TCP 8443 yourself, for example `sudo ufw allow 8443/tcp`. MOXMUS never changes firewall rules.
+- **Turn it off:** the switch in Settings, or `MS_HTTPS=off` in `.env` and `sudo systemctl restart media-server`. Other port: `MS_HTTPS_PORT`.
+- **Check it:** `curl -sk https://192.0.2.10:8443/api/health` and `curl -s http://192.0.2.10:8099/api/tls/info`.
+- Plain HTTP on 8099 stays for the LAN (Roku uses it). Behind a reverse proxy nothing changes; you can turn the built-in HTTPS off.
+
 ## HTTPS / access from outside (reverse proxy)
 
 Media Server speaks plain HTTP on port 8099. For HTTPS put Caddy or nginx in front of it. Notes that apply

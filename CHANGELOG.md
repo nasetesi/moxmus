@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.0 -- 2026-12-04
+HTTPS is built in and on by default: the server also answers on https://<server>:8443 with its own certificate, and plain HTTP on 8099 keeps working. Settings > System > HTTPS shows the certificate fingerprint the apps will pin, an on/off switch and an optional own certificate; `MS_HTTPS=off` in `.env` turns it off. Open TCP 8443 in your firewall if you use one. No schema change.
+
 ## Player source -- 2026-12-04
 The player no longer looks for a legacy private Settings build when opening MOXMUS Settings. Public Settings (`org.moxmus.admin`, 1.0.6 and later) and the older public package (`org.movinite.admin`) are unchanged. This is a source change; a new player build is needed before it takes effect on devices.
 

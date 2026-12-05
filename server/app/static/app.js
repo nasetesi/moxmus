@@ -10,7 +10,7 @@ let ME = null, LIBS = [];
 // ---------------------------------------------------------------- helpers
 async function api(path, opts) {
   opts = opts || {};
-  const init = { method: opts.method || "GET", headers: {}, credentials: "same-origin" };
+  const init = { method: opts.method || "GET", headers: { "X-MS-Web": "1" }, credentials: "same-origin" };   // 2.12.0: lets a plain-HTTP sign-in also set ms_http_session
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
   if (opts.keepalive) init.keepalive = true;   // 2.8.8: the request outlives a closing tab
   if (init.method !== "GET" && typeof sgFacts === "function") sgFacts._c = null;   // 2.11.7: a change invalidates the setup guide's cached facts
@@ -3453,6 +3453,43 @@ async function networkPanel(v) {
   if ($("#net-trust")) $("#net-trust").onclick = (e) => { const cur = $("#net-tp").value.trim(); save(cur ? cur + ", " + e.target.dataset.ip : e.target.dataset.ip); };
 }
 
+// ---- 2.12.0: built-in HTTPS (Settings > System)
+async function httpsPanel(v) {
+  const t = await api("/api/settings/https");
+  const box = document.createElement("div");
+  box.className = "panel"; box.id = "https-panel";
+  const url = t.running && t.host ? `https://${t.host}:${t.port}` : "";
+  const until = ts => ts ? new Date(ts * 1000).toLocaleDateString() : "-";
+  const fp = (label, c, id) => c ? `<span>${label}</span><b><code id="${id}" style="word-break:break-all">${esc(c.sha256_colon)}</code></b>` : "";
+  const state = t.env_off ? `<span class="gm-dot off"></span>Off: <code>MS_HTTPS=off</code> is set in <code>.env</code>.`
+    : !t.enabled ? `<span class="gm-dot off"></span>Off. Plain HTTP on port ${t.http_port} only.`
+    : t.running ? `<span class="gm-dot"></span>On at <a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a> (${t.source === "custom" ? "your certificate" : "this server's own certificate"}). Plain HTTP on port ${t.http_port} keeps working.`
+    : `<span class="gm-dot warn"></span>Not running${t.error ? `: ${esc(t.error)}` : ""}. Plain HTTP on port ${t.http_port} keeps working; it retries every minute.`;
+  box.innerHTML = `<h3 style="margin-top:0">HTTPS</h3>
+    <p class="help" style="margin-top:0">${state}</p>
+    ${t.custom_error ? `<div class="inv-warn">${esc(t.custom_error)}</div>` : ""}
+    <label class="aw-row" for="https-on"><span class="sw"><input type="checkbox" id="https-on" ${t.setting_enabled && !t.env_off ? "checked" : ""} ${t.env_off ? "disabled" : ""}><i></i></span>
+      <span class="aw-txt"><b>HTTPS on port ${t.port}</b><span class="aw-hint">Encrypts sign-ins and streams. If you use a firewall, open TCP ${t.port} yourself: MOXMUS never changes firewall rules.</span></span></label>
+    <div class="tech" style="font-size:14px;margin-top:10px">
+      ${fp("Local CA SHA-256", t.ca, "https-ca-fp")}
+      ${fp("Server certificate SHA-256", t.leaf, "https-leaf-fp")}
+      ${t.leaf ? `<span>Valid until</span><b>${until(t.leaf.not_after)}</b><span>Covers</span><b class="path">${esc((t.leaf.names || []).join(", "))}</b>` : ""}
+    </div>
+    <p class="help">Browsers warn about this server's own certificate until you trust its local CA on that device. The MOXMUS apps check the local CA fingerprint above (pinning); compare it when an app asks. The CA stays the same; the server certificate is renewed by itself.</p>
+    <div class="row-actions">${t.ca ? `<a class="btn ghost small" href="/api/tls/ca.pem" download>Download CA (.pem)</a><a class="btn ghost small" href="/api/tls/ca.crt" download>Download CA (.crt)</a>` : ""}<button class="btn ghost small" id="https-renew">Make a new server certificate</button></div>
+    <details style="margin-top:12px"${t.cert_path ? " open" : ""}><summary>Use my own certificate</summary>
+      <div class="form" style="max-width:760px;margin-top:8px">
+        <label for="https-cert">Certificate (full chain)</label><div><input type="text" id="https-cert" value="${esc(t.cert_path)}" placeholder="/etc/ssl/moxmus/fullchain.pem"></div>
+        <label for="https-key">Private key</label><div><input type="text" id="https-key" value="${esc(t.key_path)}" placeholder="/etc/ssl/moxmus/privkey.pem"><div class="help">Files the MOXMUS service user can read. Picked up within 10 minutes when they change. Empty both to go back to this server's own certificate.${t.env_cert ? " MS_TLS_CERT in .env wins over these." : ""}</div></div>
+      </div><button class="btn small" id="https-save">Save</button></details>
+    <div class="err" id="https-err"></div>`;
+  v.appendChild(box);
+  const put = async (body, msg) => { try { await api("/api/settings/https", { method: "PUT", body }); toast(msg); setTimeout(route, 1500); } catch (e) { $("#https-err").textContent = e.message; } };
+  $("#https-on").onchange = e => put({ enabled: e.target.checked }, e.target.checked ? "HTTPS is turning on" : "HTTPS is turning off");
+  $("#https-save").onclick = () => put({ cert_path: $("#https-cert").value.trim(), key_path: $("#https-key").value.trim() }, "Saved");
+  $("#https-renew").onclick = async () => { try { await api("/api/settings/https/renew", { method: "POST" }); toast("New server certificate made"); setTimeout(route, 1500); } catch (e) { $("#https-err").textContent = e.message; } };
+}
+
 // ---- the page an invited person opens (no sign-in needed)
 async function showJoin(token) {
   stopAll();
@@ -4168,6 +4205,7 @@ async function viewSettings(tab) {
     } catch (e) {}
     v.innerHTML = html;
     await networkPanel(v).catch(() => {});
+    await httpsPanel(v).catch(() => {});   // 2.12.0
     $("#ss-all").onchange = async (e) => { try { await api("/api/settings", { method: "PUT", body: { status_all_users: e.target.checked } }); toast(e.target.checked ? "Server status is shown to everyone" : "Server status is shown to admins only"); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); } };
     route._poll = setInterval(() => { const a = document.activeElement; if (a && (a.tagName === "INPUT" || a.tagName === "SELECT")) return; route._keepScroll = true; route(); }, 5000);
   }

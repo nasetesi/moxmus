@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request
 from . import config, db
 
 COOKIE = "ms_session"
+COOKIE_HTTP = "ms_http_session"   # 2.12.0: plain-HTTP twin, see server._set_cookie
 SETTINGS_DEVICE = "MOXMUS Settings"
 SETTINGS_DEVICE_OLD = "Movinite Settings"   # 2.8.5: sessions made before the rename keep working
 
@@ -248,7 +249,7 @@ def session_token_from_request(request):
     if request is None:
         return None
     cookies = getattr(request, "cookies", None) or {}
-    tok = cookies.get(COOKIE) if hasattr(cookies, "get") else None
+    tok = (cookies.get(COOKIE) or cookies.get(COOKIE_HTTP)) if hasattr(cookies, "get") else None
     if tok:
         return tok
     headers = getattr(request, "headers", None) or {}
