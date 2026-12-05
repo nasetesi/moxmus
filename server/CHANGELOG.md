@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.11.7 -- 2026-12-05
+**Settings > Getting started: a first-time setup guide for admins.** `app/static/app.js`, `app/static/style.css`. No server code or schema change (stays 17).
+
+- A panel under the Settings tabs (every tab, admins only) with eight steps: sign in as the administrator, add a library, let the first scan finish, add a TMDB key (optional), add people and choose their libraries, connect apps and TVs, share a library with another server (optional), reach it away from home (optional). Each step uses the real labels of the screen it points to and has buttons that open that tab (the library step has **+ Add library** itself).
+- The users step says that **All libraries** covers movies, TV and music (including libraries added later) and does not include Photos: tick each Photos library by name; the user then sees the whole library.
+- Ticks come from the server: a library exists, a scan has found titles (a finished scan with no files shows a hint), another user or a pending invite exists, a TMDB key is saved and on. Apps, sharing and remote access cannot be known, so those steps have a tick the admin sets. A change made in the page clears the cached facts, so ticks update at once.
+- **Hide steps** / **Show steps** collapses it to a one-line "Next: ..." bar; **Dismiss** hides it and leaves a **Getting started guide** button to bring it back. The choice and the manual ticks are kept per user in the browser. A new server starts open and stays open while it is being set up; an established server (titles already scanned) starts collapsed. The Home "Welcome!" page for an empty server links to it.
+- Tests: new `tests/test_v2117.py` (headless Chrome on a brand-new server: first-run admin, Welcome page, add a library from the guide, ticks, collapse / dismiss / re-open, phone width, no guide for non-admins; synthetic media and fake logins only).
+
 ## 2.11.4 -- 2026-12-04
 **Turning on a burned-in (PGS / VobSub) caption track mid-film no longer waits half a minute.** `app/hwaccel.py`, `app/transcode.py`. No schema change (stays 17).
 

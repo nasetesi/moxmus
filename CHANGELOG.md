@@ -10,6 +10,9 @@ The player no longer looks for a legacy private Settings build when opening MOXM
 ## Player 2.10.6 (versionCode 58) -- 2026-12-04
 - Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise.
 
+## Server 2.11.7 -- 2026-12-05
+Settings now has a **Getting started** guide for a new server, under the tabs. It walks through creating the administrator, adding a library, the first scan, a TMDB key, users and which libraries they see (Photos are ticked per library and are not part of All libraries), connecting apps and TVs, sharing with another server, and reaching the server from outside. Steps tick themselves from what the server already has; the guide can be hidden, dismissed and brought back. No schema change.
+
 ## Server 2.11.4 -- 2026-12-04
 Turning on a picture-based caption track (the kind the server has to draw into the video, common on 4K discs) in the middle of a film took about half a minute before the picture came back. It now takes a few seconds. No schema change.
 

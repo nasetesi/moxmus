@@ -1973,3 +1973,29 @@ video.ph-media{width:100%;height:100%}
 .ph-acl{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;margin:10px 0}
 .ph-acl-u{display:flex;gap:10px;align-items:center}.ph-acl-u .muted{margin-left:auto;font-size:13px}
 @media (max-width:700px){.ph-grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:3px}.ph-albums{grid-template-columns:repeat(2,1fr)}}
+
+/* 2.11.7: Settings > Getting started */
+.setup-guide{max-width:900px}
+.setup-guide .sg-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.setup-guide .sg-head h3{margin:0}
+.setup-guide .sg-sp{flex:1}
+.setup-guide .sg-lead{margin:10px 0 4px}
+.setup-guide .sg-next{margin-top:8px}
+.sg-steps{list-style:none;margin:8px 0 0;padding:0}
+.sg-step{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.sg-step:first-child{border-top:0}
+.sg-check{flex:0 0 22px;width:22px;height:22px;margin-top:1px;border-radius:50%;border:2px solid var(--muted);background:transparent;padding:0;display:inline-block;position:relative}
+button.sg-check{cursor:pointer}
+button.sg-check:hover,button.sg-check:focus-visible{border-color:var(--acc)}
+.sg-step.cur .sg-check{border-color:var(--acc)}
+.sg-step.done .sg-check{background:var(--ok);border-color:var(--ok)}
+.sg-step.done .sg-check::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #0f1115;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.sg-txt{min-width:0;flex:1}
+.sg-t{font-size:15px}
+.sg-step.done .sg-t b{color:var(--muted)}
+.sg-txt p{margin:4px 0 8px;color:var(--text);font-size:14px;line-height:1.5;max-width:70ch}
+.sg-note{color:var(--muted);font-size:13px;margin:0 0 8px}
+.sg-note.warn{color:var(--warn)}
+.sg-act{display:flex;gap:8px;flex-wrap:wrap}
+.sg-act a.btn{text-decoration:none}
+.sg-reopen{display:flex;justify-content:flex-end;margin:-6px 0 12px}

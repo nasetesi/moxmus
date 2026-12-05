@@ -13,6 +13,7 @@ async function api(path, opts) {
   const init = { method: opts.method || "GET", headers: {}, credentials: "same-origin" };
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
   if (opts.keepalive) init.keepalive = true;   // 2.8.8: the request outlives a closing tab
+  if (init.method !== "GET" && typeof sgFacts === "function") sgFacts._c = null;   // 2.11.7: a change invalidates the setup guide's cached facts
   const r = await fetch(path, init);
   if (r.status === 401 && !opts.noAuthRedirect) { showLogin(); throw new Error("Not signed in"); }
   let data = null;
@@ -1689,7 +1690,7 @@ async function viewHome(live) {
   let html = "";
   if (!LIBS.length) {
     html = `<div class="empty"><h2>Welcome!</h2>Add your first library -- a folder on this server or a network share (SMB / NFS).<br><br>
-      ${ME.is_admin ? `<button class="btn" id="addlib0">Add a library</button>` : "Ask an administrator to add a library."}</div>`;
+      ${ME.is_admin ? `<button class="btn" id="addlib0">Add a library</button> <a class="btn ghost" href="#/settings/libraries" id="gs-link">Getting started guide</a>` : "Ask an administrator to add a library."}</div>`;
     v.innerHTML = html; if ($("#addlib0")) $("#addlib0").onclick = () => addLibraryDialog(); return;
   }
   // 1.4.1: Continue watching first (only when something is part-watched); click resumes where you stopped
@@ -3757,6 +3758,112 @@ function bindSharing() {
 }
 
 
+// ---------------------------------------------------------------- 2.11.7 Settings > Getting started (first-time setup guide)
+// A collapsible, dismissible, re-openable panel under the Settings tabs (admins). Steps that the server can answer are
+// ticked from real state (libraries, scans, users, TMDB key); the rest can be ticked by hand. Open / hidden / ticks are
+// kept per user in this browser (localStorage), like the other per-user settings.
+const SG_STEPS = [
+  { id: "admin", title: "Sign in as the administrator",
+    text: `The first time MOXMUS opens it asks you to create the administrator account (a username and a password of 8 or more characters). You are signed in as an administrator now. Add your email under <b>My account</b>, <b>Email</b>, so a forgotten password can be reset.`,
+    acts: [["My account", "#/settings/account"]] },
+  { id: "library", title: "Add your first library",
+    text: `Press <b>+ Add library</b>. Give it a <b>Name</b>, choose the <b>Type</b> (Movies, TV shows, Music, Other videos or Photos) and the <b>Source</b>: <b>Folder on this server</b>, <b>SMB / Windows share</b> or <b>NFS share</b>. <b>Browse</b> picks the folder, and <b>Automatic scan</b> sets how often it is rechecked. Use one library per kind of media. Add as many as you like.`,
+    acts: [["+ Add library", "addlib"], ["Open Libraries", "#/settings/libraries"]] },
+  { id: "scan", title: "Let the first scan finish",
+    text: `Adding a library starts a scan. Watch it under <b>Libraries</b> (Last scan) or on the <b>Scans</b> tab. After you add files later, press <b>Scan</b> on that library; <b>Full rescan</b> re-reads every file and rebuilds thumbnails.`,
+    acts: [["Open Scans", "#/settings/scans"]] },
+  { id: "tmdb", title: "Add a TMDB key for posters and descriptions", optional: true,
+    text: `Get a free key at themoviedb.org and paste it under <b>Metadata</b>. Without a key, titles come from file and folder names.`,
+    acts: [["Open Metadata", "#/settings/metadata"]] },
+  { id: "users", title: "Add people and choose their libraries",
+    text: `Under <b>Users</b>, press <b>+ Invite by email</b> (they choose their own username and password) or open <b>Add a user by hand</b>. Pick a role (<b>Viewer</b>, <b>Viewer + Downloads</b> or <b>Admin</b>) and the libraries they can see. <b>All libraries</b> covers movies, TV and music, including libraries you add later. It does <b>not</b> include Photos: tick each Photos library by name, and that person then sees the whole library. If email is not set up (<b>Email</b> tab), an invite gives you a link and QR code to share yourself.`,
+    acts: [["Open Users", "#/settings/users"], ["Open Email", "#/settings/email"]] },
+  { id: "apps", title: "Connect your apps and TVs", manual: true,
+    text: `In a browser, open this server's address, for example <b>http://192.0.2.10:8099</b> (8099 is the default port). For Android, Android TV and Roku, install the app from moxmus.com/download, enter your server's address and sign in. A TV shows a short code and a QR code: on a phone that is already signed in, scan the QR code, or press <b>Approve a TV sign-in</b> on the sign-in page and type the letters. Signed-in devices are listed under <b>Users</b>, <b>Devices</b>.`,
+    acts: [["Download the apps", "https://moxmus.com/download/", true]] },
+  { id: "share", title: "Share a library with another MOXMUS server", optional: true, manual: true,
+    text: `Under <b>Sharing</b>, <b>Libraries I share</b>, press <b>Create a link</b> (or <b>Invite a server by email</b>), choose the libraries and what the other server may do, and send them the code. They open <b>Sharing</b>, <b>Shared with me</b>, press <b>Add a shared server</b> and paste it. A code works once and expires, and the other server needs no account on yours.`,
+    acts: [["Open Sharing", "#/settings/sharing"]] },
+  { id: "remote", title: "Reach it away from home", optional: true, manual: true,
+    text: `Put MOXMUS behind an HTTPS reverse proxy (for example nginx, with Cloudflare in front if you like). Under <b>System</b>, <b>Reverse proxy</b>, add the proxy's address to <b>Trusted proxies</b> so sign-in limits and Activity see each visitor's real address. Under <b>Email</b>, <b>Invite links</b>, set the <b>Public address</b> (for example https://movies.example.com) so invite and share links use it.`,
+    acts: [["Open System", "#/settings/system"], ["Open Email", "#/settings/email"]] },
+];
+function sgState() { try { return JSON.parse(localStorage.getItem("mx_setup_guide_" + (ME ? ME.id : 0)) || "{}") || {}; } catch (e) { return {}; } }
+function sgSave(st) { try { localStorage.setItem("mx_setup_guide_" + (ME ? ME.id : 0), JSON.stringify(st)); } catch (e) {} }
+// What the server can tell us. Libraries come from LIBS (fresh on every call); users, invites and the TMDB key are cached
+// 15 s per tab, and any change made through api() (POST / PUT / DELETE) clears that cache so ticks update at once.
+async function sgFacts(tab) {
+  if (tab !== "libraries") await refreshLibs();
+  let c = sgFacts._c;
+  if (!(c && c.tab === tab && c.uid === ME.id && Date.now() - c.t < 15000)) {
+    const [users, inv, cfg] = await Promise.all([api("/api/users").catch(() => null), api("/api/invites").catch(() => null), api("/api/settings").catch(() => null)]);
+    c = sgFacts._c = { tab, uid: ME.id, t: Date.now(), users, inv, cfg };
+  }
+  const { users, inv, cfg } = c;
+  const local = (LIBS || []).filter(l => !l.is_remote);
+  const busy = (l) => !!l.scan && (l.scan.state === "scanning" || l.scan.state === "queued");
+  return {
+    hasLib: local.length > 0,
+    scanning: local.some(busy),
+    scanned: local.some(l => l.item_count > 0) && !local.some(busy),
+    emptyScan: local.length > 0 && !local.some(busy) && !local.some(l => l.item_count > 0) && local.some(l => l.last_scan),
+    tmdb: !!(cfg && cfg.tmdb_key_set && cfg.tmdb_enabled),
+    users: !!((users && users.length > 1) || (inv && (inv.invites || []).some(i => i.state === "pending"))),
+  };
+}
+function sgDone(step, f, st) {
+  if (step.id === "admin") return true;
+  if (step.id === "library") return f.hasLib;
+  if (step.id === "scan") return f.scanned;
+  if (step.id === "tmdb") return f.tmdb;
+  if (step.id === "users") return f.users;
+  return !!(st.ticks && st.ticks[step.id]);
+}
+// Never chosen by the user: an old server (a library with titles in it) starts collapsed; a new one starts open,
+// and stays open while they work through it (sgOpened remembers that it has been shown open).
+function sgCollapsed(f, st) { return st.collapsed === undefined ? (f.scanned && !st.opened) : !!st.collapsed; }
+function sgHtml(f, st) {
+  if (st.dismissed) return `<div class="sg-reopen"><button class="btn ghost small" id="sg-open" type="button">Getting started guide</button></div>`;
+  const done = SG_STEPS.map(x => sgDone(x, f, st));
+  const nDone = done.filter(Boolean).length;
+  const collapsed = sgCollapsed(f, st);
+  const nextI = done.indexOf(false);
+  const head = `<div class="sg-head"><h3 id="sg-h">Getting started</h3><span class="chip${nDone === SG_STEPS.length ? " ok" : ""}">${nDone} of ${SG_STEPS.length} done</span><span class="sg-sp"></span>
+    <button class="btn ghost small" id="sg-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="sg-body">${collapsed ? "Show steps" : "Hide steps"}</button>
+    <button class="btn ghost small" id="sg-dismiss" type="button" title="Hide this guide. Reopen it from the Getting started guide button">Dismiss</button></div>`;
+  if (collapsed) return `<section class="panel setup-guide collapsed" id="setup-guide" aria-labelledby="sg-h">${head}<div class="help sg-next">${nextI < 0 ? "Everything is set up." : `Next: ${esc(SG_STEPS[nextI].title)}`}</div></section>`;
+  const li = SG_STEPS.map((x, i) => {
+    const d = done[i], cur = i === nextI;
+    const mark = x.manual
+      ? `<button type="button" class="sg-check" role="checkbox" aria-checked="${d}" data-tick="${x.id}" title="${d ? "Mark as not done" : "Mark as done"}" aria-label="${esc(x.title)}: ${d ? "done" : "not done"}"></button>`
+      : `<span class="sg-check" role="img" aria-label="${d ? "Done" : "Not done"}"></span>`;
+    const note = x.id === "scan" && f.scanning ? `<div class="sg-note">Scanning now&hellip;</div>` : x.id === "scan" && f.emptyScan ? `<div class="sg-note warn">The scan finished but found no files. Check the folder path and that the service user can read it.</div>` : "";
+    const acts = x.acts.map(([l, h, ext]) => h === "addlib" ? `<button class="btn small${d ? " ghost" : ""}" type="button" data-sg-add>${esc(l)}</button>` : `<a class="btn ghost small" href="${h}"${ext ? ` target="_blank" rel="noopener"` : ""}>${esc(l)}</a>`).join("");
+    return `<li class="sg-step${d ? " done" : ""}${cur ? " cur" : ""}">${mark}<div class="sg-txt"><div class="sg-t"><b>${esc(x.title)}</b>${x.optional ? ` <span class="chip pill">Optional</span>` : ""}</div><p>${x.text}</p>${note}<div class="sg-act">${acts}</div></div></li>`;
+  }).join("");
+  return `<section class="panel setup-guide" id="setup-guide" aria-labelledby="sg-h">${head}<div id="sg-body"><p class="help sg-lead">New to MOXMUS? These steps take a server from empty to ready. Ticks come from this server where it can tell; tick the rest yourself.</p><ol class="sg-steps">${li}</ol></div></section>`;
+}
+async function setupGuide(v, tab) {
+  if (!$(".set-tabs", v) || v.dataset.view !== "settings") return;
+  const f = await sgFacts(tab);
+  const draw = () => {
+    const tabs = $(".set-tabs", v);                 // looked up again each time: another render may have replaced the page while we waited
+    if (!tabs || v.dataset.view !== "settings") return;
+    $$("#setup-guide, .sg-reopen", v).forEach(x => x.remove());
+    const st0 = sgState();
+    if (st0.collapsed === undefined && !st0.dismissed && !sgCollapsed(f, st0)) { st0.opened = true; sgSave(st0); }
+    tabs.insertAdjacentHTML("afterend", sgHtml(f, st0));
+    const upd = (fn) => { const st = sgState(); fn(st); sgSave(st); draw(); };
+    const g = (id) => $("#" + id, v);
+    if (g("sg-open")) g("sg-open").onclick = () => upd(st => { st.dismissed = false; st.collapsed = false; });
+    if (g("sg-toggle")) g("sg-toggle").onclick = () => upd(st => { st.collapsed = !sgCollapsed(f, st); });
+    if (g("sg-dismiss")) g("sg-dismiss").onclick = () => { upd(st => { st.dismissed = true; }); toast("Guide hidden. The Getting started guide button brings it back"); };
+    $$("[data-tick]", v).forEach(b => b.onclick = () => upd(st => { st.ticks = st.ticks || {}; st.ticks[b.dataset.tick] = !st.ticks[b.dataset.tick]; }));
+    $$("[data-sg-add]", v).forEach(b => b.onclick = () => addLibraryDialog());
+  };
+  draw();
+}
+
 async function viewSettings(tab) {
   // 1.4.9: non-admins only see their own tabs.  1.5.5: Poster Sounds has its own tab (for everyone).
   // 1.6: fixed left-to-right order; viewers get the same relative order; an unknown / hidden tab opens the first one
@@ -4064,6 +4171,8 @@ async function viewSettings(tab) {
     $("#ss-all").onchange = async (e) => { try { await api("/api/settings", { method: "PUT", body: { status_all_users: e.target.checked } }); toast(e.target.checked ? "Server status is shown to everyone" : "Server status is shown to admins only"); } catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); } };
     route._poll = setInterval(() => { const a = document.activeElement; if (a && (a.tagName === "INPUT" || a.tagName === "SELECT")) return; route._keepScroll = true; route(); }, 5000);
   }
+  // 2.11.7: the "Getting started" guide sits under the tabs, for admins, on every Settings tab
+  if (ME.is_admin) { try { await setupGuide(v, tab); } catch (e) { /* the guide is a help, never a blocker */ } }
 }
 
 // ---------------------------------------------------------------- 1.5.2 hardware transcoding (Settings > Transcoding)
