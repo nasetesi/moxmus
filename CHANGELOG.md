@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.0 -- 2026-12-04
+HTTPS is built in and on by default: the server also answers on https://<server>:8443 with its own certificate, and plain HTTP on 8099 keeps working. Settings > System > HTTPS shows the certificate fingerprint the apps will pin, an on/off switch and an optional own certificate; `MS_HTTPS=off` in `.env` turns it off. Open TCP 8443 in your firewall if you use one. No schema change.
+
 ## Player 2.10.6 (versionCode 58) -- 2026-12-04
 - Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise.
 

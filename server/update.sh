@@ -152,6 +152,22 @@ restart_and_check() {
   return 0
 }
 
+https_note() {
+  # 2.12.0: the server opens HTTPS (default 8443) by itself; the unit file is not changed. Information only.
+  local hp ip st
+  if grep -qiE '^[[:space:]]*MS_HTTPS[[:space:]]*=[[:space:]]*"?(off|0|false|no|disabled)' "$PROJECT_DIR/.env" 2>/dev/null; then
+    echo "    HTTPS: off (MS_HTTPS=off in .env)"; return 0
+  fi
+  hp="$(sed -n 's/^[[:space:]]*MS_HTTPS_PORT[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]*\).*/\1/p' "$PROJECT_DIR/.env" 2>/dev/null | tail -1 || true)"; hp="${hp:-8443}"
+  ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"; ip="${ip:-<server-ip>}"
+  st="not answering yet (see Settings > System > HTTPS)"
+  if command -v curl >/dev/null 2>&1 && curl -sk -m 5 -o /dev/null "https://127.0.0.1:${hp}/api/health"; then st="on"; fi
+  echo "    HTTPS: https://${ip}:${hp}  ${st}; HTTP on the old port keeps working."
+  echo "           It uses this server's own certificate; the fingerprint the apps pin is in Settings > System > HTTPS."
+  echo "           Firewall: if you use one, open TCP ${hp} yourself (this script never changes firewall rules)."
+  echo "           Turn off: add MS_HTTPS=off to $PROJECT_DIR/.env and restart, or Settings > System > HTTPS."
+}
+
 backup_now() {
   # $1 = label (new version).  Writes backups/media-server-pre-<label>-<time>.tgz, prints its path.
   local label="$1" stamp tmp out
@@ -204,9 +220,17 @@ if [ -n "$ROLLBACK" ]; then
     [ -n "$SVC_USER" ] && chown "$SVC_USER:$SVC_USER" "$PROJECT_DIR/data/media-server.db"
   fi
   if [ -d "$TMP/data/secrets" ]; then        # 1.9+: restore the server key + sealed tokens with the database
+    # 2.12.0: a backup from before 2.12 has no tls/ folder; keep today's local CA so apps that pinned it still
+    # trust this server after a later re-upgrade.
+    KEEP_TLS=""
+    if [ ! -d "$TMP/data/secrets/tls" ] && [ -d "$PROJECT_DIR/data/secrets/tls" ]; then
+      KEEP_TLS="$(mktemp -d)"; cp -a "$PROJECT_DIR/data/secrets/tls" "$KEEP_TLS/tls"
+    fi
     rm -rf "$PROJECT_DIR/data/secrets"
     cp -a "$TMP/data/secrets" "$PROJECT_DIR/data/secrets"
-    chmod 700 "$PROJECT_DIR/data/secrets"; chmod 600 "$PROJECT_DIR"/data/secrets/* 2>/dev/null || true
+    if [ -n "$KEEP_TLS" ]; then cp -a "$KEEP_TLS/tls" "$PROJECT_DIR/data/secrets/tls"; rm -rf "$KEEP_TLS"; fi
+    find "$PROJECT_DIR/data/secrets" -type d -exec chmod 700 {} + 2>/dev/null || true
+    find "$PROJECT_DIR/data/secrets" -type f -exec chmod 600 {} + 2>/dev/null || true
     [ -n "$SVC_USER" ] && chown -R "$SVC_USER:$SVC_USER" "$PROJECT_DIR/data/secrets"
   fi
   "$VENV_PY" -m pip install --quiet -r "$PROJECT_DIR/requirements.txt" || true
@@ -361,3 +385,4 @@ trap - ERR
 say "Update complete: v${CUR:-?} -> v$NEW"
 echo "    Backup of the previous version: $BACKUP"
 echo "    Undo:  sudo bash $PROJECT_DIR/update.sh --rollback $BACKUP"
+https_note || true

@@ -83,7 +83,7 @@ def _cookie_token(headers):
     try:
         c = SimpleCookie()
         c.load(raw.decode("latin-1"))
-        m = c.get(auth.COOKIE)
+        m = c.get(auth.COOKIE) or c.get(auth.COOKIE_HTTP)
         return m.value if m else None
     except Exception:
         return None
