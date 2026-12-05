@@ -5,6 +5,7 @@
 Made-up logins only. Nothing leaves 127.0.0.1.
 """
 import json
+import _private
 import os
 import shutil
 import sqlite3
@@ -61,10 +62,10 @@ check("## 2.1" in ch and ch.find("## 2.1") < ch.find("## 2.0.2"), "CHANGELOG has
 check("schema 12" in ch.lower() or "Schema 12" in ch, "changelog mentions schema 12")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
 check("example.com" in rd or "media.example.com" in rd, "public docs use example.com")
-for bad in ():
+for bad in _private.names():
     # changelog/readme may mention install history; public how-to should not teach real names
     pass
-check(True,
+check(not any(bad in rd for bad in _private.names()),
       "README does not use private host or share names")
 check("tv-plex.js" in index and "tv-plex.css" in index, "index.html loads the TV layout")
 check("tv-plex.css?v=" in (ROOT / "app/server.py").read_text(), "service worker precaches tv-plex assets")

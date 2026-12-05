@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.4 -- 2026-12-04
+**Turning on a burned-in (PGS / VobSub) caption track mid-film no longer waits half a minute.** `app/hwaccel.py`, `app/transcode.py`. No schema change (stays 17).
+
+- MS-113: on a 4K film the switch took 34 s on the TV. The first ffmpeg run (`vaapi/full`) was given up after 20 s with "no output", then `vaapi/enc` needed 13 s more. The full run was not broken, only slow: a mid-film start decodes 20 s before the wanted frame, and ffmpeg drops that lead-in at the end of the filter graph, so 480 4K frames went through download, CPU overlay and upload first.
+- `burn_filter_complex()` takes `lead_s` and puts `trim=start=<lead - 0.5>` at the head of the video chain, on every stage. The output `-ss` is kept and still sets the exact first frame. The caption input is not trimmed. Measured on the Arc for the first 6 s at 4K: full 33.8 s -> 7.8 s, enc 18.4 s -> 8.2 s.
+- A VAAPI burn-in now starts at `enc` (CPU decode + GPU encode); `full` stays in the list. With a CPU overlay in the middle, GPU decode buys nothing: steady speed was 0.97x full against 1.56x enc at 4K, 2.4x against 2.9x at 1080p.
+- Tests: new `tests/test_v2114.py`.
+
 ## 2.11.3 -- 2026-12-04
 **A page that is never closed now picks up a server update by itself.** `app/static/app.js`. No schema change (stays 17).
 

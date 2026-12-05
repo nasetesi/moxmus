@@ -130,7 +130,7 @@ class ActivityFormatTest {
     }
 
     @Test fun sharedPlayFromViewerIsReadable() {
-        val ev = ev("""{"kind":"play_start","actor":"alex","title":"Shared Movie","detail":{"mode":"shared","quality":"1080p","peer":"Harbor"},"ts":1}""")
+        val ev = ev("""{"kind":"play_start","actor":"sam","title":"Shared Movie","detail":{"mode":"shared","quality":"1080p","peer":"Harbor"},"ts":1}""")
         val row = ActivityFormat.formatEvent(ev, 2_000L)
         assertEquals("Shared Movie", row.title)
         assertEquals("Watched from Harbor", row.action)
@@ -138,7 +138,7 @@ class ActivityFormatTest {
         assertFalse(ActivityFormat.rawLeak(row.action))
         assertFalse(ActivityFormat.rawLeak(row.subtitle()))
         assertTrue(row.looksClean())
-        val now = ev("""{"username":"alex","item":{"id":-3,"title":"Shared Movie"},"mode":"shared","profile":"1080p","peer_name":"Harbor","shared":true,"started":1,"jti":"abc"}""")
+        val now = ev("""{"username":"sam","item":{"id":-3,"title":"Shared Movie"},"mode":"shared","profile":"1080p","peer_name":"Harbor","shared":true,"started":1,"jti":"abc"}""")
         val n = ActivityFormat.formatNow(now, 2_000L)
         assertTrue(n.action.startsWith("Watching from"))
         assertEquals("abc", ActivityFormat.stopBody(now).getString("jti"))

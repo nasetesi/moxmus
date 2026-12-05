@@ -1,5 +1,6 @@
 """2.3: Skip Intro / Credits, image-subtitle burn-in, auto-skip prefs. 2.2 / 2.1.4 kept."""
 import json, os, shutil, sys, tempfile, time
+import _private
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ check(tuple(int(x) for x in __version__.split(".")) >= (2, 3), "version is 2.3 o
 check("## 2.3" in ch and ch.find("## 2.3") < ch.find("## 2.2"), "CHANGELOG has 2.3 above 2.2")
 check("schema 14" in ch.split("## 2.2")[0].lower() or "schema 14" in ch.lower(), "changelog mentions schema 14")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-for bad in ():
+for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("2.3" in rd, "README mentions 2.3")

@@ -1,5 +1,6 @@
 """2.1.4: rail-first Left, selectable top tabs, faster TV keys; keep 2.1.2 Play focus."""
 import json, os, shutil, sys, tempfile, time, socket, subprocess
+import _private
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +34,7 @@ check(tuple(int(x) for x in __version__.split(".")) >= (2, 1, 4), "version is 2.
 check("## 2.1.4" in ch and ch.find("## 2.1.4") < ch.find("## 2.1.3"), "CHANGELOG has 2.1.4 above 2.1.3")
 check("schema stays 12" in ch.split("## 2.1.3")[0].lower(), "changelog says schema stays 12")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-for bad in ():
+for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
