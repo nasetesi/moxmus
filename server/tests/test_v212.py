@@ -1,5 +1,6 @@
 """2.1.2: hide web header on TV; transparent tab bar; focus-follow; movie-page Play focus."""
 import json, os, shutil, sys, tempfile, threading, time
+import _private
 from http.cookiejar import CookieJar
 from pathlib import Path
 
@@ -33,7 +34,7 @@ print("source")
 check(tuple(int(x) for x in __version__.split(".")) >= (2, 1, 2), "version is 2.1.2 or later, got %s" % __version__)
 check("## 2.1.2" in ch and ch.find("## 2.1.2") < ch.find("## 2.1.1"), "CHANGELOG has 2.1.2 above 2.1.1")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-for bad in ():
+for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")

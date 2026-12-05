@@ -71,7 +71,7 @@ body = {"item": -12, "title": "Aladdin (1992)", "mode": "1440p.hevc", "shared": 
         "play_s": 61.4, "stalls": 7, "stall_s": 12.3, "frags": 30, "frag_ms_avg": 420, "frag_ms_max": 2600, "frag_kbps_avg": 31000,
         "dropped": 310, "frames": 1450, "buffer_s": 3.2, "errors": [{"details": "bufferStalledError", "n": 7, "fatal": False}],
         "secret": "x", "path": "/etc/passwd", "ticket": "abc"}
-user = {"id": 5, "username": "alex"}
+user = {"id": 5, "username": "sam"}
 check(playstats.record(user, body) is True, "a report is kept")
 r = playstats.recent(5)[0]
 check(r["title"] == "Aladdin (1992)" and r["stalls"] == 7 and r["device"]["webview"] is True and r["errors"][0]["details"] == "bufferStalledError", "the numbers are stored")

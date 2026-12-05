@@ -529,6 +529,11 @@ class Session:
             kind = hdrmod.hdr_info(item, probe=True)
             if hdrmod.needs_software_tonemap(kind):
                 self.stage_i = self.stages.index("enc")
+        # 2.11.4 (MS-113): burning a caption track in means download -> CPU overlay -> upload
+        # whatever the stage, so GPU decode buys nothing: measured on the Arc, "full" ran at
+        # 0.97x at 4K (enc 1.56x) and 2.4x at 1080p (enc 2.9x). Start at "enc".
+        if self.burn and self.hw[0] == "vaapi" and "enc" in self.stages:
+            self.stage_i = max(self.stage_i, self.stages.index("enc"))
         self.fallbacks = []
         self.started_at = 0
         if bounds and not self.hevc:
@@ -776,7 +781,8 @@ class Session:
                            else hwaccel.software_scale(h, hdr=hdr_kind(it), item=it))
             method = self.hw[0] if (hw and self.stage != "cpu") else "cpu"
             fc = hwaccel.burn_filter_complex(self.stage if hw else "cpu", method or "cpu",
-                                             ow, oh, burn, base_video_f=base_vf)
+                                             ow, oh, burn, base_video_f=base_vf,
+                                             lead_s=float(out_ss[1]) if out_ss else 0)
             cmd += ["-filter_complex", fc, "-map", "[vout]", "-map", "0:a:%d?" % self.audio_idx, "-dn"]
             if hw:
                 cmd += hw[2] + ["-force_key_frames", "expr:gte(t,n_forced*%g)" % SEG, "-g", "%d" % int(SEG * 30)]

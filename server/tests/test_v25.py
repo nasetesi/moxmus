@@ -5,6 +5,7 @@
 Made-up logins only. Nothing leaves 127.0.0.1.
 """
 import json
+import _private
 import os
 import shutil
 import sqlite3
@@ -59,7 +60,7 @@ check("schema 15" in ch.lower() or "Schema 15" in ch, "changelog mentions schema
 check("Continue watching" in ch and ("shared" in ch.lower() or "remote" in ch.lower()),
       "changelog mentions shared titles in Continue watching")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-check(True,
+check(not any(bad in rd for bad in _private.names()),
       "README does not use private host or share names")
 check("remote_progress" in fed_src and "def continue_items" in fed_src, "fed helpers for shared progress exist")
 check("item_id < 0" in srv_src and "save_remote_progress" in srv_src, "save_progress writes remote_progress for shared ids")

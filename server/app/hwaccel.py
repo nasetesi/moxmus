@@ -353,7 +353,7 @@ def _strip_hwupload(vf):
     return vf
 
 
-def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=None):
+def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=None, lead_s=0):
     """Build a -filter_complex that burns an image subtitle (PGS / VobSub / DVB) into the picture.
 
     2.6.1: never overlay_vaapi. On the Arc A310 (iHD 24.1, ffmpeg 6.1.1) it gave a solid
@@ -370,6 +370,12 @@ def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=Non
     sub = ("[0:%d]format=yuva420p,scale=%d:%d:force_original_aspect_ratio=decrease,"
            "pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black@0[sub]" % (si, w, h, w, h))
     vid = base_video_f or ""
+    # 2.11.4 (MS-113): a start in the middle of a film decodes `lead_s` seconds before the
+    # wanted frame, and ffmpeg only drops them at the END of the graph. At 4K that sent 480
+    # frames through download + overlay + upload for nothing (34 s to the first picture).
+    # Drop them first; the output -ss stays and still sets the exact first frame.
+    lead = float(lead_s or 0) - 0.5
+    pre = ("trim=start=%.3f," % lead) if lead > 0 else ""
     if stage in ("full", "enc") and method in ("vaapi", "qsv"):
         if stage == "full" and method == "vaapi":
             # GPU frames: decode + scale (+ tonemap) on the GPU, then download for the overlay.
@@ -383,7 +389,7 @@ def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=Non
                 vid += ",format=nv12"
         else:
             vid = "scale=%d:%d,format=nv12" % (w, h)
-        vid = "[0:v:0]" + vid + "[base]"
+        vid = "[0:v:0]" + pre + vid + "[base]"
         ov = "[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,hwupload=extra_hw_frames=64[vout]"
         if method == "qsv":
             ov = ("[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,"
@@ -391,9 +397,9 @@ def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=Non
         return "%s;%s;%s" % (vid, sub, ov)
     # Pure CPU (libx264) or nvenc-enc: software chain (keeps the HDR tone-map when given).
     if vid and "vaapi" not in vid and "cuda" not in vid and "qsv" not in vid:
-        vid = "[0:v:0]" + _strip_hwupload(vid) + ",format=yuv420p[base]"
+        vid = "[0:v:0]" + pre + _strip_hwupload(vid) + ",format=yuv420p[base]"
     else:
-        vid = "[0:v:0]scale=%d:%d,format=yuv420p[base]" % (w, h)
+        vid = "[0:v:0]%sscale=%d:%d,format=yuv420p[base]" % (pre, w, h)
     ov = "[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=yuv420p[vout]"
     return "%s;%s;%s" % (vid, sub, ov)
 

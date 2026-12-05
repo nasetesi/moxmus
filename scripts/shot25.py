@@ -19,7 +19,11 @@ OUT.mkdir(parents=True, exist_ok=True)
 DATA = Path("/tmp/ms-v25-preview-data")
 PORT = 8250
 BASE = "http://127.0.0.1:%d" % PORT
-FORBIDDEN = re.compile(r"/workspace/|192\.168\.", re.I)
+# Private names are not kept in the repository: one per line in MOXMUS_PRIVATE_NAMES
+# (default ~/.config/moxmus/private-names).
+_pn = Path(os.environ.get("MOXMUS_PRIVATE_NAMES") or (Path.home() / ".config" / "moxmus" / "private-names"))
+_names = [re.escape(l.strip()) for l in _pn.read_text().splitlines() if l.strip()] if _pn.is_file() else []
+FORBIDDEN = re.compile("|".join(_names + [r"/workspace/", r"192\.168\."]), re.I)
 PHONE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
             "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 

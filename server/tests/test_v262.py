@@ -1,5 +1,6 @@
 """2.6.2: Direct Play start hang — yield preload, start timeout, phone native=1."""
 import os
+import _private
 import re
 import sys
 import tempfile
@@ -51,7 +52,7 @@ check("Waiting for the first picture" in sec or "Direct Play" in sec,
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public docs use 192.0.2.10")
 check("**2.6.2:**" in rd, "install README mentions 2.6.2")
 rd262 = rd.split("**2.6.2:**", 1)[1].split("**2.6.1:**", 1)[0] if "**2.6.2:**" in rd else ""
-for bad in ():
+for bad in _private.names():
     check(bad not in sec and bad not in rd262, "2.6.2 docs do not name %s" % bad)
 
 print("preload yields for Direct Play")

@@ -3,6 +3,9 @@
 ## Player 2.10.6 (versionCode 58) -- 2026-12-04
 - Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise.
 
+## Server 2.11.4 -- 2026-12-04
+Turning on a picture-based caption track (the kind the server has to draw into the video, common on 4K discs) in the middle of a film took about half a minute before the picture came back. It now takes a few seconds. No schema change.
+
 ## Server 2.11.3 -- 2026-12-04
 A TV or browser tab that is never closed now picks up a server update by itself: the page reloads when the server's version changes, but not while something is playing, a photo is open, a dialog is up or you are typing. No schema change.
 

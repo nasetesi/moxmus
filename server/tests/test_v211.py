@@ -1,5 +1,6 @@
 """2.1.1: signed-out TV sign-in chrome, pair-code reuse, rate limit on real client IP, header color."""
 import json, os, sys, tempfile, threading, time, urllib.error, urllib.request
+import _private
 from http.cookiejar import CookieJar
 from pathlib import Path
 
@@ -33,7 +34,7 @@ print("source")
 check(tuple(int(x) for x in __version__.split(".")) >= (2, 1, 1), "version is 2.1.1 or later, got %s" % __version__)
 check("## 2.1.1" in ch and ch.find("## 2.1.1") < ch.find("## 2.1 --"), "CHANGELOG has 2.1.1 above 2.1")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-for bad in ():
+for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("tv-auth" in tvcss and "z-index: 80" in tvcss, "signed-out CSS hides chrome and raises #auth")

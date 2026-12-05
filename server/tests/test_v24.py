@@ -1,5 +1,6 @@
 """2.4: native ExoPlayer caps, Direct Play of HEVC/HDR/surround, JS handoff. 2.3 / 2.1.4 kept."""
 import hashlib, os, sys, tempfile
+import _private
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,7 +48,7 @@ print("source and docs")
 check(tuple(int(x) for x in __version__.split(".")) >= (2, 4), "version is 2.4 or later")
 check("## 2.4" in ch and ch.find("## 2.4") < ch.find("## 2.3"), "CHANGELOG has 2.4 above 2.3")
 check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.0.2.10")
-for bad in ():
+for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
