@@ -20,8 +20,10 @@
 #   4. creates .env from .env.example
 #   5. installs the share mount helper (/usr/local/sbin/media-server-mount) + a sudoers rule that lets
 #      the service run ONLY that helper as root, so SMB/NFS shares can be added from the web UI
-#   6. initialises the database (data/media-server.db) and creates the first admin with a RANDOM
-#      password -- printed once at the end AND saved to <install dir>/ADMIN_PASSWORD (root-only, 600)
+#   6. initialises the database (data/media-server.db). 2.12.1: no account is made here. It prints a one-time
+#      SETUP CODE at the end (also saved to <install dir>/SETUP_CODE, root-only 600, and written to the service log);
+#      open the server in a browser, type the code, and the setup wizard creates the administrator.
+#      --create-admin keeps the old way: user "admin" with a RANDOM password, saved to <install dir>/ADMIN_PASSWORD
 #   7. 1.5.2: looks for a video card (Intel / AMD / NVIDIA), installs its VA-API / oneVPL drivers, gives the
 #      service user the video + render groups, test-encodes on it and turns on hardware transcoding in
 #      Settings when the test passes (Settings > Transcoding can change it; a saved choice is never overridden)
@@ -34,6 +36,7 @@
 #   --port N      web port (default 8099)
 #   --user NAME   service user (default media-server)
 #   --skip-apt    do not apt-get anything (packages already present)
+#   --create-admin  make user "admin" with a random password now instead of the browser setup wizard (pre-2.12.1)
 #   --no-service  only build the venv / .env / database -- no service user, no systemd unit
 #   --help
 #
@@ -44,6 +47,7 @@ APP_NAME="media-server"
 APP_PORT="8099"
 SVC_USER="media-server"
 SKIP_APT="no"
+CREATE_ADMIN="no"
 INSTALL_SERVICE="yes"
 SHARES_DIR="/srv/media-server/shares"
 HELPER_DST="/usr/local/sbin/media-server-mount"
@@ -61,6 +65,7 @@ while [ $# -gt 0 ]; do
     --port)       APP_PORT="${2:?--port needs a number}"; shift ;;
     --user)       SVC_USER="${2:?--user needs a name}"; shift ;;
     --skip-apt)   SKIP_APT="yes" ;;
+    --create-admin) CREATE_ADMIN="yes" ;;
     --no-service) INSTALL_SERVICE="no" ;;
     --help|-h)    awk 'NR>1 && /^#/ && !/shellcheck/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) die "Unknown option: $1  (try --help)" ;;
@@ -218,16 +223,32 @@ CONF
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Database + first admin (random password, generated here)
+# 6. Database + first-run setup code (2.12.1), or with --create-admin the first admin (random password)
 # ---------------------------------------------------------------------------
-say "Database and first admin account"
+say "Database and first-run setup"
 ADMIN_FILE="$PROJECT_DIR/ADMIN_PASSWORD"
-NEW_PW="$("$VENV_PY" -c 'import secrets; print(secrets.token_urlsafe(12))')"
+CODE_FILE="$PROJECT_DIR/SETUP_CODE"
+NEW_PW=""
+[ "$CREATE_ADMIN" = "yes" ] && NEW_PW="$("$VENV_PY" -c 'import secrets; print(secrets.token_urlsafe(12))')"
 INIT_OUT="$(cd "$PROJECT_DIR" && MS_ADMIN_PASSWORD="$NEW_PW" "${RUN_AS[@]}" "$VENV_PY" -m app.cli init 2>&1)" \
   || { echo "$INIT_OUT"; die "database initialisation failed (output above)."; }
 echo "$INIT_OUT" | grep -E '^database:' | sed 's/^/    /'
 ADMIN_CREATED="no"
-if echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=created'; then
+SETUP_CODE="$(echo "$INIT_OUT" | sed -n 's/^SETUP_CODE=//p' | head -n1)"
+if [ -n "$SETUP_CODE" ]; then
+  ( umask 077
+    {
+      echo "MOXMUS first-run setup code -- $(date '+%Y-%m-%d %H:%M:%S %Z')"
+      echo "setup code: $SETUP_CODE"
+      echo ""
+      echo "Open this server in a browser (https://<server>:8443 or http://<server>:$APP_PORT), type the code,"
+      echo "and the setup wizard creates your administrator account. The code stops working once that"
+      echo "account exists; then delete this file:  rm $CODE_FILE"
+      echo "New code:  sudo bash $PROJECT_DIR/setup-code.sh --new"
+    } > "$CODE_FILE" )
+  chmod 600 "$CODE_FILE"; chown root:root "$CODE_FILE" 2>/dev/null || true
+  ok "no account yet: finish setup in a browser with the setup code (saved to $CODE_FILE, mode 600)"
+elif echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=created'; then
   ADMIN_CREATED="yes"
   ( umask 077
     {
@@ -314,7 +335,12 @@ echo "  Open:      http://${IP}:${APP_PORT}"
 echo "  HTTPS:     https://${IP}:8443  (2.12: this server's own certificate; browsers warn until you trust it."
 echo "             Fingerprint for the apps: Settings > System > HTTPS. Firewall: open TCP 8443 yourself if you"
 echo "             use one. Turn off: MS_HTTPS=off in .env)"
-if [ "$ADMIN_CREATED" = "yes" ]; then
+if [ -n "$SETUP_CODE" ]; then
+  echo "  Setup code: $SETUP_CODE      (also in $CODE_FILE)"
+  echo "             Open the address above in a browser and type this code: the setup wizard creates your"
+  echo "             administrator and walks you through libraries, HTTPS and the rest. The code works only"
+  echo "             until the administrator exists. Lost it?  sudo bash $PROJECT_DIR/setup-code.sh"
+elif [ "$ADMIN_CREATED" = "yes" ]; then
   echo "  Username:  admin"
   echo "  Password:  $NEW_PW      (also in $ADMIN_FILE)"
   echo "             You will be asked to choose a new password at first sign-in."
@@ -322,7 +348,7 @@ else
   echo "  Sign in with your existing account.  Forgot it?  sudo bash reset-admin.sh"
 fi
 echo ""
-echo "  Next: Settings -> Libraries -> Add library (local folder, SMB share or NFS export)."
+[ -z "$SETUP_CODE" ] && echo "  Next: Settings -> Libraries -> Add library (local folder, SMB share or NFS export)."
 echo "  Status:   sudo bash $PROJECT_DIR/status.sh"
 echo "  Update:   sudo bash $PROJECT_DIR/update.sh /path/to/media-server-verX.Y.tar.gz"
 echo "$LINE"

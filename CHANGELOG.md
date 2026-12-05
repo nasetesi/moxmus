@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.1 -- 2026-12-05
+A new server is set up in the browser: the installer prints a one-time setup code (also in a root-only file and the service log), and the setup wizard asks for it, creates the administrator and walks through HTTPS, name / language / region, libraries, TMDB, hardware transcoding, email, remote access and inviting people, then lands on Home with the Getting started guide. Progress is saved on the server. Servers set up before 2.12.1 never see it. Includes 2.12.0 (built-in HTTPS) and 2.11.7.
+
 ## Server 2.12.0 -- 2026-12-04
 HTTPS is built in and on by default: the server also answers on https://<server>:8443 with its own certificate, and plain HTTP on 8099 keeps working. Settings > System > HTTPS shows the certificate fingerprint the apps will pin, an on/off switch and an optional own certificate; `MS_HTTPS=off` in `.env` turns it off. Open TCP 8443 in your firewall if you use one. No schema change.
 

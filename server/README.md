@@ -26,9 +26,18 @@ Shortcut: copy `install.sh` and the tarball into the same folder on the server a
 there -- it extracts the newest `media-server-ver*.tar.gz` into `/opt/media-server` and carries on.
 
 The installer apt-installs python3/venv, ffmpeg, cifs-utils, nfs-common; creates the service user,
-the virtualenv, the database, the systemd service; and prints the URL plus a **random admin password**
-(also saved in `/opt/media-server/ADMIN_PASSWORD`, root-only). Sign in as `admin` with it; you will be
-asked to choose your own password. Then delete the file: `sudo rm /opt/media-server/ADMIN_PASSWORD`.
+the virtualenv, the database, the systemd service; and prints the URL plus a one-time **setup code**
+(2.12.1; also saved in `/opt/media-server/SETUP_CODE`, root-only, and written to the service log). Open the
+server in a browser (`https://<server>:8443`, or `http://<server>:8099`), type the code, and the **setup
+wizard** creates your administrator and walks through HTTPS, name / language / region, libraries, TMDB,
+hardware transcoding, email, remote access and inviting people. Progress is saved on the server, so you can
+close the page and come back. The code stops working once the administrator exists; then delete the file:
+`sudo rm /opt/media-server/SETUP_CODE`. Lost the code? `sudo bash /opt/media-server/setup-code.sh` shows it
+(`--new` makes a new one). Wrong codes are limited (5 per address every 15 minutes, 30 per hour in total).
+
+Prefer the old way? `sudo bash install.sh --create-admin` makes user `admin` with a **random password**
+(saved in `/opt/media-server/ADMIN_PASSWORD`, root-only) and skips the wizard. Servers installed or updated
+from before 2.12.1 never see the wizard.
 
 Safe to re-run at any time (it never overwrites `.env`, the database or an existing admin).
 
@@ -509,6 +518,7 @@ sudo bash /opt/media-server/status.sh          # service, version, URL, shares
 sudo systemctl restart media-server
 journalctl -u media-server -e                  # logs
 sudo bash /opt/media-server/reset-admin.sh     # new random password for admin (prints it)
+sudo bash /opt/media-server/setup-code.sh      # 2.12.1: the first-run setup code (only before the first account exists)
 ```
 
 To let the service read a folder you mounted yourself (e.g. owned by another user), add the

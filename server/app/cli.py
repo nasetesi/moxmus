@@ -1,4 +1,4 @@
-"""Command line: python -m app.cli init | reset-admin [username] | scan <library_id|all> | run | hw-setup [--if-unset] [--by NAME] | hw-get"""
+"""Command line: python -m app.cli init | setup-code [--new] | reset-admin [username] | scan <library_id|all> | run | hw-setup [--if-unset] [--by NAME] | hw-get"""
 import os
 import secrets
 import sys
@@ -12,11 +12,31 @@ def cmd_init():
     if db.row("SELECT COUNT(*) n FROM users WHERE is_admin=1 OR role='admin'")["n"]:
         print("ADMIN_STATUS=exists")
         return
-    pw = os.environ.get("MS_ADMIN_PASSWORD") or secrets.token_urlsafe(14)
-    auth.create_user("admin", pw, is_admin=True, must_change=True)
-    print("ADMIN_STATUS=created")
-    if not os.environ.get("MS_ADMIN_PASSWORD"):
-        print("admin password: %s" % pw)
+    if db.row("SELECT COUNT(*) n FROM users")["n"]:
+        print("ADMIN_STATUS=exists")
+        return
+    if os.environ.get("MS_ADMIN_PASSWORD"):
+        # install.sh --create-admin (the pre-2.12.1 way): "admin" with a temporary password, no setup wizard
+        auth.create_user("admin", os.environ["MS_ADMIN_PASSWORD"], is_admin=True, must_change=True)
+        print("ADMIN_STATUS=created")
+        return
+    # 2.12.1: no account is made here; the first person to open the server in a browser types this code and the
+    # setup wizard creates the administrator (MS-118).
+    from . import firstrun
+    print("ADMIN_STATUS=none")
+    print("SETUP_CODE=%s" % firstrun.fmt(firstrun.ensure_code()))
+
+
+def cmd_setup_code(new=False):
+    """2.12.1: print the first-run setup code (--new makes a new one and ends the old one)."""
+    from . import firstrun
+    db.migrate()
+    c = firstrun.ensure_code(new=new)
+    if not c:
+        print("ADMIN_STATUS=exists")
+        print("This server already has accounts; the setup code is no longer used. Locked out? sudo bash reset-admin.sh")
+        return
+    print("SETUP_CODE=%s" % firstrun.fmt(c))
 
 
 def cmd_reset_admin(username="admin"):
@@ -81,6 +101,8 @@ def main(argv):
     c = argv[0]
     if c == "init":
         cmd_init()
+    elif c == "setup-code":
+        cmd_setup_code(new="--new" in argv[1:])
     elif c == "reset-admin":
         cmd_reset_admin(*(argv[1:2] or ["admin"]))
     elif c == "scan":

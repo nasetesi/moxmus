@@ -224,8 +224,11 @@ the file to the server another way, `cd` into that folder first. The file name m
 `media-server-ver2.11.4.tar.gz`.
 
 The installer installs Python, ffmpeg and the share tools, creates a locked-down service user and the systemd service
-`media-server`, and prints the server URL and a **random admin password**. That password is also saved, readable by root
-only, in `/opt/media-server/ADMIN_PASSWORD`. Sign in as `admin` and choose your own password, then delete the file.
+`media-server`, and prints the server URL and a one-time **setup code** (server 2.12.1 and later; also saved, readable by
+root only, in `/opt/media-server/SETUP_CODE`). Open the server in a browser, type the code, and the setup wizard creates
+your administrator account and walks you through the rest. Releases before 2.12.1 (and `install.sh --create-admin`) print
+a **random admin password** instead, saved in `/opt/media-server/ADMIN_PASSWORD`: sign in as `admin`, choose your own
+password, then delete the file.
 The default port is `8099`, for example `http://192.0.2.10:8099`. You can pick another port with
 `sudo bash install.sh --port 8096`.
 

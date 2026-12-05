@@ -202,6 +202,8 @@ def wanted_names():
     add("localhost")
     for n in (os.environ.get("MS_TLS_NAMES") or "").split(","):
         add(n)
+    for n in (_setting("https_names", "") or "").split(","):   # 2.12.1: "Use my own domain" in the setup wizard / Settings
+        add(n)
     pu = (_setting("public_url", "") or "").strip()
     if "://" in pu:
         h = pu.split("://", 1)[1].split("/")[0]
@@ -372,6 +374,41 @@ def cert_info(cert):
             "subject": cert.subject.rfc4514_string(), "issuer": cert.issuer.rfc4514_string(),
             "not_before": int(cert.not_valid_before_utc.timestamp()), "not_after": int(cert.not_valid_after_utc.timestamp()),
             "names": names}
+
+
+CUSTOM_PEM = TLS_DIR / "custom-fullchain.pem"   # 2.12.1: an uploaded certificate (Settings / setup wizard)
+CUSTOM_KEY = TLS_DIR / "custom-key.pem"
+
+
+def save_upload(cert_pem: str, key_pem: str):
+    """2.12.1: store an uploaded certificate chain + key (0600, data/secrets/tls) and return their paths.
+    Raises ValueError when they don't load as a pair (nothing is kept then)."""
+    cert_pem, key_pem = (cert_pem or "").strip(), (key_pem or "").strip()
+    if "BEGIN CERTIFICATE" not in cert_pem or "PRIVATE KEY" not in key_pem:
+        raise ValueError("Paste or choose a PEM certificate (BEGIN CERTIFICATE) and its PEM private key (BEGIN ... PRIVATE KEY)")
+    if len(cert_pem) > 200000 or len(key_pem) > 50000:
+        raise ValueError("Those files are too large to be a certificate and key")
+    _ensure_dir()
+    tc, tk = TLS_DIR / "upload-check.pem", TLS_DIR / "upload-check.key"
+    try:
+        _write(tc, (cert_pem + "\n").encode())
+        _write(tk, (key_pem + "\n").encode())
+        try:
+            check_pair(str(tc), str(tk))
+        except Exception as e:
+            raise ValueError("The certificate and key don't load as a pair: %s" % e)
+        os.replace(tk, CUSTOM_KEY)
+        os.replace(tc, CUSTOM_PEM)
+    finally:
+        for f in (tc, tk):
+            with contextlib.suppress(OSError):
+                f.unlink()
+    return str(CUSTOM_PEM), str(CUSTOM_KEY)
+
+
+def redirect_on():
+    """2.12.1: send browsers that open the web page over plain HTTP to the HTTPS port (off by default)."""
+    return _setting("https_redirect", "0") == "1"
 
 
 def check_pair(cert_file, key_file):

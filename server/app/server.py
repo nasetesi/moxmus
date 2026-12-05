@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import photos  # noqa: E402  (2.11)
 from . import tls  # 2.12.0: built-in HTTPS on MS_HTTPS_PORT (8443)
+from . import firstrun  # 2.12.1: first-run setup wizard (MS-118)
 from . import artwork, auth, browse, folderart, liborder, playlists, preload, sharehealth, titles, config, db, homerows, hwaccel, scanner, settings, shares, sysstat, tmdb, transcode, trickplay
 from . import gmail, mailer, guard, invites, keys, netutil, offline, useractivity, pair, discover, fed, pwreset, subtracks
 from . import dashboard, handoff, push, subsync
@@ -72,6 +73,7 @@ def _startup():
     push.emit("server_started", "%s started" % fed.server_name(), "MOXMUS %s" % __version__, key="boot")
     fed.health_refresh()                            # 2.7.1: first check of the servers that share with this one
     log.info("MOXMUS (media-server) v%s started; data in %s", __version__, config.DATA_DIR)
+    firstrun.announce(("https://<this server>:%d" % tls.port()) if tls.enabled() else "")   # 2.12.1: no users yet -> setup code in the log
 
 
 @app.on_event("startup")
@@ -143,7 +145,7 @@ def movinite_discover(request: Request):
 @app.get("/api/setup-status")
 def setup_status():
     n = db.row("SELECT COUNT(*) AS n FROM users")["n"]
-    return {"needs_setup": n == 0, "version": __version__,
+    return {"needs_setup": n == 0, "firstrun": firstrun.active(), "version": __version__,
             "mail_configured": pwreset.mail_ready(), "password_reset": pwreset.mode()}
 
 
@@ -152,12 +154,165 @@ def setup(request: Request, response: Response, body: dict = Body(...)):
     """First-run: create the admin when the database has no users at all."""
     if db.row("SELECT COUNT(*) AS n FROM users")["n"] > 0:
         raise HTTPException(409, "Already set up")
+    # 2.12.1: whoever creates the first administrator must prove they can read the server's setup code (printed by
+    # install.sh, in the service log and in data/secrets/setup-code): a browser wizard claim cookie, or setup_code here.
+    if not firstrun.claim_ok(request.cookies.get(firstrun.CLAIM_COOKIE)):
+        _firstrun_check_code(request, body.get("setup_code"))
     username, password = (body.get("username") or "").strip(), body.get("password") or ""
     _check_new_user(username, password)
     uid = auth.create_user(username, password, is_admin=True)
+    firstrun.begin_after_admin(uid)
     _set_cookie(request, response, _new_session(request, uid))
     useractivity.record("user_created", user={"id": uid, "username": username}, ip=netutil.client_ip(request), detail={"role": "admin", "first_run": True})
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# 2.12.1: first-run setup wizard (MS-118, see firstrun.py)
+# ---------------------------------------------------------------------------
+def _firstrun_check_code(request, code):
+    ip = netutil.client_ip(request)
+    r = firstrun.check_code(code or "", ip)
+    if r == "used":
+        raise HTTPException(410, {"message": "This server is already set up, so the setup code no longer works. Sign in instead.", "code": "setup_done"})
+    if r == "locked":
+        wait = firstrun.locked_for(ip)
+        raise HTTPException(429, {"message": "Too many wrong setup codes. Try again in %d minute%s." % ((wait + 59) // 60, "" if (wait + 59) // 60 == 1 else "s"),
+                                  "code": "setup_locked", "retry_after": wait})
+    if r != "ok":
+        left = firstrun.tries_left(ip)
+        if not code:
+            msg = "This server needs its setup code first. It was printed by the installer; on the server, run: sudo cat /opt/media-server/SETUP_CODE"
+        else:
+            msg = "That setup code is not right. %s" % ("%d tr%s left before a 15-minute wait." % (left, "y" if left == 1 else "ies") if left else "Wait 15 minutes before trying again.")
+        raise HTTPException(403, {"message": msg, "code": "setup_code_wrong", "tries_left": left})
+
+
+def _firstrun_admin(request: Request):
+    u = auth.user_from_request(request)
+    if not u or not u.get("is_admin"):
+        raise HTTPException(401, "Not signed in")
+    return u
+
+
+def _firstrun_guard():
+    if not firstrun.active():
+        raise HTTPException(409, {"message": "Setup is already finished. Use Settings to change anything.", "code": "setup_done"})
+
+
+@app.get("/api/firstrun")
+def firstrun_get(request: Request):
+    """Public: whether the browser should show the setup wizard, and where it stopped. Upgraded servers: active=false."""
+    act = firstrun.active()
+    out = {"active": act, "version": __version__}
+    if not act:
+        return out
+    n = firstrun.user_count()
+    st = tls.status()
+    out.update({"steps": firstrun.STEPS, "required": sorted(firstrun.REQUIRED), "admin_exists": n > 0,
+                "this_request_https": _is_https(request), "https_running": bool(st.get("running")), "https_port": st.get("port"),
+                "http_port": tls.http_port()})
+    if n == 0:
+        ip = netutil.client_ip(request)
+        claimed = firstrun.claim_ok(request.cookies.get(firstrun.CLAIM_COOKIE))
+        out.update({"claimed": claimed, "step": "admin" if claimed else "claim", "locked_s": firstrun.locked_for(ip),
+                    "done": ["claim"] if claimed else [], "skipped": []})
+        return out
+    u = auth.user_from_request(request)
+    out["signed_in"] = bool(u and u.get("is_admin"))
+    if out["signed_in"]:
+        s = firstrun.state()
+        out.update({"step": s.get("step") or "https", "done": s.get("done") or [], "skipped": s.get("skipped") or []})
+    return out
+
+
+@app.post("/api/firstrun/claim")
+def firstrun_claim(request: Request, response: Response, body: dict = Body(...)):
+    if firstrun.user_count() > 0:
+        raise HTTPException(410, {"message": "This server is already set up, so the setup code no longer works. Sign in instead.", "code": "setup_done"})
+    _firstrun_check_code(request, (body or {}).get("code"))
+    tok = firstrun.new_claim()
+    response.set_cookie(firstrun.CLAIM_COOKIE, tok, httponly=True, samesite="strict", secure=_is_https(request),
+                        max_age=firstrun.CLAIM_TTL_S, path="/api/")
+    useractivity.record("setup_claimed", ip=netutil.client_ip(request), detail={"first_run": True})
+    return {"ok": True, "step": "admin"}
+
+
+@app.post("/api/firstrun/admin")
+def firstrun_admin(request: Request, response: Response, body: dict = Body(...)):
+    if firstrun.user_count() > 0:
+        raise HTTPException(410, {"message": "The administrator already exists. Sign in instead.", "code": "setup_done"})
+    if not firstrun.claim_ok(request.cookies.get(firstrun.CLAIM_COOKIE)):
+        raise HTTPException(403, {"message": "Enter the setup code first (it may have expired after 2 hours).", "code": "setup_claim_needed"})
+    username, password = (body.get("username") or "").strip(), body.get("password") or ""
+    email = (body.get("email") or "").strip() or None
+    _check_new_user(username, password)
+    if email and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(400, "That email address doesn't look right")
+    uid = auth.create_user(username, password, is_admin=True, email=email)
+    firstrun.begin_after_admin(uid)
+    _set_cookie(request, response, _new_session(request, uid))
+    response.delete_cookie(firstrun.CLAIM_COOKIE, path="/api/")
+    useractivity.record("user_created", user={"id": uid, "username": username}, ip=netutil.client_ip(request), detail={"role": "admin", "first_run": True, "wizard": True})
+    return {"ok": True, "step": "https"}
+
+
+@app.put("/api/firstrun/step")
+def firstrun_step(body: dict = Body(...), u=Depends(_firstrun_admin)):
+    """Save progress: {at: step to resume at, step: a step id, done: bool, skipped: bool}."""
+    _firstrun_guard()
+    step, at = body.get("step"), body.get("at")
+    if step == "libraries" and body.get("done") and not db.row("SELECT COUNT(*) AS n FROM libraries")["n"]:
+        raise HTTPException(400, "Add at least one library first")
+    try:
+        s = firstrun.mark(step, done=bool(body.get("done")), skipped=bool(body.get("skipped")), at=at) if step else firstrun.mark("finish", at=at)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "step": s.get("step"), "done": s.get("done"), "skipped": s.get("skipped")}
+
+
+@app.get("/api/firstrun/summary")
+def firstrun_summary(request: Request, u=Depends(_firstrun_admin)):
+    """What the Finish page shows: every choice made, the libraries with their scan state, and how to connect."""
+    s = firstrun.state()
+    st = tls.status()
+    host = _host_only(request.headers.get("host") or request.url.netloc)
+    libs = []
+    for l in db.rows("SELECT id, name, kind FROM libraries ORDER BY id"):
+        sc = scanner.status.get(l["id"]) or {}
+        n = db.row("SELECT COUNT(*) AS n FROM items WHERE library_id=?", (l["id"],))["n"]
+        libs.append({"id": l["id"], "name": l["name"], "kind": l["kind"], "items": n,
+                     "scan": sc.get("state") if isinstance(sc, dict) else None})
+    pu = (settings.get("public_url", "") or "").strip().rstrip("/")
+    lan = "http://%s:%d" % (host, tls.http_port()) if host else None
+    return {"server_name": fed.server_name(), "language": settings.tmdb_language(), "libraries": libs,
+            "tmdb": settings.tmdb_enabled(), "hw_mode": settings.get("hw_transcode") or "",
+            "mail_ready": bool(pwreset.mail_ready()), "public_url": pu,
+            "trusted_proxies": settings.get("trusted_proxies", "") or "",
+            "users": db.row("SELECT COUNT(*) AS n FROM users")["n"],
+            "invites": db.row("SELECT COUNT(*) AS n FROM invites")["n"],
+            "https": {"running": bool(st.get("running")), "port": st.get("port"), "source": st.get("source"),
+                      "ca_sha256": (st.get("ca") or {}).get("sha256_colon"),
+                      "url": ("https://%s:%d" % (host, st["port"])) if st.get("running") and host else None,
+                      "redirect": settings.get("https_redirect", "0") == "1"},
+            "connect_url": pu or lan, "lan_url": lan, "download_url": "https://moxmus.com/download/",
+            "done": s.get("done") or [], "skipped": s.get("skipped") or []}
+
+
+@app.post("/api/firstrun/finish")
+def firstrun_finish(u=Depends(_firstrun_admin)):
+    _firstrun_guard()
+    s = firstrun.state()
+    missing = []
+    if "https" not in (s.get("done") or []):
+        missing.append("Secure connection")
+    if not db.row("SELECT COUNT(*) AS n FROM libraries")["n"]:
+        missing.append("Add libraries")
+    if missing:
+        raise HTTPException(400, "Finish these steps first: " + ", ".join(missing))
+    s = firstrun.finish()
+    useractivity.record("settings_changed", user=u, detail={"keys": ["firstrun_finished"]})
+    return {"ok": True, "done": s.get("done"), "skipped": s.get("skipped")}
 
 
 def _check_new_user(username, password):
@@ -1201,6 +1356,8 @@ def get_https_settings(request: Request, u=Depends(auth.require_admin)):
     st["setting_enabled"] = settings.get("https_enabled", "1") != "0"
     st["cert_path"] = settings.get("https_cert_path", "") or ""
     st["key_path"] = settings.get("https_key_path", "") or ""
+    st["redirect"] = tls.redirect_on()                          # 2.12.1
+    st["names"] = settings.get("https_names", "") or ""          # 2.12.1
     st["env_cert"] = bool(os.environ.get("MS_TLS_CERT"))
     st["host"] = _host_only(request.headers.get("host") or request.url.netloc)
     st["this_request_https"] = _is_https(request)
@@ -1213,6 +1370,21 @@ def put_https_settings(body: dict = Body(...), u=Depends(auth.require_admin)):
     if "enabled" in body:
         settings.put("https_enabled", "1" if body.get("enabled") else "0")
         changed.append("https_enabled")
+    if "redirect" in body:   # 2.12.1
+        settings.put("https_redirect", "1" if body.get("redirect") else "0")
+        changed.append("https_redirect")
+    if "names" in body:      # 2.12.1: extra names for this server's own certificate ("Use my own domain")
+        names = []
+        for n in re.split(r"[,\s]+", (body.get("names") or "").strip().lower()):
+            n = n.strip().rstrip(".")
+            if not n:
+                continue
+            if not re.match(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", n):
+                raise HTTPException(400, "Not a domain name: %s" % n[:80])
+            if n not in names:
+                names.append(n)
+        settings.put("https_names", ",".join(names[:10]))
+        changed.append("https_names")
     if "cert_path" in body or "key_path" in body:
         c = (body.get("cert_path") or "").strip()
         k = (body.get("key_path") or "").strip()
@@ -1230,6 +1402,21 @@ def put_https_settings(body: dict = Body(...), u=Depends(auth.require_admin)):
         useractivity.record("settings_changed", user=u, detail={"keys": changed})
         tls.poke()
     return {"ok": True, "changed": changed}
+
+
+@app.post("/api/settings/https/upload")
+def upload_https_cert(body: dict = Body(...), u=Depends(auth.require_admin)):
+    """2.12.1: upload your own certificate (full chain) and key as PEM text; they are kept in data/secrets/tls (0600)
+    and used instead of this server's own certificate."""
+    try:
+        c, k = tls.save_upload(body.get("cert_pem") or "", body.get("key_pem") or "")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    settings.put("https_cert_path", c)
+    settings.put("https_key_path", k)
+    useractivity.record("settings_changed", user=u, detail={"keys": ["https_cert_upload"]})
+    tls.poke()
+    return {"ok": True, "cert_path": c, "key_path": k}
 
 
 @app.post("/api/settings/https/renew")
@@ -4439,7 +4626,16 @@ def service_worker():
 
 
 @app.get("/")
-def index():
+def index(request: Request):
+    # 2.12.1: Settings > System > HTTPS "Send browsers to HTTPS". Only the web page itself, opened straight (not through
+    # a reverse proxy) over plain HTTP: apps, the Roku channel, the API, streams and invite links are never redirected.
+    if tls.redirect_on() and request.url.scheme == "http" and tls._state.get("running") \
+            and not any(request.headers.get(h) for h in ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "forwarded")) \
+            and "roku" not in (request.headers.get("user-agent") or "").lower():
+        host = _host_only(request.headers.get("host") or request.url.netloc)
+        if host:
+            q = ("?" + request.url.query) if request.url.query else ""
+            return RedirectResponse("https://%s:%d/%s" % (host, tls.port(), q), status_code=307)
     return _index_response()
 
 

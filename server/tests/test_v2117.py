@@ -78,6 +78,9 @@ def main():
     movies = Path(TMP) / "media" / "movies"
     make_media(movies)
     db.migrate()
+    # 2.12.1: a new server now opens the setup wizard (tests/test_v2121.py). This test keeps checking the 2.11.7 guide on a
+    # server whose administrator was made the pre-wizard way (install.sh --create-admin / a 2.11.x install): no wizard.
+    auth.create_user("setup-admin", "Fake-Pass-2117", is_admin=True)
     log = open(Path(TMP) / "server.log", "w")
     srv = subprocess.Popen([sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", str(PORT), "--log-level", "warning"],
                            cwd=str(ROOT), env=dict(os.environ), stdout=log, stderr=subprocess.STDOUT)
@@ -112,12 +115,13 @@ def run(movies):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
 
-        # ---- the real first run: create the administrator
+        # ---- first sign-in of the administrator (made before the server started; 2.12.1 has no one-form first run)
         pg.goto(BASE + "/", wait_until="domcontentloaded")
-        pg.wait_for_selector("#setupf", timeout=20000)
+        pg.wait_for_selector("#loginf", timeout=20000)
+        check(pg.locator("#fr").count() == 0, "an administrator made outside the wizard: no setup wizard")
         shot(pg, "01-first-run-create-admin.png")
-        pg.fill("#su", "setup-admin"); pg.fill("#sp", "Fake-Pass-2117"); pg.fill("#sp2", "Fake-Pass-2117")
-        pg.click("#setupf button[type=submit]")
+        pg.fill("#lu", "setup-admin"); pg.fill("#lp", "Fake-Pass-2117")
+        pg.click("#loginf button[type=submit]")
         pg.wait_for_selector("#addlib0", timeout=20000)
         check(pg.is_visible("#gs-link"), "the Welcome page links to the Getting started guide")
         shot(pg, "02-welcome-no-library.png")

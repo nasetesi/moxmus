@@ -19,8 +19,9 @@ async function api(path, opts) {
   let data = null;
   const ct = r.headers.get("content-type") || "";
   if (ct.includes("json")) data = await r.json(); else data = await r.text();
-  if (!r.ok) { const msg = (data && data.detail) ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : ("HTTP " + r.status);
-    const err = new Error(msg); err.status = r.status; if (data && data.code) err.code = data.code;
+  if (!r.ok) { const dd = data && data.detail;
+    const msg = dd ? (typeof dd === "string" ? dd : (typeof dd.message === "string" ? dd.message : JSON.stringify(dd))) : ("HTTP " + r.status);   // 2.12.1: {message, code} details
+    const err = new Error(msg); err.status = r.status; if (data && data.code) err.code = data.code; else if (dd && typeof dd === "object" && dd.code) err.code = dd.code;
     if (r.status === 403 && err.code === "must_change_pw" && !opts.noAuthRedirect && typeof forcePasswordChange === "function") forcePasswordChange();
     throw err; }
   return data;
@@ -604,19 +605,6 @@ async function showPairApprove(code) {
   };
   focusAuth();
 }
-function showSetup() {
-  showAuth(`<form class="auth-box" id="setupf"><h1 class="auth-brand"><img class="auth-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="300" height="143"></h1><h2 class="auth-h">Welcome</h2><div class="muted">Create the administrator account.</div>
-    <label>Username</label><input type="text" id="su" value="admin">
-    <label>Password (8+ characters)</label><input type="password" id="sp" autocomplete="new-password">
-    <label>Repeat password</label><input type="password" id="sp2" autocomplete="new-password">
-    <button class="btn" type="submit">Create account</button><div class="err" id="serr"></div></form>`);
-  $("#setupf").onsubmit = async (e) => {
-    e.preventDefault();
-    if ($("#sp").value !== $("#sp2").value) { $("#serr").textContent = "Passwords do not match"; return; }
-    try { await api("/api/setup", { method: "POST", body: { username: $("#su").value, password: $("#sp").value }, noAuthRedirect: true }); boot(); }
-    catch (err) { $("#serr").textContent = err.message; }
-  };
-}
 function forcePasswordChange() {
   if ($("#modal").dataset.locked) return;
   $("#modal").dataset.locked = "1";
@@ -911,6 +899,380 @@ if (typeof ResizeObserver === "function") {
 }
 window.addEventListener("resize", syncTopH);
 
+// ---------------------------------------------------------------- 2.12.1: first-run setup wizard (MS-118)
+// Shown only while the server says /api/firstrun active: a brand-new server with no accounts, or one whose
+// administrator was made here and Finish was not pressed yet. Servers set up before 2.12.1 never see it.
+// Progress is saved on the server after every step (PUT /api/firstrun/step), so a reload resumes where it stopped.
+const FR_STEPS = [
+  { id: "claim", t: "Claim this server", req: true },
+  { id: "admin", t: "Create the administrator", req: true },
+  { id: "https", t: "Secure connection", req: true },
+  { id: "server", t: "Name, language and region" },
+  { id: "libraries", t: "Add libraries", req: true },
+  { id: "tmdb", t: "Posters and descriptions" },
+  { id: "transcoding", t: "Hardware transcoding" },
+  { id: "email", t: "Email" },
+  { id: "remote", t: "Away from home" },
+  { id: "people", t: "Invite people" },
+  { id: "finish", t: "Finish", req: true },   // not skippable (no "optional" tag); Finish itself checks the required steps
+];
+const FR_LANGS = [["en", "English"], ["es", "Español"], ["fr", "Français"], ["de", "Deutsch"], ["it", "Italiano"], ["pt", "Português"], ["nl", "Nederlands"],
+  ["sv", "Svenska"], ["da", "Dansk"], ["nb", "Norsk"], ["fi", "Suomi"], ["pl", "Polski"], ["cs", "Čeština"], ["tr", "Türkçe"], ["ru", "Русский"], ["uk", "Українська"],
+  ["el", "Ελληνικά"], ["he", "עברית"], ["ar", "العربية"], ["hi", "हिन्दी"], ["ja", "日本語"], ["ko", "한국어"], ["zh", "中文"], ["id", "Bahasa Indonesia"], ["th", "ไทย"], ["vi", "Tiếng Việt"]];
+const FR_REGIONS = [["US", "United States"], ["CA", "Canada"], ["GB", "United Kingdom"], ["IE", "Ireland"], ["AU", "Australia"], ["NZ", "New Zealand"], ["IN", "India"],
+  ["DE", "Germany"], ["AT", "Austria"], ["CH", "Switzerland"], ["FR", "France"], ["BE", "Belgium"], ["NL", "Netherlands"], ["ES", "Spain"], ["MX", "Mexico"], ["AR", "Argentina"],
+  ["BR", "Brazil"], ["PT", "Portugal"], ["IT", "Italy"], ["SE", "Sweden"], ["NO", "Norway"], ["DK", "Denmark"], ["FI", "Finland"], ["PL", "Poland"], ["CZ", "Czechia"],
+  ["TR", "Türkiye"], ["GR", "Greece"], ["IL", "Israel"], ["AE", "United Arab Emirates"], ["ZA", "South Africa"], ["JP", "Japan"], ["KR", "South Korea"], ["CN", "China"],
+  ["TW", "Taiwan"], ["HK", "Hong Kong"], ["SG", "Singapore"], ["PH", "Philippines"], ["ID", "Indonesia"], ["TH", "Thailand"], ["VN", "Vietnam"], ["UA", "Ukraine"], ["RU", "Russia"]];
+let FR = null;        // the server's answer from /api/firstrun while the wizard is open
+let FR_ON = false;    // route() draws the wizard instead of a page while this is set
+async function frLoad() { FR = await api("/api/firstrun", { noAuthRedirect: true }); return FR; }
+function frIdx(id) { return FR_STEPS.findIndex(s => s.id === id); }
+function frStop() { clearInterval(frStop._t); frStop._t = null; }
+// boot(): true when the wizard took the page (no shell, no Home)
+async function showFirstRun() {
+  try { await frLoad(); } catch (e) { return false; }
+  if (!FR.active) { FR_ON = false; return false; }
+  if (FR.admin_exists && !FR.signed_in) { FR_ON = false; return false; }   // sign in first; boot() comes back here
+  if (FR.admin_exists) { ME = await api("/api/me", { noAuthRedirect: true }); await refreshLibs().catch(() => {}); }
+  FR_ON = true;
+  frRender(FR.step || "claim");
+  return true;
+}
+async function frGo(at, mark) {
+  // mark: {done: true} | {skipped: true} for the step being left
+  if (FR.admin_exists) {
+    const r = await api("/api/firstrun/step", { method: "PUT", body: Object.assign({ at }, mark ? Object.assign({ step: FR.step }, mark) : {}) });
+    Object.assign(FR, { step: r.step, done: r.done, skipped: r.skipped });
+  } else FR.step = at;
+  frRender(at);
+}
+function frNext(id) { const i = frIdx(id); return FR_STEPS[Math.min(i + 1, FR_STEPS.length - 1)].id; }
+function frPrev(id) { const i = frIdx(id); return FR_STEPS[Math.max(i - 1, FR.admin_exists ? 2 : 0)].id; }
+function frRail(cur) {
+  const done = new Set(FR.done || []), skipped = new Set(FR.skipped || []);
+  return `<ol class="fr-rail-list">${FR_STEPS.map((s, i) => {
+    const st = s.id === cur ? "cur" : done.has(s.id) ? "done" : skipped.has(s.id) ? "skipped" : "";
+    const can = FR.admin_exists && i >= 2 && s.id !== cur;
+    const lab = `<span class="fr-dot" aria-hidden="true">${done.has(s.id) && s.id !== cur ? "&#10003;" : i + 1}</span><span class="fr-rt">${esc(s.t)}${s.req ? "" : ` <span class="fr-opt">optional</span>`}${skipped.has(s.id) && s.id !== cur ? ` <span class="fr-opt">skipped</span>` : ""}</span>`;
+    return `<li class="fr-ri ${st}"${s.id === cur ? ` aria-current="step"` : ""}>${can ? `<button type="button" class="fr-rb" data-fr-go="${s.id}">${lab}</button>` : `<span class="fr-rb">${lab}</span>`}</li>`;
+  }).join("")}</ol>`;
+}
+function frShell(id, body, foot) {
+  const i = frIdx(id), s = FR_STEPS[i];
+  const httpWarn = !FR.this_request_https && FR.https_running && ["claim", "admin"].includes(id)
+    ? `<div class="fr-warn" id="fr-http"><b>You're on plain HTTP.</b> Your password would cross the network unencrypted. <a href="https://${esc(location.hostname)}:${FR.https_port}/" id="fr-https-link">Continue at https://${esc(location.hostname)}:${FR.https_port}</a> (your browser warns about this server's own certificate the first time; that's expected).</div>` : "";
+  showAuth(`<div class="fr" id="fr" data-step="${id}">
+    <aside class="fr-rail"><img class="fr-logo" src="/static/logo-full.png?v=mx1" alt="MOXMUS" width="180" height="86"><div class="fr-rail-h">Set up your server</div>${frRail(id)}
+      <div class="fr-rail-foot">v${esc(FR.version || "")} &middot; required steps have no "optional" tag. Everything else can be changed later in Settings.</div></aside>
+    <main class="fr-main"><div class="fr-count">Step ${i + 1} of ${FR_STEPS.length}${s.req ? "" : " &middot; optional"}</div><h1 class="fr-h" id="fr-h" tabindex="-1">${esc(s.t)}</h1>${httpWarn}
+      <div class="fr-body">${body}</div><div class="err" id="fr-err" role="alert"></div>
+      <div class="fr-nav">${foot}</div></main></div>`);
+  $("#auth").classList.add("fr-auth");
+  $$("[data-fr-go]").forEach(b => b.onclick = () => frGo(b.dataset.frGo).catch(e => frErr(e)));
+  const h = $("#fr-h"); if (h) h.focus({ preventScroll: true });
+}
+function frErr(e) { const el = $("#fr-err"); if (el) el.textContent = e && e.message ? e.message : String(e || ""); }
+function frFoot(id, opts) {
+  opts = opts || {};
+  const s = FR_STEPS[frIdx(id)];
+  const back = FR.admin_exists && frIdx(id) > 2 ? `<button class="btn ghost" type="button" id="fr-back">Back</button>` : "";
+  const skip = !s.req && id !== "finish" ? `<button class="btn ghost" type="button" id="fr-skip">Skip for now</button>` : "";
+  return `${back}<span class="fr-sp"></span>${skip}<button class="btn" type="${opts.submit ? "submit" : "button"}" id="fr-next" form="${opts.form || ""}" ${opts.disabled ? "disabled" : ""}>${esc(opts.label || "Continue")}</button>`;
+}
+function frBindNav(id, onNext) {
+  if ($("#fr-back")) $("#fr-back").onclick = () => frGo(frPrev(id)).catch(frErr);
+  if ($("#fr-skip")) $("#fr-skip").onclick = () => frGo(frNext(id), { skipped: true }).catch(frErr);
+  const n = $("#fr-next");
+  if (n && onNext && n.type !== "submit") n.onclick = async () => {
+    frErr(""); n.disabled = true;
+    try { const go = await onNext(); if (go !== false) await frGo(frNext(id), { done: true }); }
+    catch (e) { frErr(e); }
+    if (document.body.contains(n)) n.disabled = false;
+  };
+}
+async function frRender(id) {
+  frStop(); closeModal();
+  if (!FR.admin_exists) id = FR.claimed ? "admin" : "claim";
+  else if (frIdx(id) < 2) id = "https";
+  try { await (FR_VIEWS[id] || FR_VIEWS.https)(id); }
+  catch (e) { if (e && e.status === 401) { FR_ON = false; showLogin(); return; } frErr(e); }
+}
+const FR_VIEWS = {
+  async claim(id) {
+    const wait = FR.locked_s || 0;
+    frShell(id, `<form id="fr-claimf" autocomplete="off"><p class="fr-lead">To make sure the person setting up this server is the person who installed it, type the <b>setup code</b>. The installer printed it at the end, next to the server's address.</p>
+      <label for="fr-code" class="fr-l">Setup code</label><input type="text" id="fr-code" class="fr-code" maxlength="14" placeholder="XXXXX-XXXXX" autocapitalize="characters" spellcheck="false" inputmode="latin" autocomplete="one-time-code" ${wait ? "disabled" : ""}>
+      ${wait ? `<p class="fr-warn">Too many wrong codes. Try again in ${Math.ceil(wait / 60)} minute${Math.ceil(wait / 60) === 1 ? "" : "s"}.</p>` : ""}
+      <details class="fr-more"><summary>Where do I find it?</summary><ul>
+        <li>At the end of the installer's output: <b>Setup code</b>.</li>
+        <li>On the server, in a file only root can read: <code>sudo cat /opt/media-server/SETUP_CODE</code></li>
+        <li>In the service log: <code>sudo journalctl -u media-server | grep -i "setup code"</code></li>
+        <li>Lost it? Make a new one: <code>sudo bash /opt/media-server/setup-code.sh --new</code></li></ul>
+        <p class="help">The code works only until the administrator account exists. Wrong codes are limited to 5 every 15 minutes.</p></details></form>`,
+      frFoot(id, { submit: true, form: "fr-claimf", label: "Claim this server", disabled: !!wait }));
+    $("#fr-code").focus();
+    $("#fr-code").oninput = (e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10); e.target.value = c.length > 5 ? c.slice(0, 5) + "-" + c.slice(5) : c; };
+    $("#fr-claimf").onsubmit = async (e) => {
+      e.preventDefault(); frErr("");
+      const b = $("#fr-next"); b.disabled = true;
+      try { await api("/api/firstrun/claim", { method: "POST", body: { code: $("#fr-code").value }, noAuthRedirect: true }); await frLoad(); frRender("admin"); }
+      catch (er) { frErr(er); b.disabled = false; if (er.status === 410) setTimeout(() => boot(), 1500); if (er.status === 429) { await frLoad().catch(() => {}); frRender("claim"); frErr(er); } }
+    };
+  },
+  async admin(id) {
+    frShell(id, `<form id="fr-adminf" autocomplete="off"><p class="fr-lead">This is the account that runs the server. You can add more people later.</p>
+      <div class="form fr-form"><label for="fr-u">Username</label><input type="text" id="fr-u" value="admin" autocomplete="username" spellcheck="false">
+      <label for="fr-p">Password</label><div><input type="password" id="fr-p" autocomplete="new-password"><div class="help">8 or more characters.</div></div>
+      <label for="fr-p2">Repeat password</label><input type="password" id="fr-p2" autocomplete="new-password">
+      <label for="fr-e">Email for password resets</label><div><input type="text" id="fr-e" inputmode="email" autocomplete="email" placeholder="you@example.com" spellcheck="false"><div class="help">Used only to send you a reset link if you forget the password (once email is set up in step 8). You can add it later under My account.</div></div></div></form>`,
+      frFoot(id, { submit: true, form: "fr-adminf", label: "Create administrator" }));
+    $("#fr-p").focus();
+    $("#fr-adminf").onsubmit = async (e) => {
+      e.preventDefault(); frErr("");
+      if ($("#fr-p").value !== $("#fr-p2").value) { frErr("The passwords don't match"); return; }
+      const b = $("#fr-next"); b.disabled = true;
+      try {
+        await api("/api/firstrun/admin", { method: "POST", body: { username: $("#fr-u").value.trim(), password: $("#fr-p").value, email: $("#fr-e").value.trim() }, noAuthRedirect: true });
+        await frLoad(); ME = await api("/api/me"); await refreshLibs().catch(() => {});
+        frRender(FR.step || "https");
+      } catch (er) { frErr(er); b.disabled = false; if (er.code === "setup_claim_needed") { await frLoad().catch(() => {}); setTimeout(() => frRender("claim"), 1200); } }
+    };
+  },
+  async https(id) {
+    const t = await api("/api/settings/https");
+    const mode0 = t.cert_path ? "own" : (t.names ? "domain" : "builtin");
+    const fp = (c) => c ? `<code class="fr-fp">${esc(c.sha256_colon)}</code>` : `<span class="muted">not made yet</span>`;
+    const state = t.env_off ? `HTTPS is off on this server (<code>MS_HTTPS=off</code> in <code>.env</code>). You can continue on plain HTTP and turn it on later in Settings &rarr; System.`
+      : t.running ? `HTTPS is on at <b>https://${esc(t.host)}:${t.port}</b>${t.source === "custom" ? " with your certificate" : " with this server's own certificate"}. Plain HTTP on port ${t.http_port} keeps working for apps and TVs.`
+      : `HTTPS is starting${t.error ? ` (${esc(t.error)})` : ""}. It retries every minute.`;
+    const opt = (v, title, hint) => `<label class="fr-choice"><input type="radio" name="fr-tls" value="${v}" ${mode0 === v ? "checked" : ""}><span><b>${title}</b><span class="help">${hint}</span></span></label>`;
+    frShell(id, `<p class="fr-lead">${state}</p>
+      <div class="fr-card"><div class="fr-k">This server's certificate authority (SHA-256)</div>${fp(t.ca)}
+        <div class="fr-k">Server certificate (SHA-256)</div>${fp(t.leaf)}
+        ${t.leaf ? `<div class="fr-k">Covers</div><div class="path">${esc((t.leaf.names || []).join(", "))}</div>` : ""}
+        <p class="help">The first time a browser opens the HTTPS address it warns that it doesn't know this certificate. Check that the fingerprint it shows matches the one above, then continue. The MOXMUS apps check the authority fingerprint for you.</p>
+        ${t.ca ? `<div class="row-actions"><a class="btn ghost small" href="/api/tls/ca.crt" download>Download the authority (.crt)</a></div>` : ""}</div>
+      <div class="fr-choices" role="radiogroup" aria-label="Certificate">
+        ${opt("builtin", "Keep this server's own certificate", "Recommended for home use. Nothing to set up; it renews itself.")}
+        ${opt("own", "Upload my own certificate", "A certificate and private key in PEM format, for example from Let's Encrypt.")}
+        ${opt("domain", "Use my own domain name", "Add a name you point at this server (e.g. media.example.com) to this server's own certificate.")}</div>
+      <div class="fr-sub" id="fr-own" ${mode0 === "own" ? "" : "hidden"}><div class="form fr-form">
+        <label for="fr-certf">Certificate (full chain)</label><div><input type="file" id="fr-certf" accept=".pem,.crt,.cer,text/plain">${t.cert_path ? `<div class="help">In use: <span class="path">${esc(t.cert_path)}</span>. Choose files to replace it.</div>` : ""}</div>
+        <label for="fr-keyf">Private key</label><div><input type="file" id="fr-keyf" accept=".pem,.key,text/plain"><div class="help">Kept on this server only (data/secrets/tls, readable by the MOXMUS service alone).</div></div></div></div>
+      <div class="fr-sub" id="fr-dom" ${mode0 === "domain" ? "" : "hidden"}><div class="form fr-form"><label for="fr-names">Domain name</label><div><input type="text" id="fr-names" value="${esc(t.names || "")}" placeholder="media.example.com" spellcheck="false">
+        <div class="help">Separate more than one with commas. Browsers still ask you to trust this server's certificate authority. For a publicly trusted certificate, upload your own or use a reverse proxy (step 9).</div></div></div></div>
+      <label class="aw-row fr-sw" for="fr-redir"><span class="sw"><input type="checkbox" id="fr-redir" ${t.redirect ? "checked" : ""} ${t.running ? "" : "disabled"}><i></i></span>
+        <span class="aw-txt"><b>Send browsers to HTTPS</b><span class="aw-hint">When someone opens the web page at http://&hellip;:${t.http_port}, take them to the HTTPS address. Apps, TVs, streams and invite links keep using HTTP, so nothing that's already connected breaks.</span></span></label>`,
+      frFoot(id));
+    $$("input[name=fr-tls]").forEach(r => r.onchange = () => { $("#fr-own").hidden = r.value !== "own" || !r.checked; $("#fr-dom").hidden = r.value !== "domain" || !r.checked; });
+    frBindNav(id, async () => {
+      const mode = ($("input[name=fr-tls]:checked") || {}).value || "builtin";
+      const body = { redirect: $("#fr-redir").checked };
+      if (mode === "own") {
+        const cf = $("#fr-certf").files[0], kf = $("#fr-keyf").files[0];
+        if (cf || kf || !t.cert_path) {
+          if (!cf || !kf) throw new Error("Choose both the certificate file and the private key file");
+          await api("/api/settings/https/upload", { method: "POST", body: { cert_pem: await cf.text(), key_pem: await kf.text() } });
+        }
+        body.names = "";
+      } else {
+        if (t.cert_path) { body.cert_path = ""; body.key_path = ""; }
+        body.names = mode === "domain" ? $("#fr-names").value.trim() : "";
+        if (mode === "domain" && !body.names) throw new Error("Type the domain name, or keep this server's own certificate");
+      }
+      await api("/api/settings/https", { method: "PUT", body });
+    });
+  },
+  async server(id) {
+    const [em, cfg] = await Promise.all([api("/api/settings/email"), api("/api/settings")]);
+    const cur = (cfg.tmdb_language || navigator.language || "en-US").split("-");
+    const lang = (cur[0] || "en").toLowerCase(), reg = (cur[1] || (navigator.language || "").split("-")[1] || "US").toUpperCase();
+    const nm = (em.server_name === "MOXMUS" || em.server_name === "Movinite") ? "" : (em.server_name || "");
+    frShell(id, `<p class="fr-lead">How this server introduces itself, and which language and country to use for titles, descriptions and age ratings.</p>
+      <div class="form fr-form"><label for="fr-name">Server name</label><div><input type="text" id="fr-name" value="${esc(nm)}" placeholder="MOXMUS" maxlength="60"><div class="help">Shown in the apps, in invite emails and to servers you share with.</div></div>
+      <label for="fr-lang">Language</label><select id="fr-lang">${FR_LANGS.map(([k, l]) => `<option value="${k}" ${k === lang ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+      <label for="fr-reg">Region</label><div><select id="fr-reg">${FR_REGIONS.map(([k, l]) => `<option value="${k}" ${k === reg ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><div class="help">Used for titles and age ratings from TMDB (for example <code>${esc(lang)}-${esc(reg)}</code>).</div></div></div>`,
+      frFoot(id));
+    const syncCode = () => { const c = $(".fr-form code"); if (c) c.textContent = $("#fr-lang").value + "-" + $("#fr-reg").value; };
+    $("#fr-lang").onchange = syncCode; $("#fr-reg").onchange = syncCode;
+    frBindNav(id, async () => {
+      await api("/api/settings/email", { method: "PUT", body: { server_name: $("#fr-name").value.trim() } });
+      await api("/api/settings", { method: "PUT", body: { tmdb_language: $("#fr-lang").value + "-" + $("#fr-reg").value } });
+    });
+  },
+  async libraries(id) {
+    await refreshLibs();
+    const local = LIBS.filter(l => !l.is_remote);
+    const busy = (l) => !!l.scan && (l.scan.state === "scanning" || l.scan.state === "queued");
+    const state = (l) => busy(l) ? `<span class="chip pill">Scanning&hellip;</span>` : l.item_count ? `<span class="chip ok pill">${l.item_count} title${l.item_count === 1 ? "" : "s"}</span>` : l.last_scan ? `<span class="chip warn pill">No files found</span>` : `<span class="chip pill">Waiting to scan</span>`;
+    frShell(id, `<p class="fr-lead">A library is a folder of one kind of media: a folder on this server, or an SMB / NFS share on your network. Add as many as you like. Each one starts scanning in the background while you carry on.</p>
+      ${local.length ? `<div class="tbl-wrap"><table class="fr-libs"><tr><th>Name</th><th>Type</th><th>Folder</th><th>Scan</th></tr>${local.map(l => `<tr><td><b>${esc(l.name)}</b></td><td>${esc(({ movies: "Movies", tv: "TV shows", music: "Music", other: "Other videos", photos: "Photos" })[l.kind] || l.kind)}</td><td class="path">${esc(l.path || "")}</td><td>${state(l)}</td></tr>`).join("")}</table></div>`
+        : `<div class="fr-empty">No libraries yet.</div>`}
+      <div class="row-actions"><button class="btn${local.length ? " ghost" : ""}" type="button" id="fr-addlib">+ Add library</button></div>
+      <p class="help">Photos libraries start admin-only: to share one, tick it by name for each person (<b>All libraries</b> doesn't include Photos).</p>`,
+      frFoot(id, { disabled: !local.length }));
+    $("#fr-addlib").onclick = () => addLibraryDialog({ onAdded: () => frRender("libraries") });
+    frBindNav(id, async () => { if (!LIBS.filter(l => !l.is_remote).length) throw new Error("Add at least one library first"); });
+    if (local.some(busy) || local.some(l => !l.last_scan)) frStop._t = setInterval(async () => {
+      if (FR.step !== "libraries" && $("#fr") && $("#fr").dataset.step !== "libraries") return frStop();
+      if ($("#modal") && !$("#modal").classList.contains("hidden")) return;
+      try { await refreshLibs(); const now = LIBS.filter(l => !l.is_remote); $$(".fr-libs tr").forEach((tr, i) => { if (i && now[i - 1]) tr.lastElementChild.innerHTML = state(now[i - 1]); }); if (!now.some(busy) && now.every(l => l.last_scan)) frStop(); } catch (e) {}
+    }, 2500);
+  },
+  async tmdb(id) {
+    const cfg = await api("/api/settings");
+    frShell(id, `<p class="fr-lead">With a free key from The Movie Database (TMDB), movies and shows get posters, descriptions, cast and age ratings. Without one, titles come from the file and folder names.</p>
+      ${cfg.tmdb_key_set ? `<div class="fr-ok">A key is saved${cfg.tmdb_enabled ? " and in use" : ""}. Type a new one to replace it.</div>` : ""}
+      <div class="form fr-form"><label for="fr-tk">TMDB API key</label><div><input type="text" id="fr-tk" placeholder="${cfg.tmdb_key_set ? "saved — type to replace" : "API key or read access token"}" autocomplete="off" spellcheck="false">
+        <div class="help">Get one at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> (free account, "Developer" use). The key is checked before it's saved.</div></div></div>`,
+      frFoot(id, { label: "Save and continue" }));
+    frBindNav(id, async () => {
+      const k = $("#fr-tk").value.trim();
+      if (!k && !cfg.tmdb_key_set) { await frGo(frNext(id), { skipped: true }); return false; }
+      if (k) await api("/api/settings", { method: "PUT", body: { tmdb_key: k, tmdb_enabled: true } });
+    });
+  },
+  async transcoding(id) {
+    let st = await api("/api/hw");
+    const draw = () => {
+      const cards = ((st.detect || {}).cards || []);
+      const usable = cards.filter(c => (c.methods || []).length);
+      const act = st.active || {};
+      const on = st.mode !== "off";
+      frShell(id, `<p class="fr-lead">A video card can convert videos that a browser or TV can't play directly, using far less CPU, so more people can watch at once. When it can't, the CPU takes over.</p>
+        <div class="fr-card">${cards.length ? `<div class="fr-k">Found</div>${cards.map(c => `<div class="fr-gpu"><b>${esc(c.name)}</b> <span class="help">${(c.methods || []).length ? c.methods.map(m => esc(HW_LABEL[m] || m)).join(", ") : esc(c.note || "no video encoder")}</span></div>`).join("")}`
+          : `<div class="fr-k">Found</div><div>No video card. Videos are converted on the CPU.</div>`}
+          <div class="fr-k">In use now</div><div>${act.method ? `<span class="hw-badge">GPU</span> ${esc(HW_LABEL[act.method] || act.method)} on ${esc(act.name || act.device || "")}` : on ? (act.resolving ? "Checking the video card&hellip;" : "CPU (no working video card yet)") : "CPU (hardware transcoding is off)"}</div>
+          <div class="row-actions"><button class="btn ghost small" type="button" id="fr-hwscan">Look for video cards again</button></div></div>
+        <label class="aw-row fr-sw" for="fr-hw"><span class="sw"><input type="checkbox" id="fr-hw" ${on ? "checked" : ""}><i></i></span>
+          <span class="aw-txt"><b>Use the video card for transcoding</b><span class="aw-hint">${usable.length ? "On: MOXMUS tests each method and uses the first that works (VAAPI, Intel QSV, then NVIDIA NVENC)." : "No usable card was found, so this has no effect until one is."} Fine-tune it later in Settings &rarr; Transcoding.</span></span></label>`,
+        frFoot(id));
+      $("#fr-hwscan").onclick = async (e) => { e.target.disabled = true; e.target.textContent = "Looking&hellip;"; try { st = await api("/api/hw/scan", { method: "POST" }); } catch (er) { frErr(er); } draw(); };
+      frBindNav(id, async () => { await api("/api/hw", { method: "PUT", body: { mode: $("#fr-hw").checked ? "auto" : "off", device: st.device || "" } }); });
+    };
+    draw();
+  },
+  async email(id) {
+    const s = await api("/api/settings/email");
+    const m = s.smtp || {};
+    const isG = (m.provider || "gmail") === "gmail";
+    frShell(id, `<p class="fr-lead">MOXMUS can email invites and password-reset links from your own address. Without email, invites give you a link and QR code to pass on yourself.</p>
+      ${m.configured ? `<div class="fr-ok">Sending as ${esc(m.from_addr || m.user || "")}${m.status === "ok" ? " (tested)" : ""}.</div>` : ""}
+      <div class="form fr-form"><label for="fr-mprov">Send with</label><select id="fr-mprov"><option value="gmail" ${isG ? "selected" : ""}>Gmail (app password)</option><option value="custom" ${isG ? "" : "selected"}>Other email (SMTP server)</option></select>
+        <label for="fr-muser" id="fr-muser-l">${isG ? "Gmail address" : "Username"}</label><input type="text" id="fr-muser" value="${esc(m.user || "")}" placeholder="${isG ? "you@gmail.com" : "you@example.com"}" autocomplete="off" spellcheck="false" inputmode="email">
+        <label for="fr-mpw" id="fr-mpw-l">${isG ? "App password" : "Password"}</label><div><input type="password" id="fr-mpw" placeholder="${m.password_saved ? "saved — type to replace" : ""}" autocomplete="new-password"><div class="help fr-g" ${isG ? "" : "hidden"}>A 16-letter Google <b>app password</b>, not your normal password (Google account &rarr; Security &rarr; 2-Step Verification &rarr; App passwords).</div></div>
+        <label for="fr-mname">From name</label><input type="text" id="fr-mname" value="${esc(m.from_name || m.suggested_from_name || "")}" maxlength="80" placeholder="Your name">
+        <label for="fr-mhost" class="fr-c" ${isG ? "hidden" : ""}>SMTP server</label><input type="text" id="fr-mhost" class="fr-c" ${isG ? "hidden" : ""} value="${esc(isG ? "" : m.host || "")}" placeholder="smtp.example.com" spellcheck="false">
+        <label for="fr-mport" class="fr-c" ${isG ? "hidden" : ""}>Port</label><input type="number" id="fr-mport" class="fr-c" ${isG ? "hidden" : ""} min="1" max="65535" value="${esc(isG ? 587 : m.port || 587)}" style="max-width:120px">
+        <label for="fr-msec" class="fr-c" ${isG ? "hidden" : ""}>Security</label><select id="fr-msec" class="fr-c" ${isG ? "hidden" : ""}>${[["starttls", "STARTTLS (usually 587)"], ["ssl", "SSL/TLS (usually 465)"], ["none", "None"]].map(([k, l]) => `<option value="${k}" ${(m.security || "starttls") === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <label for="fr-mfrom" class="fr-c" ${isG ? "hidden" : ""}>From address</label><input type="text" id="fr-mfrom" class="fr-c" ${isG ? "hidden" : ""} value="${esc(isG ? "" : m.from_addr || "")}" placeholder="same as username" spellcheck="false"></div>
+      <div class="row-actions"><button class="btn ghost small" type="button" id="fr-mtest" ${m.configured ? "" : "disabled"}>Send a test email to myself</button></div>
+      <p class="help">Prefer Connect Gmail (Google sign-in)? Set it up later in Settings &rarr; Email.</p>`,
+      frFoot(id, { label: "Save and continue" }));
+    $("#fr-mprov").onchange = () => { const g = $("#fr-mprov").value === "gmail"; $$(".fr-c").forEach(e => e.hidden = g); $$(".fr-g").forEach(e => e.hidden = !g); $("#fr-muser-l").textContent = g ? "Gmail address" : "Username"; $("#fr-mpw-l").textContent = g ? "App password" : "Password"; };
+    const save = async () => {
+      const prov = $("#fr-mprov").value;
+      const body = { provider: prov, user: $("#fr-muser").value.trim(), from_name: $("#fr-mname").value.trim() };
+      if ($("#fr-mpw").value) body.password = $("#fr-mpw").value;
+      if (prov === "custom") Object.assign(body, { host: $("#fr-mhost").value.trim(), port: +$("#fr-mport").value, security: $("#fr-msec").value, from_addr: $("#fr-mfrom").value.trim() });
+      await api("/api/settings/smtp", { method: "PUT", body }); $("#fr-mpw").value = "";
+    };
+    $("#fr-mtest").onclick = async () => { frErr(""); try { const r = await api("/api/smtp/test", { method: "POST" }); toast("Test email sent to " + r.to); } catch (e) { frErr(e); } };
+    frBindNav(id, async () => {
+      if (!$("#fr-muser").value.trim() && !m.configured) { await frGo(frNext(id), { skipped: true }); return false; }
+      if ($("#fr-muser").value.trim() !== (m.user || "") || $("#fr-mpw").value || $("#fr-mprov").value !== (m.provider || "gmail") || $("#fr-mname").value.trim() !== (m.from_name || m.suggested_from_name || "")) await save();
+    });
+  },
+  async remote(id) {
+    const [em, net] = await Promise.all([api("/api/settings/email"), api("/api/settings/network").catch(() => ({}))]);
+    frShell(id, `<p class="fr-lead">To watch away from home, put MOXMUS behind an HTTPS reverse proxy (for example nginx or Caddy, with your own domain) and tell it about that here. Skip this if you only watch at home.</p>
+      <div class="form fr-form"><label for="fr-pub">Public address</label><div><input type="text" id="fr-pub" value="${esc(em.public_url || "")}" placeholder="https://movies.example.com" spellcheck="false"><div class="help">The address people use from outside. Invite links, server-share links and password-reset emails use it.</div></div>
+        <label for="fr-tp">Trusted proxies</label><div><input type="text" id="fr-tp" value="${esc(net.trusted_proxies || "")}" placeholder="192.0.2.10" spellcheck="false"><div class="help">The reverse proxy's address (or network, like 192.0.2.0/24), so sign-in limits and Activity see each viewer's real address. Separate more than one with commas.</div></div></div>
+      <p class="help">More in the docs: <a href="https://moxmus.com/docs/remote-access/" target="_blank" rel="noopener">moxmus.com/docs/remote-access</a>.</p>`,
+      frFoot(id, { label: "Save and continue" }));
+    frBindNav(id, async () => {
+      const pu = $("#fr-pub").value.trim(), tp = $("#fr-tp").value.trim();
+      if (!pu && !tp && !em.public_url && !net.trusted_proxies) { await frGo(frNext(id), { skipped: true }); return false; }
+      await api("/api/settings/email", { method: "PUT", body: { public_url: pu } });
+      await api("/api/settings/network", { method: "PUT", body: { trusted_proxies: tp } });
+    });
+  },
+  async people(id) {
+    await refreshLibs();
+    const [users, inv] = await Promise.all([api("/api/users").catch(() => []), api("/api/invites").catch(() => ({}))]);
+    const pend = ((inv && inv.invites) || []).filter(i => i.state === "pending");
+    const others = (users || []).filter(u => u.id !== ME.id);
+    frShell(id, `<p class="fr-lead">Invite the people who'll watch. Each person gets a role and the libraries they can see.</p>
+      <ul class="fr-people">${others.map(u => `<li><b>${esc(u.username)}</b> <span class="help">${esc(u.role_label || u.role || "")}</span></li>`).join("")}${pend.map(i => `<li><b>${esc(i.email || "Invite link")}</b> <span class="help">invited, not joined yet</span></li>`).join("")}</ul>
+      ${others.length || pend.length ? "" : `<div class="fr-empty">Nobody yet.</div>`}
+      <div class="row-actions"><button class="btn ghost" type="button" id="fr-inv">+ Invite by email</button><button class="btn ghost" type="button" id="fr-adduser">Add a user by hand</button></div>
+      <p class="help"><b>All libraries</b> covers movies, TV and music, including libraries you add later. It does <b>not</b> include Photos: tick each Photos library by name for the people who should see it.${inv && inv.mail && inv.mail.ready ? "" : " Email isn't set up, so an invite gives you a link and QR code to pass on yourself."}</p>`,
+      frFoot(id, { label: "Continue" }));
+    $("#fr-inv").onclick = () => inviteDialog();
+    $("#fr-adduser").onclick = () => frAddUserDialog();
+    frBindNav(id, async () => {
+      if (!others.length && !pend.length) { await frGo(frNext(id), { skipped: true }); return false; }
+    });
+  },
+  async finish(id) {
+    const s = await api("/api/firstrun/summary");
+    const sk = new Set(s.skipped || []);
+    const row = (k, v, step) => `<div class="fr-k">${k}</div><div>${v}${step ? ` <button class="linkbtn" type="button" data-fr-go="${step}">Change</button>` : ""}</div>`;
+    const libRows = () => s.libraries.map(l => `<li><b>${esc(l.name)}</b> <span class="help">${esc(l.kind)}</span> <span class="fr-scan" data-lib="${l.id}">${l.scan === "scanning" || l.scan === "queued" ? "scanning&hellip;" : l.items + " title" + (l.items === 1 ? "" : "s")}</span></li>`).join("");
+    frShell(id, `<p class="fr-lead">That's it. Here's what you chose; everything can be changed later in Settings.</p>
+      <div class="fr-card fr-sum">
+        ${row("Server name", esc(s.server_name), "server")}
+        ${row("Language and region", `<code>${esc(s.language)}</code>`, "server")}
+        ${row("Secure connection", s.https.running ? `HTTPS on port ${s.https.port} (${s.https.source === "custom" ? "your certificate" : "this server's own certificate"})${s.https.redirect ? ", browsers are sent to HTTPS" : ""}` : "HTTPS is off", "https")}
+        ${row("Libraries", `<ul class="fr-sumlibs">${libRows()}</ul>`, "libraries")}
+        ${row("Posters and descriptions", s.tmdb ? "TMDB key saved" : sk.has("tmdb") ? "Skipped (titles from file names)" : "Not set", "tmdb")}
+        ${row("Hardware transcoding", s.hw_mode === "off" ? "Off" : s.hw_mode ? esc(HW_LABEL[s.hw_mode] || s.hw_mode) : "Auto", "transcoding")}
+        ${row("Email", s.mail_ready ? "Set up" : "Not set up (invites give you a link)", "email")}
+        ${row("Away from home", s.public_url ? esc(s.public_url) : "Not set up", "remote")}
+        ${row("People", `${s.users - 1} account${s.users - 1 === 1 ? "" : "s"} besides you, ${s.invites} invite${s.invites === 1 ? "" : "s"}`, "people")}</div>
+      <div class="fr-connect"><div class="fr-qr" aria-label="QR code with this server's address">${window.MSQR && s.connect_url ? MSQR.svg(s.connect_url, 168) : ""}</div>
+        <div><h3>Watch on your phone and TV</h3><p>Install the MOXMUS app for Android, Android TV or Roku from <a href="${esc(s.download_url)}" target="_blank" rel="noopener" id="fr-dl">moxmus.com/download</a>, then enter this server's address:</p>
+          <p><code class="fr-addr" id="fr-addr">${esc(s.connect_url || "")}</code> <button class="btn ghost small" type="button" id="fr-copy">Copy</button></p>
+          <p class="help">Or scan the code with your phone's camera to open MOXMUS in its browser. Apps on this network may also find the server by themselves.</p></div></div>`,
+      `<button class="btn ghost" type="button" id="fr-back">Back</button><span class="fr-sp"></span><button class="btn" type="button" id="fr-done">Finish and go to Home</button>`);
+    $$("[data-fr-go]").forEach(b => b.onclick = () => frGo(b.dataset.frGo).catch(frErr));
+    $("#fr-back").onclick = () => frGo(frPrev(id)).catch(frErr);
+    $("#fr-copy").onclick = () => copyText(s.connect_url, "Address copied");
+    $("#fr-done").onclick = async () => {
+      frErr(""); $("#fr-done").disabled = true;
+      try {
+        await api("/api/firstrun/finish", { method: "POST" });
+        frStop(); FR_ON = false; FR = null;
+        // the 2.11.7 Getting started guide: open, shown on Home, and the steps this wizard covered are ticked
+        const st = sgState(); st.opened = true; st.collapsed = false; st.dismissed = false; st.home = true; st.ticks = st.ticks || {};
+        if (s.public_url || s.trusted_proxies) st.ticks.remote = true;
+        sgSave(st);
+        $("#auth").classList.remove("fr-auth");
+        history.replaceState(null, "", "/#/home"); boot();
+      } catch (e) { frErr(e); $("#fr-done").disabled = false; }
+    };
+    if (s.libraries.some(l => l.scan === "scanning" || l.scan === "queued")) frStop._t = setInterval(async () => {
+      if (!$("#fr") || $("#fr").dataset.step !== "finish") return frStop();
+      try { await refreshLibs(); let busy = false; LIBS.forEach(l => { const el = $(`.fr-scan[data-lib="${l.id}"]`); if (!el) return; const b = !!l.scan && (l.scan.state === "scanning" || l.scan.state === "queued"); busy = busy || b; el.innerHTML = b ? "scanning&hellip;" : (l.item_count || 0) + " title" + (l.item_count === 1 ? "" : "s"); }); if (!busy) frStop(); } catch (e) {}
+    }, 2500);
+  },
+};
+function frAddUserDialog() {
+  modal(`<h2>Add a user by hand</h2><div class="form"><label for="fu-u">Username</label><input type="text" id="fu-u" autocomplete="off" spellcheck="false">
+    <label for="fu-p">Temporary password</label><div><input type="text" id="fu-p" autocomplete="off" spellcheck="false"><div class="help">8 or more characters. They choose their own at first sign-in.</div></div>
+    <label for="fu-r">Role</label><select id="fu-r"><option value="view">Viewer</option><option value="download">Viewer + Downloads</option><option value="admin">Admin</option></select>
+    <label>Libraries</label>${libPicker("fu-libs", null)}</div><div class="err" id="fu-err"></div>
+    <div class="modal-actions"><button class="btn ghost" id="fu-cancel">Cancel</button><button class="btn" id="fu-save">Add user</button></div>`, () => {
+    bindLibPicker("fu-libs");
+    $("#fu-cancel").onclick = closeModal;
+    $("#fu-save").onclick = async () => {
+      try { await api("/api/users", { method: "POST", body: Object.assign({ username: $("#fu-u").value.trim(), password: $("#fu-p").value, role: $("#fu-r").value }, readLibPicker("fu-libs")) }); closeModal(); toast("User added"); frRender("people"); }
+      catch (e) { $("#fu-err").textContent = e.message; }
+    };
+  });
+}
+
 async function boot() {
   const pairCode = pairCodeFromLocation();
   if (pairCode) { await showPairApprove(pairCode); return; }
@@ -922,11 +1284,13 @@ async function boot() {
   if (shr) { await showShareLanding(shr[1].toUpperCase()); return; }
   try {
     const st = await api("/api/setup-status", { noAuthRedirect: true });
-    if (st.needs_setup) { showSetup(); return; }
+    if (st.firstrun && await showFirstRun()) return;   // 2.12.1: first-run setup wizard (MS-118)
+    if (st.needs_setup) { showLogin(); return; }
     ME = await api("/api/me", { noAuthRedirect: true });
   } catch (e) { showLogin(); return; }
   stopPairPoll();
   rememberServer(location.origin, "MOXMUS" + (ME.version ? " · v" + ME.version : ""));
+  FR_ON = false; $("#auth").classList.remove("fr-auth"); if ($("#fr")) $("#auth").innerHTML = "";   // 2.12.1: the wizard is done
   hideAuth(); $("#shell").classList.remove("hidden");
   $("#whoami").textContent = ME.username; $("#ver").textContent = "v" + ME.version;
   syncTopH();
@@ -1155,6 +1519,7 @@ function setDetailTop(imgUrl) {
 
 async function route() {
   if (!ME) return;
+  if (FR_ON && FR) { frRender(FR.step || "https"); return; }   // 2.12.1: setup wizard open
   const h = location.hash.replace(/^#\/?/, "");
   const parts = h.split("/").map(decodeURIComponent);
   const v = $("#view");
@@ -1693,6 +2058,7 @@ async function viewHome(live) {
       ${ME.is_admin ? `<button class="btn" id="addlib0">Add a library</button> <a class="btn ghost" href="#/settings/libraries" id="gs-link">Getting started guide</a>` : "Ask an administrator to add a library."}</div>`;
     v.innerHTML = html; if ($("#addlib0")) $("#addlib0").onclick = () => addLibraryDialog(); return;
   }
+  if (ME.is_admin && sgState().home && !sgState().dismissed) html += `<div id="sg-home-anchor"></div>`;   // 2.12.1: after the setup wizard
   // 1.4.1: Continue watching first (only when something is part-watched); click resumes where you stopped
   if (d.continue.length) html += rowHead("Continue watching") + `<div class="strip hs cw">${d.continue.map(i => cardItem(i, { resume: true })).join("")}</div>`;
   if (OFF.on()) {   // 2.0: the Downloads tab took My List's place, so My List's recently watched films get a home row
@@ -1728,6 +2094,7 @@ async function viewHome(live) {
     v.innerHTML = html; $$(".strip", v).forEach((e, i) => { if (xs[i]) e.scrollLeft = xs[i]; }); v.scrollTop = top;
   } else v.innerHTML = html;
   viewHome._last = html;
+  if ($("#sg-home-anchor", v)) setupGuide(v, "home").catch(() => {});   // 2.12.1
   const tok = route._token;
   route._live = { every: 5000, fn: () => viewHome(tok) };
 }
@@ -3481,12 +3848,25 @@ async function httpsPanel(v) {
       <div class="form" style="max-width:760px;margin-top:8px">
         <label for="https-cert">Certificate (full chain)</label><div><input type="text" id="https-cert" value="${esc(t.cert_path)}" placeholder="/etc/ssl/moxmus/fullchain.pem"></div>
         <label for="https-key">Private key</label><div><input type="text" id="https-key" value="${esc(t.key_path)}" placeholder="/etc/ssl/moxmus/privkey.pem"><div class="help">Files the MOXMUS service user can read. Picked up within 10 minutes when they change. Empty both to go back to this server's own certificate.${t.env_cert ? " MS_TLS_CERT in .env wins over these." : ""}</div></div>
-      </div><button class="btn small" id="https-save">Save</button></details>
+      </div><button class="btn small" id="https-save">Save</button>
+      <div class="form" style="max-width:760px;margin-top:12px"><label for="https-upc">Or upload</label><div><input type="file" id="https-upc" accept=".pem,.crt,.cer,text/plain" aria-label="Certificate file (full chain)"> <input type="file" id="https-upk" accept=".pem,.key,text/plain" aria-label="Private key file">
+        <div class="help">Certificate (full chain) first, then the private key, both PEM. Kept in data/secrets/tls, readable by the MOXMUS service only.</div><button class="btn small" id="https-up" type="button">Upload and use</button></div></div></details>
+    <label class="aw-row" for="https-redir"><span class="sw"><input type="checkbox" id="https-redir" ${t.redirect ? "checked" : ""}><i></i></span>
+      <span class="aw-txt"><b>Send browsers to HTTPS</b><span class="aw-hint">The web page opened at http://&hellip;:${t.http_port} goes to the HTTPS address. Apps, TVs, streams, links and reverse-proxied requests are never redirected. (2.12.1)</span></span></label>
+    <div class="form" style="max-width:760px"><label for="https-names">Extra names</label><div><input type="text" id="https-names" value="${esc(t.names || "")}" placeholder="media.example.com" spellcheck="false">
+      <div class="help">Domain names you point at this server, added to this server's own certificate (comma separated).</div><button class="btn small" id="https-names-save" type="button">Save names</button></div></div>
     <div class="err" id="https-err"></div>`;
   v.appendChild(box);
   const put = async (body, msg) => { try { await api("/api/settings/https", { method: "PUT", body }); toast(msg); setTimeout(route, 1500); } catch (e) { $("#https-err").textContent = e.message; } };
   $("#https-on").onchange = e => put({ enabled: e.target.checked }, e.target.checked ? "HTTPS is turning on" : "HTTPS is turning off");
   $("#https-save").onclick = () => put({ cert_path: $("#https-cert").value.trim(), key_path: $("#https-key").value.trim() }, "Saved");
+  $("#https-redir").onchange = e => put({ redirect: e.target.checked }, e.target.checked ? "Browsers are sent to HTTPS" : "Browsers may use plain HTTP");
+  $("#https-names-save").onclick = () => put({ names: $("#https-names").value.trim() }, "Saved: the certificate is re-made within a minute or so");
+  $("#https-up").onclick = async () => {
+    const c = $("#https-upc").files[0], k = $("#https-upk").files[0];
+    if (!c || !k) { $("#https-err").textContent = "Choose the certificate file and the key file"; return; }
+    try { await api("/api/settings/https/upload", { method: "POST", body: { cert_pem: await c.text(), key_pem: await k.text() } }); toast("Your certificate is in use within a minute"); setTimeout(route, 1500); } catch (e) { $("#https-err").textContent = e.message; }
+  };
   $("#https-renew").onclick = async () => { try { await api("/api/settings/https/renew", { method: "POST" }); toast("New server certificate made"); setTimeout(route, 1500); } catch (e) { $("#https-err").textContent = e.message; } };
 }
 
@@ -3801,7 +4181,7 @@ function bindSharing() {
 // kept per user in this browser (localStorage), like the other per-user settings.
 const SG_STEPS = [
   { id: "admin", title: "Sign in as the administrator",
-    text: `The first time MOXMUS opens it asks you to create the administrator account (a username and a password of 8 or more characters). You are signed in as an administrator now. Add your email under <b>My account</b>, <b>Email</b>, so a forgotten password can be reset.`,
+    text: `The first time MOXMUS opens, the setup wizard asks for the setup code the installer printed and then creates the administrator account (a username and a password of 8 or more characters). You are signed in as an administrator now. Add your email under <b>My account</b>, <b>Email</b>, so a forgotten password can be reset.`,
     acts: [["My account", "#/settings/account"]] },
   { id: "library", title: "Add your first library",
     text: `Press <b>+ Add library</b>. Give it a <b>Name</b>, choose the <b>Type</b> (Movies, TV shows, Music, Other videos or Photos) and the <b>Source</b>: <b>Folder on this server</b>, <b>SMB / Windows share</b> or <b>NFS share</b>. <b>Browse</b> picks the folder, and <b>Automatic scan</b> sets how often it is rechecked. Use one library per kind of media. Add as many as you like.`,
@@ -3881,13 +4261,16 @@ function sgHtml(f, st) {
   return `<section class="panel setup-guide" id="setup-guide" aria-labelledby="sg-h">${head}<div id="sg-body"><p class="help sg-lead">New to MOXMUS? These steps take a server from empty to ready. Ticks come from this server where it can tell; tick the rest yourself.</p><ol class="sg-steps">${li}</ol></div></section>`;
 }
 async function setupGuide(v, tab) {
-  if (!$(".set-tabs", v) || v.dataset.view !== "settings") return;
+  // 2.12.1: also on Home (tab "home", under #sg-home-anchor) after the first-run setup wizard, until dismissed
+  const home = tab === "home", anchor = home ? "#sg-home-anchor" : ".set-tabs", view = home ? "home" : "settings";
+  if (!$(anchor, v) || v.dataset.view !== view) return;
   const f = await sgFacts(tab);
   const draw = () => {
-    const tabs = $(".set-tabs", v);                 // looked up again each time: another render may have replaced the page while we waited
-    if (!tabs || v.dataset.view !== "settings") return;
+    const tabs = $(anchor, v);                 // looked up again each time: another render may have replaced the page while we waited
+    if (!tabs || v.dataset.view !== view) return;
     $$("#setup-guide, .sg-reopen", v).forEach(x => x.remove());
     const st0 = sgState();
+    if (home && st0.dismissed) return;
     if (st0.collapsed === undefined && !st0.dismissed && !sgCollapsed(f, st0)) { st0.opened = true; sgSave(st0); }
     tabs.insertAdjacentHTML("afterend", sgHtml(f, st0));
     const upd = (fn) => { const st = sgState(); fn(st); sgSave(st); draw(); };
@@ -4334,7 +4717,7 @@ async function viewTranscoding(v, head) {
   }, 5000);
 }
 
-function addLibraryDialog() {
+function addLibraryDialog(opts) {   // 2.12.1: opts.onAdded(library) instead of opening the library page
   let stype = "local";
   modal(`<h2>Add library</h2><div class="form">
     <label>Name</label><input type="text" id="al-name" placeholder="Movies">
@@ -4442,7 +4825,9 @@ function addLibraryDialog() {
         if (stype === "smb") { src.username = $("#al-user").value; src.password = $("#al-pass").value; src.domain = $("#al-dom").value; } }
       const btn = $("#al-save"); btn.disabled = true; btn.textContent = stype === "local" ? "Adding..." : "Mounting...";
       let r; try { r = await api("/api/libraries", { method: "POST", body: Object.assign({ name: $("#al-name").value, kind, source: src, scan_interval_h: +$("#al-int").value }, kind === "photos" && $("#al-fb").value.trim() ? { fallback_path: $("#al-fb").value.trim() } : {}) });
-        closeModal(); toast("Library added -- scanning now"); await refreshLibs(); pollActivity(); location.hash = "#/library/" + (r && r.id ? r.id : ""); route(); }
+        closeModal(); toast("Library added -- scanning now"); await refreshLibs();
+        if (opts && opts.onAdded) { opts.onAdded(r); return; }
+        pollActivity(); location.hash = "#/library/" + (r && r.id ? r.id : ""); route(); }
       catch (e) { $("#al-err").textContent = e.message; btn.disabled = false; btn.textContent = "Add library"; }
     };
   });

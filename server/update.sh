@@ -110,7 +110,7 @@ run_as() { if [ -n "$SVC_USER" ]; then runuser -u "$SVC_USER" -- "$@"; else "$@"
 # rsync the code from $1 into PROJECT_DIR, never touching local state
 mirror_code() {
   rsync -a --checksum --delete \
-    --exclude '/.env' --exclude '/data/' --exclude '/backups/' --exclude '/.venv/' --exclude '/ADMIN_PASSWORD' \
+    --exclude '/.env' --exclude '/data/' --exclude '/backups/' --exclude '/.venv/' --exclude '/ADMIN_PASSWORD' --exclude '/SETUP_CODE' \
     --exclude '__pycache__/' "$1"/ "$PROJECT_DIR"/
   chown -R root:root "$PROJECT_DIR/app" "$PROJECT_DIR/helpers" 2>/dev/null || true
 }
@@ -357,7 +357,12 @@ db_snapshot_before 11
 # 1.9: likewise data/media-server.db.pre-schema10 before roles, invites, activity and hashed sessions.
 # 2.0: the pre-schema11 snapshot was already made (and checked) by db_snapshot_before above.
 say "Database upgrade"
-( cd "$PROJECT_DIR" && run_as "$VENV_PY" -m app.cli init ) | grep -E '^database:' | sed 's/^/    /'
+INIT_OUT="$( cd "$PROJECT_DIR" && run_as "$VENV_PY" -m app.cli init )"
+echo "$INIT_OUT" | grep -E '^database:' | sed 's/^/    /'
+# 2.12.1: a server that still has no account keeps waiting for the browser setup wizard (no admin is made here)
+if echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=none'; then
+  echo "    No account yet: open this server in a browser to finish setup. Setup code:  sudo bash $PROJECT_DIR/setup-code.sh"
+fi
 find "$PROJECT_DIR" -path "$PROJECT_DIR/.venv" -prune -o -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 
 # 1.5.2: video card.  Only when nothing is saved yet; never fails the update.

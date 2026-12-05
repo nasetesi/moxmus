@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.12.1 -- 2026-12-05
+**First-run setup wizard in the browser (MS-118).** Built on 2.12.0 (built-in HTTPS) brought up to date with 2.11.7, so
+nothing in the installed 2.11.7 is lost. New `app/firstrun.py`, `setup-code.sh`; changes in `app/server.py`, `app/tls.py`,
+`app/cli.py`, `app/static/app.js`, `app/static/style.css`, `install.sh`, `update.sh`. No database schema change (progress is
+the settings key `firstrun_state`).
+
+- **Claim with a setup code.** A new install no longer makes an `admin` account with a random password. `install.sh` prints a
+  one-time setup code (`XXXXX-XXXXX`, 10 characters without look-alikes) next to the address, saves it root-only in
+  `/opt/media-server/SETUP_CODE` (600), and the server keeps it in `data/secrets/setup-code` (600, service user) and writes it
+  to the service log at every start while nobody has an account. `sudo bash setup-code.sh` shows it, `--new` replaces it.
+  The code stops working the moment any account exists (the file is deleted). Wrong codes: 5 per address per 15 minutes and
+  30 per hour for the whole server, then HTTP 429. A right code gives a 2-hour `ms_setup_claim` cookie (HttpOnly,
+  SameSite=Strict, Secure on https, path /api/); only that browser can create the administrator.
+- **Eleven steps**, required ones marked: 1 Claim, 2 Create the administrator (username, password, reset email),
+  3 Secure connection (CA and certificate fingerprints; keep the built-in certificate, upload your own PEM pair, or add your
+  own domain names to the built-in certificate; "Send browsers to HTTPS"), 4 Name, language and region (`server_name`,
+  `tmdb_language` as `lang-REGION`), 5 Add libraries (the existing Add library dialog: Folder / SMB / NFS / Existing
+  connection, Browse, more than one; the first scan runs in the background and the table updates), 6 TMDB key, 7 Hardware
+  transcoding (detected cards, on = Auto, off), 8 Email (app password / SMTP, test email), 9 Away from home (Public address,
+  Trusted proxies), 10 Invite people (the existing Invite dialog and Add a user by hand; says All libraries leaves out
+  Photos), 11 Finish (summary with Change links, live scan progress, a QR code and the address for the apps,
+  moxmus.com/download). Steps 3 and 5 can't be skipped, the server checks too; the others have "Skip for now".
+- **Resumable.** Every Continue / Skip / Back saves the step on the server (`PUT /api/firstrun/step`). Reloading, closing the
+  tab, or signing in from another browser opens the wizard at the saved step (before the administrator exists, the claim
+  cookie brings you back to step 2).
+- **Only while setup is unfinished.** `GET /api/firstrun` is active only when the database has no users, or the
+  administrator was made by the wizard (`firstrun_state.by_wizard`) and Finish wasn't pressed. Servers installed or updated
+  from earlier releases (users and no `firstrun_state`) never see it; `/api/firstrun/*` answers 409 / 410 there.
+- **Finish** lands on Home with the 2.11.7 Getting started guide on top (open, and "Reach it away from home" ticked when a
+  public address or trusted proxy was set; the automatic ticks come from the server as before). Dismiss takes it off Home.
+- **Old first-run form removed.** `POST /api/setup` (used by MOXMUS Settings' first-run screen) now also needs the code:
+  `setup_code` in the body, or the wizard's claim cookie. Without it: 403 "This server needs its setup code first...".
+- **install.sh --create-admin** keeps the pre-2.12.1 behaviour (user `admin`, random password in `ADMIN_PASSWORD`, no
+  wizard). `app.cli init` makes no account unless `MS_ADMIN_PASSWORD` is set; `update.sh` keeps `SETUP_CODE` and says when
+  setup is unfinished.
+- **Settings > System > HTTPS** gains the same controls: upload a certificate and key, "Extra names" (`https_names`, added
+  to the built-in certificate), and "Send browsers to HTTPS" (`https_redirect`, off by default). The redirect is a 307 for
+  the web page `/` only, on plain HTTP, straight from a browser: never the API, streams, the Roku channel, or a request with
+  X-Forwarded-* / Forwarded headers (a reverse proxy).
+- API errors with `{message, code}` details now show the message in the web page instead of JSON.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API), planned as "2.12.1" in the 2.12.0 notes, moves to 2.12.2.
+- Tests: new `tests/test_v2121.py` (unit: code format / file modes / rotation / per-address and global limits / used-up
+  code / CLI / upload checks / installer pieces; headless Chrome over the built-in HTTPS port on a brand-new server: plain
+  HTTP warning, wrong and expired codes, claim, resume after reload and from another browser, every step with TMDB and Email
+  skipped, the redirect, two libraries and their first scans, a user and an invite, Finish, Home with the guide; a data dir
+  made by the 2.11.7 code shows no wizard). `tests/test_v2117.py` now makes its administrator before the server starts.
+
 ## 2.12.0 -- 2026-12-04
 **Built-in HTTPS, on by default.** The server now also serves HTTPS on port 8443 with its own certificate; plain HTTP on 8099 keeps working exactly as before. New `app/tls.py`; `app/server.py`, `app/auth.py`, `app/guard.py`, `app/static/app.js`, `update.sh`, `install.sh`, `.env.example`, `requirements.txt` (cryptography >= 42). No schema change (stays 17). The systemd unit is not changed.
 
