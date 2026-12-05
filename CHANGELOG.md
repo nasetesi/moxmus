@@ -1,5 +1,9 @@
 # Changelog
 
+## Player 2.10.7 (versionCode 59) -- 2026-12-04
+- Seeking far back on a playhead list (the film's chapter or playlist positions) now opens a new stream instead of stalling on the old one.
+- When the native player closes, the app tells the film page so it can redraw the resume point (`window.__msNativeClosed()`), which server 2.11.2 and later use. Public package `org.moxmus.app`.
+
 ## Player 2.10.6 (versionCode 58) -- 2026-12-04
 - Version bump only. Photo sharing now uses Settings → Users (same picker as movies and music) and the extra Scan / Who can see buttons are gone from the Photos screen; that work is in server 2.11.1. This build is the same as 2.10.5 otherwise.
 

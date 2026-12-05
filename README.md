@@ -8,6 +8,8 @@ any browser, in the Android and Android TV app, or on a Roku. It's free and open
 If you are looking for a simple, self-hosted alternative to Plex, Jellyfin or Emby, this is that kind of program.
 MOXMUS is an independent project and is not affiliated with any of them.
 
+The website is [moxmus.com](https://moxmus.com). Current packages are at [moxmus.com/releases](https://moxmus.com/releases/).
+
 Add a folder or a network share (SMB/NFS) as a library. MOXMUS scans it, fetches posters and descriptions from TMDB
 (optional, with a free API key) and plays everything in the browser. It plays a file directly when the browser can,
 remuxes it when only the container or audio doesn't fit, and otherwise transcodes it live with ffmpeg (HLS).
@@ -198,35 +200,60 @@ On servers with a supported video card, transcoding can run on the GPU.
 
 ## Quick install
 
-Releases are named after the server version (`MOXMUS Server X.Y.Z`); the Android player and the Roku channel have
-their own version numbers, listed in each release.
+The current server is **2.11.4**. The Android player, the Roku channel and Settings have their own version numbers,
+listed on each [GitHub release](../../releases) and on [moxmus.com](https://moxmus.com/).
 
-Download `media-server-verX.Y.Z.tar.gz` (and its `.sha256`) from the [Releases](../../releases) page onto the server, then run:
+On the server, run these commands as they are. They download the package from
+[moxmus.com/releases](https://moxmus.com/releases/), check it against its published SHA-256 (the line should end in `OK`),
+unpack it and run the installer.
 
 ```bash
-sha256sum -c media-server-verX.Y.Z.tar.gz.sha256
-tar -xzf media-server-verX.Y.Z.tar.gz media-server/install.sh --strip-components=1
-sudo bash install.sh                 # or: sudo bash install.sh --port 8096
+mkdir -p ~/Downloads && cd ~/Downloads
+curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz
+curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz.sha256
+sha256sum -c media-server-ver2.11.4.tar.gz.sha256
+sudo mkdir -p /opt
+sudo tar -xzf media-server-ver2.11.4.tar.gz -C /opt
+cd /opt/media-server
+sudo bash install.sh
 ```
 
-The installer unpacks into `/opt/media-server`, creates a locked-down service user and the systemd service `media-server`,
-then prints the address (`http://<server-ip>:8099`) and a **random admin password**. That password is also saved, readable by root only,
-in `/opt/media-server/ADMIN_PASSWORD`. Sign in as `admin` and choose your own password, then delete the file.
+The `sha256sum -c` step is optional but recommended. Downloaded the package in a browser instead? Browsers save to
+`~/Downloads`, so skip the two `curl` lines and start from the folder it is in, usually `cd ~/Downloads`; if you copied
+the file to the server another way, `cd` into that folder first. The file name must match exactly:
+`media-server-ver2.11.4.tar.gz`.
+
+The installer installs Python, ffmpeg and the share tools, creates a locked-down service user and the systemd service
+`media-server`, and prints the server URL and a **random admin password**. That password is also saved, readable by root
+only, in `/opt/media-server/ADMIN_PASSWORD`. Sign in as `admin` and choose your own password, then delete the file.
+The default port is `8099`, for example `http://192.0.2.10:8099`. You can pick another port with
+`sudo bash install.sh --port 8096`.
 
 *(Internally the app is still called `media-server`: the service, folder, tarball and API names are unchanged.)*
 
 ## Update
 
+To update to server 2.11.4, run these on the server. The download and checksum steps are the same as for a new install.
+
 ```bash
-sudo bash /opt/media-server/update.sh /path/to/media-server-verX.Y.Z.tar.gz
+mkdir -p ~/Downloads && cd ~/Downloads
+curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz
+curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz.sha256
+sha256sum -c media-server-ver2.11.4.tar.gz.sha256
+cd /opt/media-server
+sudo bash update.sh ~/Downloads/media-server-ver2.11.4.tar.gz
 ```
 
-`update.sh` checks the `.sha256` file if it's next to the tarball, then backs up the code, `.env` and the database to
-`/opt/media-server/backups/`. It then installs the new code, upgrades the database, restarts the service and confirms the new version is running.
-If any step fails, it rolls back automatically. To undo an update yourself:
+`update.sh` checks the `.sha256` file if it's next to the tarball, then backs up the code, settings and the database to
+`/opt/media-server/backups/`. It then installs the new code, upgrades the database, restarts the service and confirms
+the new version is running. If any step fails, it rolls back automatically. To roll back by hand, list the backups
+(newest first; names include the old version and a date and time). The last line rolls back to the newest one; to pick
+another, put its name after `--rollback`.
 
 ```bash
-sudo bash /opt/media-server/update.sh --rollback /opt/media-server/backups/media-server-pre-X.Y.Z-YYYYMMDD-HHMMSS.tgz
+cd /opt/media-server
+sudo ls -t backups/
+sudo bash update.sh --rollback "backups/$(sudo ls -t backups/ | head -n 1)"
 ```
 
 ## GPU transcoding
@@ -257,7 +284,7 @@ your network during setup (`_movinite._tcp`); you can still type the address.
 
 Version **2.5.0** (current) adds **Forgot password** (type the 8-letter code from the email, or one an admin gives you) and a native screen to choose your own password after signing in with a temporary one, with *Sign out my other devices*; it needs server 2.7.0 for that. Version **2.4.10** lets an offline download wait for playback to finish (server 2.6.10). Version **2.4.6** through **2.4.9** simplify the Android TV app to Home, Search, Libraries and Settings. Settings shows the signed-in user, the server, and the app version, with Change server and Sign out kept on screen. Libraries is a two-column grid that works with the remote; the slide-out menu is off. The phone UI and the native ExoPlayer are unchanged from 2.4.4.
 
-To install it, download `moxmus-android-vX.Y.apk` from [Releases](../../releases) onto your phone or TV, then open it
+To install it, download `moxmus-android-v2.10.7.apk` from [moxmus.com/releases](https://moxmus.com/releases/) or [Releases](../../releases) onto your phone or TV, then open it
 from the **Files** app. Allow "Install unknown apps" when Android asks. A TV also needs the 2.0 app sideloaded for the
 home-screen banner. To build it yourself, see [android/README.md](android/README.md). This repository does not include
 pre-built APKs.
