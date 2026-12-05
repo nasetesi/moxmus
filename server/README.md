@@ -25,6 +25,10 @@ sudo bash install.sh                 # or: sudo bash install.sh --port 8096
 Shortcut: copy `install.sh` and the tarball into the same folder on the server and run `sudo bash install.sh`
 there -- it extracts the newest `media-server-ver*.tar.gz` into `/opt/media-server` and carries on.
 
+Unpacked in your home folder instead (for example `/home/you/media-server`)? From 2.12.2 `install.sh` notices that the
+service user cannot read a home folder, says so, copies the code to `/opt/media-server` (keeping an existing `.env`,
+`data/` and `.venv` there) and installs from the copy. The original folder is left as it was; delete it afterwards.
+
 The installer apt-installs python3/venv, ffmpeg, cifs-utils, nfs-common; creates the service user,
 the virtualenv, the database, the systemd service; and prints the URL plus a one-time **setup code**
 (2.12.1; also saved in `/opt/media-server/SETUP_CODE`, root-only, and written to the service log). Open the
@@ -40,6 +44,23 @@ Prefer the old way? `sudo bash install.sh --create-admin` makes user `admin` wit
 from before 2.12.1 never see the wizard.
 
 Safe to re-run at any time (it never overwrites `.env`, the database or an existing admin).
+
+### Start over and see the setup wizard again (a test server, a fresh start)
+
+The wizard only appears while the database has **no accounts**, so re-running `install.sh` alone does not bring it
+back: an existing database keeps its administrator. To start again (2.12.2):
+
+```bash
+sudo bash /opt/media-server/reset-firstrun.sh          # asks you to type YES
+sudo bash /opt/media-server/reset-firstrun.sh --yes    # no question
+```
+
+It stops the service, **moves** `data/` (accounts, libraries, settings, watch history, thumbnails, the saved email
+password) to `data.before-reset-<date>` beside it (nothing is deleted), starts with an empty database, keeps `.env`, the
+program files and the server's HTTPS certificate, writes a new `SETUP_CODE`, starts the service and prints the code. Your
+media files are never touched. Then open the server in a private browser window (the old sign-in is gone) and type the
+code. Put the old data back with `sudo systemctl stop media-server && sudo mv data data.new && sudo mv
+data.before-reset-<date> data && sudo systemctl start media-server`; delete it with `sudo rm -rf data.before-reset-<date>`.
 
 ## Update
 
@@ -519,6 +540,7 @@ sudo systemctl restart media-server
 journalctl -u media-server -e                  # logs
 sudo bash /opt/media-server/reset-admin.sh     # new random password for admin (prints it)
 sudo bash /opt/media-server/setup-code.sh      # 2.12.1: the first-run setup code (only before the first account exists)
+sudo bash /opt/media-server/reset-firstrun.sh  # 2.12.2: back to "just installed": the setup wizard runs again (old data kept aside)
 ```
 
 To let the service read a folder you mounted yourself (e.g. owned by another user), add the

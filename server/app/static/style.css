@@ -1974,31 +1974,60 @@ video.ph-media{width:100%;height:100%}
 .ph-acl-u{display:flex;gap:10px;align-items:center}.ph-acl-u .muted{margin-left:auto;font-size:13px}
 @media (max-width:700px){.ph-grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:3px}.ph-albums{grid-template-columns:repeat(2,1fr)}}
 
-/* 2.11.7: Settings > Getting started */
-.setup-guide{max-width:900px}
-.setup-guide .sg-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.setup-guide .sg-head h3{margin:0}
-.setup-guide .sg-sp{flex:1}
-.setup-guide .sg-lead{margin:10px 0 4px}
-.setup-guide .sg-next{margin-top:8px}
-.sg-steps{list-style:none;margin:8px 0 0;padding:0}
-.sg-step{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
-.sg-step:first-child{border-top:0}
-.sg-check{flex:0 0 22px;width:22px;height:22px;margin-top:1px;border-radius:50%;border:2px solid var(--muted);background:transparent;padding:0;display:inline-block;position:relative}
-button.sg-check{cursor:pointer}
-button.sg-check:hover,button.sg-check:focus-visible{border-color:var(--acc)}
-.sg-step.cur .sg-check{border-color:var(--acc)}
-.sg-step.done .sg-check{background:var(--ok);border-color:var(--ok)}
-.sg-step.done .sg-check::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #0f1115;border-width:0 2px 2px 0;transform:rotate(45deg)}
-.sg-txt{min-width:0;flex:1}
-.sg-t{font-size:15px}
-.sg-step.done .sg-t b{color:var(--muted)}
-.sg-txt p{margin:4px 0 8px;color:var(--text);font-size:14px;line-height:1.5;max-width:70ch}
-.sg-note{color:var(--muted);font-size:13px;margin:0 0 8px}
-.sg-note.warn{color:var(--warn)}
-.sg-act{display:flex;gap:8px;flex-wrap:wrap}
-.sg-act a.btn{text-decoration:none}
+/* 2.12.2: Getting started in the top bar (replaces the 2.11.7 panel) */
+.gs-wrap,html:not(.tv-mode) .top>.gs-wrap{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:30}
+.gs-wrap.hidden{display:none}
+html.in-app .gs-wrap,html.tv-mode .gs-wrap{display:none!important}
+.top.has-gs #search{max-width:min(460px,calc(50% - 170px))}
+/* the scan Activity pill sits between the button and the right-hand icons: it gets what is left of the right half; on narrower windows it makes way for the button */
+.top.has-gs .activity{max-width:max(0px,calc(50% - 390px))}
+@media (min-width:821px) and (max-width:1180px){.top.has-gs .activity{display:none}}
+.gs-btn,.gs-menu{pointer-events:auto}
+.gs-btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px 0 12px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.gs-btn:hover,.gs-btn[aria-expanded="true"]{border-color:var(--acc);background:var(--acc-tint)}
+.gs-btn:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.gs-btn svg{width:18px;height:18px;color:var(--acc-text)}
+.gs-btn.all svg{color:var(--ok)}
+.gs-n{font-size:12px;font-weight:600;background:var(--acc-fill);color:var(--on-acc);border-radius:20px;padding:2px 9px}
+.gs-btn.all .gs-n{background:#1f5a2c;color:#d7f5dd}
+.gs-menu{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 110px);overflow:auto;background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:14px;box-shadow:var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);padding:14px 14px 10px;text-align:left}
+.gs-menu.hidden{display:none}
+.gs-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.gs-prog{color:var(--muted);font-size:13px}
+.gs-bar{height:5px;border-radius:5px;background:var(--panel2);margin:8px 0 6px;overflow:hidden}
+.gs-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc-fill),var(--acc-text));transition:width .3s}
+.gs-done{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(63,185,80,.1);border:1px solid #2b5a35;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:14px}
+.gs-done.hidden{display:none}
+.gs-list{list-style:none;margin:6px 0 0;padding:0}
+.gs-row{display:flex;gap:10px;align-items:flex-start;padding:2px 0}
+.gs-tick{flex:0 0 22px;width:22px;height:22px;margin-top:11px;border-radius:50%;border:2px solid var(--muted);background:transparent;position:relative;padding:0}
+button.gs-tick{cursor:pointer}button.gs-tick:hover,button.gs-tick:focus-visible{border-color:var(--acc)}
+.gs-row.cur .gs-tick{border-color:var(--acc)}
+.gs-row.done .gs-tick{background:var(--ok);border-color:var(--ok)}
+.gs-row.done .gs-tick::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #0f1115;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.gs-item{flex:1;min-width:0;display:block;text-align:left;background:none;border:1px solid transparent;border-radius:10px;padding:8px 10px;color:var(--text);font:inherit;cursor:pointer}
+.gs-item:hover,.gs-item:focus-visible{background:rgba(255,255,255,.05);outline:none;border-color:var(--line)}
+.gs-row.cur .gs-item{background:var(--acc-tint);border-color:var(--glass-border)}
+.gs-t{display:block;font-size:14.5px;font-weight:600}
+.gs-row.done .gs-t{color:var(--muted)}
+.gs-t .chip{font-size:11px;padding:0 7px;margin-left:4px;font-weight:500}
+.gs-next-tag{display:none;margin-left:6px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--acc2)}
+.gs-row.cur .gs-next-tag{display:inline}
+.gs-h{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.4}
+.gs-note{display:block;color:var(--acc-text);font-size:12.5px;margin-top:2px}
+.gs-note:empty{display:none}
+.gs-note.warn{color:var(--warn)}
+.gs-foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);margin-top:8px;padding-top:10px;font-size:13px}
+.gs-foot a{color:var(--acc-text)}
+.gs-foot .gs-sp{flex:1}
 .sg-reopen{display:flex;justify-content:flex-end;margin:-6px 0 12px}
+@media (max-width:700px){
+  .gs-btn{height:36px;padding:0 10px 0 9px;gap:6px}
+  .gs-lab{display:none}
+  .gs-menu{left:12px;right:12px;top:calc(100% + 4px);transform:none;width:auto;max-height:calc(100vh - 150px)}
+  .gs-h{display:none}
+  .gs-row.cur .gs-h{display:block}
+}
 
 /* 2.12.1: first-run setup wizard (MS-118) */
 .auth.fr-auth{align-items:flex-start;padding:28px 20px}
@@ -2074,3 +2103,25 @@ button.fr-rb{cursor:pointer}button.fr-rb:hover{background:rgba(255,255,255,.04);
   .fr-card,.fr-sum{grid-template-columns:1fr}
   .fr-connect{flex-direction:column}
 }
+
+/* 2.12.2: test-email result line (wizard and Settings > Email) */
+.mail-test{margin:8px 0 0;min-height:0;font-size:14px;line-height:1.45;max-width:70ch}
+.mail-test:empty{display:none}
+.mail-test.busy{color:var(--muted)}
+.mail-test.busy::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%;animation:mt-spin .8s linear infinite}
+.mail-test.ok{color:var(--ok)}
+.mail-test.ok::before{content:"\2713\00a0"}
+.mail-test.bad{color:var(--bad)}
+@keyframes mt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.mail-test.busy::before{animation:none}}
+
+/* 2.12.2: plain-English hardware transcoding status (Settings > Transcoding and the setup wizard) */
+.hw-note{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:14px;line-height:1.5;max-width:80ch;background:var(--panel2)}
+.hw-note.ok{border-left-color:var(--ok)}
+.hw-note.warn{border-left-color:var(--warn)}
+.hw-note-t{font-weight:700;margin-bottom:2px}
+.hw-note-fix{margin-top:4px;color:var(--muted)}
+.hw-note-fix code{font-size:12.5px;word-break:break-all}
+.hw-note-d{margin-top:6px;font-size:12.5px;color:var(--muted)}
+.hw-note-d summary,.hw-err summary{cursor:pointer}
+.hw-note-d div,.hw-err .path{word-break:break-word;overflow-wrap:anywhere}

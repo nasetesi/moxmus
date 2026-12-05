@@ -41,6 +41,15 @@ TRICKPLAY_DIR = DATA_DIR / "trickplay" # 2.2: seek-bar sprite sheets
 SUBS_DIR = DATA_DIR / "subs"           # 1.7.9: extracted WebVTT cache
 SYNC_DIR = DATA_DIR / "subsync"        # 2.8.2: auto-aligned sidecar cache
 INTRO_DIR = DATA_DIR / "intros"        # 2.3: Skip Intro / Credits fingerprints
+# 2.12.2: ffmpeg / Mesa / libva write a shader cache under $HOME/.cache. The service user's home is the (root-owned) install
+# folder, so every ffmpeg run logged "Failed to create /opt/media-server/.cache for shader cache (Permission denied)".
+CACHE_DIR = DATA_DIR / "cache"
+try:
+    (CACHE_DIR / "mesa").mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("MESA_SHADER_CACHE_DIR", str(CACHE_DIR / "mesa"))
+    os.environ.setdefault("MESA_GLSL_CACHE_DIR", str(CACHE_DIR / "mesa"))   # not XDG_CACHE_HOME: that would also move other tools' caches
+except OSError:
+    pass
 SHARES_DIR = Path(os.environ.get("MS_SHARES_DIR") or "/srv/media-server/shares")
 PORT = _int("MS_PORT", 8099)
 MAX_TRANSCODES = _int("MS_MAX_TRANSCODES", 4)  # 1.7.7: same login may use several devices; this is the server-wide cap

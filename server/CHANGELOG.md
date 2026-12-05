@@ -1,5 +1,64 @@
 # Changelog
 
+## 2.12.2 -- 2026-12-05
+**Fixes from the first real install of 2.12.1.** Changes in `app/mailer.py`, `app/server.py`, `app/static/app.js`,
+`app/static/index.html`, `app/static/style.css`, `install.sh`, `update.sh`; new `reset-firstrun.sh`. No database change.
+
+- **"Send a test email to myself" now works and answers** (setup wizard Email step and Settings > Email). Cause: the button
+  was rendered disabled until an address had been saved, and nothing saved the typed values first (only Continue or Save
+  did), so on a fresh server the click never reached the server; in Settings a successful test redrew the page and wiped
+  its own message, and the server retried for up to 21 s with no feedback. Now the button is always enabled, saves what was
+  typed (only if it changed), shows "Sending...", then "Test email sent to ..." or the failure with the mail server's own
+  reply (for example `535 5.7.8 Username and Password not accepted`). A test uses no retry delays, so the answer takes
+  seconds. Nothing typed gives "Type your Gmail address and the app password first". The server log gets the reply too
+  (never a password). `POST /api/smtp/test` with nothing saved: 409 "Type your email address and app password first".
+- **Getting started moved to the top bar.** The panel on Home and Settings is gone. A "Getting started" button with the
+  progress ("3 of 8") sits in the middle of the top bar (administrators, in a web browser only); it opens a menu of the
+  eight steps with a tick for each, the next step highlighted, and a click goes to the right Settings tab or dialog (Add a
+  library opens the dialog; Connect your apps opens moxmus.com/download). It is **closed by default**, also after the setup
+  wizard, which no longer opens anything. Manual steps have their own tick box. **Hide guide** (also offered when all eight are
+  done) removes the button; Settings then shows "Show Getting started in the top bar", and the Welcome page of an empty
+  server keeps its Getting started link. On phones it is a compact button (just the progress) with a sheet under the bar.
+- **No flicker while a scan adds titles.** Cause: the guide was part of the page that Home redraws every 5 s while titles
+  arrive, so it was destroyed and rebuilt (with a fresh fetch) each time. The menu is built once outside the page; ticks,
+  the count and the "Scanning now" note are updated in place at most every 12 s (and about a second after a change you make).
+  The scan Activity pill gives way to it (it gets the room right of the button, and is hidden on windows under 1180 px).
+- **Not in the apps.** The button, its menu and the Settings "show it" button are not shown in the Android / Android TV app
+  (its WebView says `MediaServerAndroid/<version>` in the user agent and adds the `MSAndroid` bridge), any Android WebView,
+  or a Roku user agent. The Roku channel and the Settings app are native and never load the web page.
+- **install.sh in a home folder.** Unpacked under `/home` or `/root`, it now says the service user cannot read it, copies the
+  code to `/opt/media-server` (keeping `.env`, `data/`, `.venv`, `backups/`) and installs from there, instead of stopping with
+  "FAILED: ... Move it somewhere like /opt".
+- **`reset-firstrun.sh`**: start again and see the wizard: stops the service, moves `data/` to `data.before-reset-<date>`, keeps
+  `.env` and the HTTPS certificate, makes a new `SETUP_CODE` and starts. `install.sh` / `update.sh` delete a `SETUP_CODE` left
+  from before the administrator existed.
+- **Hardware transcoding on AMD (and other non-Intel-Arc) cards.** The test server (AMD Radeon Vega, Mesa radeonsi, ffmpeg 5.1)
+  showed "No usable encoding entrypoint found for profile VAProfileH264High" on the Transcoding tab. Cause: MOXMUS always
+  asked VAAPI for the low-power encoder (`-low_power 1`, VAEntrypointEncSliceLP, which Intel Arc has), while AMD and older Intel only
+  offer the standard one (EncSlice). So the test failed, Auto chose "off", and every transcode would also have asked for the
+  missing entry point and fallen back to the CPU. Now the test encode reads `vainfo` when it is installed and tries the standard and
+  the low-power encoder with the High, Main and Baseline H.264 profiles (Intel first tries low-power, others the standard one), keeps
+  the first combination that works per video card (saved in the setting `hw_vaapi`) and real transcodes use it. On the test server
+  the standard encoder with the High profile works (a test encode through the service user: VAAPI default OK, `-low_power 1` fails;
+  HEVC likewise; QSV not available, no NVIDIA). A server whose automatic detection wrote "off" with the old logic is tested once more at
+  the next start (a choice made by a person is never touched).
+- **Shader cache warning.** ffmpeg / Mesa wrote to `$HOME/.cache`, and the service user's home is the root-owned install folder:
+  "Failed to create /opt/media-server/.cache for shader cache (Permission denied)". The server now points `MESA_SHADER_CACHE_DIR` at
+  `data/cache/mesa` (all ffmpeg runs inherit it; `install.sh` creates `data/cache`) and the harmless cache / libva lines
+  are left out of error texts.
+- **Plain-English hardware status.** Settings > Transcoding and the wizard's Hardware transcoding step show a short message (working,
+  off, no card, or why the card can't be used, with the command that fixes a permission problem) and keep the raw ffmpeg text under
+  "Technical details". When no mode passes a real test encode, Auto stays off, videos are converted on the CPU (software x264) and
+  playback keeps working; the message says so. `GET /api/hw` gains `summary` and per-test `friendly`, `variant`, `attempts`.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API) moves to **2.12.3**.
+- Tests: new `tests/test_v2122.py` (headless Chrome with a fake SMTP server: the test button in the wizard and Settings before
+  and after saving, sending / success / the server's error, no password in the message or the log, a temporary error answered
+  at once; closed by default; the same DOM nodes and an open menu through a real scan; the Activity pill never overlaps the
+  button; install.sh from a home folder and reset-firstrun.sh with shimmed sudo / id / systemctl). `tests/test_v2117.py` and
+  `tests/test_v2121.py` now check the top-bar menu (centered, closed, ticks, hide / show again, phone, apps and non-admins). New
+  `tests/test_v2122_hw.py`: mocked ffmpeg / vainfo for an AMD card, an Intel Arc card, a Main-only card and a card that encodes nothing; the
+  one-time retest; the cache directory; the Transcoding tab with a friendly message and Technical details.
+
 ## 2.12.1 -- 2026-12-05
 **First-run setup wizard in the browser (MS-118).** Built on 2.12.0 (built-in HTTPS) brought up to date with 2.11.7, so
 nothing in the installed 2.11.7 is lost. New `app/firstrun.py`, `setup-code.sh`; changes in `app/server.py`, `app/tls.py`,
@@ -40,7 +99,7 @@ the settings key `firstrun_state`).
   the web page `/` only, on plain HTTP, straight from a browser: never the API, streams, the Roku channel, or a request with
   X-Forwarded-* / Forwarded headers (a reverse proxy).
 - API errors with `{message, code}` details now show the message in the web page instead of JSON.
-- ACME DNS-01 (Let's Encrypt through the Cloudflare API), planned as "2.12.1" in the 2.12.0 notes, moves to 2.12.2.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API), planned as "2.12.1" in the 2.12.0 notes, moves to 2.12.3 (2.12.2 is the first-install fixes).
 - Tests: new `tests/test_v2121.py` (unit: code format / file modes / rotation / per-address and global limits / used-up
   code / CLI / upload checks / installer pieces; headless Chrome over the built-in HTTPS port on a brand-new server: plain
   HTTP warning, wrong and expired codes, claim, resume after reload and from another browser, every step with TMDB and Email

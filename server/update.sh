@@ -362,6 +362,8 @@ echo "$INIT_OUT" | grep -E '^database:' | sed 's/^/    /'
 # 2.12.1: a server that still has no account keeps waiting for the browser setup wizard (no admin is made here)
 if echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=none'; then
   echo "    No account yet: open this server in a browser to finish setup. Setup code:  sudo bash $PROJECT_DIR/setup-code.sh"
+else
+  rm -f "$PROJECT_DIR/SETUP_CODE"   # 2.12.2: left over from before the administrator was made; no longer valid
 fi
 find "$PROJECT_DIR" -path "$PROJECT_DIR/.venv" -prune -o -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 

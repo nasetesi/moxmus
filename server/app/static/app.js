@@ -13,7 +13,7 @@ async function api(path, opts) {
   const init = { method: opts.method || "GET", headers: { "X-MS-Web": "1" }, credentials: "same-origin" };   // 2.12.0: lets a plain-HTTP sign-in also set ms_http_session
   if (opts.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(opts.body); }
   if (opts.keepalive) init.keepalive = true;   // 2.8.8: the request outlives a closing tab
-  if (init.method !== "GET" && typeof sgFacts === "function") sgFacts._c = null;   // 2.11.7: a change invalidates the setup guide's cached facts
+  if (init.method !== "GET" && typeof sgFacts === "function") { sgFacts._c = null; if (typeof gsSoon === "function" && ME) gsSoon(); }   // a change invalidates the Getting started menu's cached facts and refreshes its ticks
   const r = await fetch(path, init);
   if (r.status === 401 && !opts.noAuthRedirect) { showLogin(); throw new Error("Not signed in"); }
   let data = null;
@@ -972,6 +972,41 @@ function frShell(id, body, foot) {
   $$("[data-fr-go]").forEach(b => b.onclick = () => frGo(b.dataset.frGo).catch(e => frErr(e)));
   const h = $("#fr-h"); if (h) h.focus({ preventScroll: true });
 }
+// 2.12.2: "Send a test email to myself" (setup wizard and Settings > Email). Before 2.12.2 the button was disabled until the
+// address had been saved, and nothing saved it first, so it did nothing and said nothing. Now it is always enabled: it saves
+// what is typed (when it changed), shows "Sending...", then the result, with the mail server's own words on a failure.
+async function mailTestRun(o) {
+  // o: { btn, out, validate() -> message | "", dirty() -> bool, save() -> Promise }
+  const btn = o.btn, out = o.out, label = btn.textContent;
+  const say = (cls, msg) => { out.className = "mail-test " + cls; out.textContent = msg; };
+  const bad = o.validate && o.validate();
+  if (bad) { say("bad", bad); return false; }
+  btn.disabled = true; btn.textContent = "Sending\u2026"; btn.setAttribute("aria-busy", "true");
+  say("busy", o.dirty() ? "Saving, then sending a test email\u2026" : "Sending a test email\u2026");
+  let stage = "save";
+  try {
+    if (o.dirty()) await o.save();
+    stage = "send";
+    say("busy", "Sending a test email\u2026 this can take a few seconds");
+    const r = await api("/api/smtp/test", { method: "POST" });
+    say("ok", "Test email sent to " + r.to + ". Check your inbox (and the spam folder).");
+    toast("Test email sent to " + r.to);
+    return true;
+  } catch (e) {
+    say("bad", (stage === "save" ? "Could not save the email settings. " : "The test email did not send. ") + (e && e.message ? e.message : String(e)));
+    return false;
+  } finally { btn.disabled = false; btn.textContent = label; btn.removeAttribute("aria-busy"); }
+}
+// 2.12.2: the plain-English reading of the hardware-transcoding state, with the raw ffmpeg text kept under "Technical details"
+function hwNotice(st, wide) {
+  const su = st && st.summary;
+  if (!su || su.level === "checking") return "";
+  const cls = su.level === "ok" ? "ok" : su.level === "off" ? "off" : "warn";
+  const det = (su.details || []).map(d => `<div><b>${esc(HW_LABEL[d.method] || d.method || "")}</b>: ${esc(d.error || "")}${(d.attempts || []).length ? `<div class="muted">Tried ${d.attempts.length} combinations of encoder mode and profile; none worked.</div>` : ""}</div>`).join("");
+  return `<div class="hw-note ${cls}" role="status"><div class="hw-note-t">${esc(su.title)}</div>${su.text ? `<div>${esc(su.text)}</div>` : ""}
+    ${su.fix ? `<div class="hw-note-fix">${/^sudo /.test(su.fix) ? `Try: <code>${esc(su.fix)}</code>` : esc(su.fix)}</div>` : ""}
+    ${det ? `<details class="hw-note-d"><summary>Technical details</summary>${det}</details>` : ""}</div>`;
+}
 function frErr(e) { const el = $("#fr-err"); if (el) el.textContent = e && e.message ? e.message : String(e || ""); }
 function frFoot(id, opts) {
   opts = opts || {};
@@ -1143,6 +1178,7 @@ const FR_VIEWS = {
       frShell(id, `<p class="fr-lead">A video card can convert videos that a browser or TV can't play directly, using far less CPU, so more people can watch at once. When it can't, the CPU takes over.</p>
         <div class="fr-card">${cards.length ? `<div class="fr-k">Found</div>${cards.map(c => `<div class="fr-gpu"><b>${esc(c.name)}</b> <span class="help">${(c.methods || []).length ? c.methods.map(m => esc(HW_LABEL[m] || m)).join(", ") : esc(c.note || "no video encoder")}</span></div>`).join("")}`
           : `<div class="fr-k">Found</div><div>No video card. Videos are converted on the CPU.</div>`}
+          ${hwNotice(st) ? `<div class="fr-k">Status</div>${hwNotice(st)}` : ""}
           <div class="fr-k">In use now</div><div>${act.method ? `<span class="hw-badge">GPU</span> ${esc(HW_LABEL[act.method] || act.method)} on ${esc(act.name || act.device || "")}` : on ? (act.resolving ? "Checking the video card&hellip;" : "CPU (no working video card yet)") : "CPU (hardware transcoding is off)"}</div>
           <div class="row-actions"><button class="btn ghost small" type="button" id="fr-hwscan">Look for video cards again</button></div></div>
         <label class="aw-row fr-sw" for="fr-hw"><span class="sw"><input type="checkbox" id="fr-hw" ${on ? "checked" : ""}><i></i></span>
@@ -1167,7 +1203,8 @@ const FR_VIEWS = {
         <label for="fr-mport" class="fr-c" ${isG ? "hidden" : ""}>Port</label><input type="number" id="fr-mport" class="fr-c" ${isG ? "hidden" : ""} min="1" max="65535" value="${esc(isG ? 587 : m.port || 587)}" style="max-width:120px">
         <label for="fr-msec" class="fr-c" ${isG ? "hidden" : ""}>Security</label><select id="fr-msec" class="fr-c" ${isG ? "hidden" : ""}>${[["starttls", "STARTTLS (usually 587)"], ["ssl", "SSL/TLS (usually 465)"], ["none", "None"]].map(([k, l]) => `<option value="${k}" ${(m.security || "starttls") === k ? "selected" : ""}>${l}</option>`).join("")}</select>
         <label for="fr-mfrom" class="fr-c" ${isG ? "hidden" : ""}>From address</label><input type="text" id="fr-mfrom" class="fr-c" ${isG ? "hidden" : ""} value="${esc(isG ? "" : m.from_addr || "")}" placeholder="same as username" spellcheck="false"></div>
-      <div class="row-actions"><button class="btn ghost small" type="button" id="fr-mtest" ${m.configured ? "" : "disabled"}>Send a test email to myself</button></div>
+      <div class="row-actions"><button class="btn ghost small" type="button" id="fr-mtest">Send a test email to myself</button></div>
+      <div class="mail-test" id="fr-mres" role="status" aria-live="polite"></div>
       <p class="help">Prefer Connect Gmail (Google sign-in)? Set it up later in Settings &rarr; Email.</p>`,
       frFoot(id, { label: "Save and continue" }));
     $("#fr-mprov").onchange = () => { const g = $("#fr-mprov").value === "gmail"; $$(".fr-c").forEach(e => e.hidden = g); $$(".fr-g").forEach(e => e.hidden = !g); $("#fr-muser-l").textContent = g ? "Gmail address" : "Username"; $("#fr-mpw-l").textContent = g ? "App password" : "Password"; };
@@ -1178,7 +1215,15 @@ const FR_VIEWS = {
       if (prov === "custom") Object.assign(body, { host: $("#fr-mhost").value.trim(), port: +$("#fr-mport").value, security: $("#fr-msec").value, from_addr: $("#fr-mfrom").value.trim() });
       await api("/api/settings/smtp", { method: "PUT", body }); $("#fr-mpw").value = "";
     };
-    $("#fr-mtest").onclick = async () => { frErr(""); try { const r = await api("/api/smtp/test", { method: "POST" }); toast("Test email sent to " + r.to); } catch (e) { frErr(e); } };
+    const sig = () => [$("#fr-mprov").value, $("#fr-muser").value.trim(), $("#fr-mname").value.trim(), $("#fr-mhost").value.trim(), $("#fr-mport").value, $("#fr-msec").value, $("#fr-mfrom").value.trim()].join("|");
+    let sig0 = sig(); const ok = { c: !!m.configured, p: !!m.password_saved };
+    $("#fr-mtest").onclick = () => { frErr(""); return mailTestRun({
+      btn: $("#fr-mtest"), out: $("#fr-mres"),
+      validate: () => !$("#fr-muser").value.trim() && !ok.c ? ($("#fr-mprov").value === "gmail" ? "Type your Gmail address and the app password first." : "Type the username and password first.")
+        : !$("#fr-mpw").value && !ok.p && !ok.c ? "Type the app password first." : "",
+      dirty: () => !ok.c || !!$("#fr-mpw").value || sig() !== sig0,
+      save: async () => { await save(); ok.c = ok.p = true; sig0 = sig(); },
+    }); };
     frBindNav(id, async () => {
       if (!$("#fr-muser").value.trim() && !m.configured) { await frGo(frNext(id), { skipped: true }); return false; }
       if ($("#fr-muser").value.trim() !== (m.user || "") || $("#fr-mpw").value || $("#fr-mprov").value !== (m.provider || "gmail") || $("#fr-mname").value.trim() !== (m.from_name || m.suggested_from_name || "")) await save();
@@ -1244,8 +1289,9 @@ const FR_VIEWS = {
       try {
         await api("/api/firstrun/finish", { method: "POST" });
         frStop(); FR_ON = false; FR = null;
-        // the 2.11.7 Getting started guide: open, shown on Home, and the steps this wizard covered are ticked
-        const st = sgState(); st.opened = true; st.collapsed = false; st.dismissed = false; st.home = true; st.ticks = st.ticks || {};
+        // 2.12.2: a fresh server starts the top-bar Getting started menu closed and unticked (the browser may remember an older server's ticks);
+        // the step this wizard covered is ticked
+        const st = sgState(); st.dismissed = false; st.ticks = {};
         if (s.public_url || s.trusted_proxies) st.ticks.remote = true;
         sgSave(st);
         $("#auth").classList.remove("fr-auth");
@@ -1296,6 +1342,7 @@ async function boot() {
   syncTopH();
   MOB.setup();
   if (window.TV) TV.init();
+  gsInit();   // 2.12.2: Getting started in the top bar (admins, browsers only)
   SFX.load(ME.username);
   $("#sndbtn").onclick = () => SFX.toggle();
   if (ME.must_change_pw) { forcePasswordChange(); return; }
@@ -2055,10 +2102,11 @@ async function viewHome(live) {
   let html = "";
   if (!LIBS.length) {
     html = `<div class="empty"><h2>Welcome!</h2>Add your first library -- a folder on this server or a network share (SMB / NFS).<br><br>
-      ${ME.is_admin ? `<button class="btn" id="addlib0">Add a library</button> <a class="btn ghost" href="#/settings/libraries" id="gs-link">Getting started guide</a>` : "Ask an administrator to add a library."}</div>`;
-    v.innerHTML = html; if ($("#addlib0")) $("#addlib0").onclick = () => addLibraryDialog(); return;
+      ${ME.is_admin ? `<button class="btn" id="addlib0">Add a library</button> <button class="btn ghost" type="button" id="gs-link">Getting started</button>` : "Ask an administrator to add a library."}</div>`;
+    v.innerHTML = html; if ($("#addlib0")) $("#addlib0").onclick = () => addLibraryDialog();
+    if ($("#gs-link")) { if (!ME.is_admin || isEmbeddedApp()) $("#gs-link").remove(); else $("#gs-link").onclick = () => { const st = sgState(); if (st.dismissed) { st.dismissed = false; sgSave(st); } gsShow(); gsToggle(true); }; }
+    return;
   }
-  if (ME.is_admin && sgState().home && !sgState().dismissed) html += `<div id="sg-home-anchor"></div>`;   // 2.12.1: after the setup wizard
   // 1.4.1: Continue watching first (only when something is part-watched); click resumes where you stopped
   if (d.continue.length) html += rowHead("Continue watching") + `<div class="strip hs cw">${d.continue.map(i => cardItem(i, { resume: true })).join("")}</div>`;
   if (OFF.on()) {   // 2.0: the Downloads tab took My List's place, so My List's recently watched films get a home row
@@ -2094,7 +2142,6 @@ async function viewHome(live) {
     v.innerHTML = html; $$(".strip", v).forEach((e, i) => { if (xs[i]) e.scrollLeft = xs[i]; }); v.scrollTop = top;
   } else v.innerHTML = html;
   viewHome._last = html;
-  if ($("#sg-home-anchor", v)) setupGuide(v, "home").catch(() => {});   // 2.12.1
   const tok = route._token;
   route._live = { every: 5000, fn: () => viewHome(tok) };
 }
@@ -3596,7 +3643,8 @@ async function viewEmail(v, html, q) {
     <p class="help sm-g ${isG ? "" : "hidden"}">Gmail sends through <code>smtp.gmail.com:587</code> (STARTTLS). The From address is always your Gmail address, with replies going to it too.</p>
     ${m.crypto === false ? `<p class="inv-warn">This server is missing the Python <code>cryptography</code> package, so the password can't be stored safely. Re-run update.sh.</p>` : ""}
     <div class="err" id="sm-err"></div>
-    <div class="gm-actions"><button class="btn" id="sm-save">Save</button><button class="btn ghost" id="sm-test" ${m.configured ? "" : "disabled"}>Send test email to myself</button>${m.configured || m.password_saved ? `<button class="btn ghost danger" id="sm-del">Remove</button>` : ""}</div>
+    <div class="mail-test" id="sm-res" role="status" aria-live="polite"></div>
+    <div class="gm-actions"><button class="btn" id="sm-save">Save</button><button class="btn ghost" id="sm-test" type="button">Send test email to myself</button>${m.configured || m.password_saved ? `<button class="btn ghost danger" id="sm-del">Remove</button>` : ""}</div>
   </div>`;
   html += `<div class="panel"><h3 style="margin-top:0">Invite links</h3><div class="form" style="max-width:760px">
     <label for="em-pub">Public address</label><div><input type="text" id="em-pub" value="${esc(s.public_url)}" placeholder="https://movies.example.com"><div class="help">Used in invite links, server-share links, password-reset emails (those are only sent when this is set) and the Connect Gmail redirect. Empty: the address you're using now (<code>${esc(s.effective_base_url)}</code>).</div></div>
@@ -3653,7 +3701,21 @@ async function viewEmail(v, html, q) {
     try { await api("/api/settings/smtp", { method: "PUT", body }); $("#sm-pw").value = ""; toast("Saved — press Send test email to check it"); route(); }
     catch (e) { $("#sm-err").textContent = e.message; } $("#sm-save").disabled = false;
   };
-  $("#sm-test").onclick = async () => { $("#sm-test").disabled = true; $("#sm-err").textContent = ""; try { const r = await api("/api/smtp/test", { method: "POST" }); toast("Test email sent to " + r.to + " — check your inbox"); route(); } catch (e) { $("#sm-err").textContent = e.message; } $("#sm-test").disabled = false; };
+  const smSig = () => [prov(), $("#sm-user").value.trim(), $("#sm-name").value.trim(), $("#sm-host").value.trim(), $("#sm-port").value, $("#sm-sec").value, $("#sm-from").value.trim()].join("|");
+  let smSig0 = smSig();
+  const smBody = () => {
+    const body = { provider: prov(), user: $("#sm-user").value.trim(), from_name: $("#sm-name").value.trim() };
+    if ($("#sm-pw").value) body.password = $("#sm-pw").value;
+    if (prov() === "custom") Object.assign(body, { host: $("#sm-host").value.trim(), port: +$("#sm-port").value, security: $("#sm-sec").value, from_addr: $("#sm-from").value.trim() });
+    return body;
+  };
+  $("#sm-test").onclick = () => { $("#sm-err").textContent = ""; return mailTestRun({
+    btn: $("#sm-test"), out: $("#sm-res"),
+    validate: () => !$("#sm-user").value.trim() && !m.configured ? (prov() === "gmail" ? "Type your Gmail address and the app password first." : "Type the username and password first.")
+      : !$("#sm-pw").value && !m.password_saved && !m.configured ? "Type the app password first." : "",
+    dirty: () => !m.configured || !!$("#sm-pw").value || smSig() !== smSig0,
+    save: async () => { await api("/api/settings/smtp", { method: "PUT", body: smBody() }); $("#sm-pw").value = ""; m.configured = true; m.password_saved = true; smSig0 = smSig(); },
+  }); };
   if ($("#sm-del")) $("#sm-del").onclick = async () => { if (!confirm("Remove the saved email address and password? Invites will give you a link to share instead.")) return; try { await api("/api/settings/smtp", { method: "DELETE" }); toast("Removed"); route(); } catch (e) { toast(e.message, true); } };
   $$("input[name=mm]").forEach(r => r.onchange = async () => { try { await api("/api/settings/email", { method: "PUT", body: { mail_method: r.value } }); toast(r.value === "smtp" ? "Invites use the app password / SMTP" : "Invites use Connect Gmail"); route(); } catch (e) { toast(e.message, true); } });
   $$("[data-copy]").forEach(b => b.onclick = () => copyText(b.dataset.copy, "Copied"));
@@ -4179,42 +4241,41 @@ function bindSharing() {
 // A collapsible, dismissible, re-openable panel under the Settings tabs (admins). Steps that the server can answer are
 // ticked from real state (libraries, scans, users, TMDB key); the rest can be ticked by hand. Open / hidden / ticks are
 // kept per user in this browser (localStorage), like the other per-user settings.
+// 2.12.2: Getting started lives in the middle of the top bar of the web page (admins, in a browser only). A button with the
+// progress ("3 of 8") opens a menu of the steps; the next undone step is highlighted; picking one goes to the right Settings
+// section or dialog. Closed by default. The menu is built once and its ticks are updated in place (throttled), so a scan that
+// adds titles never redraws or moves it. The apps (Android / Android TV in a WebView, the Roku channel, the Settings app) never
+// show it: see isEmbeddedApp().
 const SG_STEPS = [
-  { id: "admin", title: "Sign in as the administrator",
-    text: `The first time MOXMUS opens, the setup wizard asks for the setup code the installer printed and then creates the administrator account (a username and a password of 8 or more characters). You are signed in as an administrator now. Add your email under <b>My account</b>, <b>Email</b>, so a forgotten password can be reset.`,
-    acts: [["My account", "#/settings/account"]] },
-  { id: "library", title: "Add your first library",
-    text: `Press <b>+ Add library</b>. Give it a <b>Name</b>, choose the <b>Type</b> (Movies, TV shows, Music, Other videos or Photos) and the <b>Source</b>: <b>Folder on this server</b>, <b>SMB / Windows share</b> or <b>NFS share</b>. <b>Browse</b> picks the folder, and <b>Automatic scan</b> sets how often it is rechecked. Use one library per kind of media. Add as many as you like.`,
-    acts: [["+ Add library", "addlib"], ["Open Libraries", "#/settings/libraries"]] },
-  { id: "scan", title: "Let the first scan finish",
-    text: `Adding a library starts a scan. Watch it under <b>Libraries</b> (Last scan) or on the <b>Scans</b> tab. After you add files later, press <b>Scan</b> on that library; <b>Full rescan</b> re-reads every file and rebuilds thumbnails.`,
-    acts: [["Open Scans", "#/settings/scans"]] },
-  { id: "tmdb", title: "Add a TMDB key for posters and descriptions", optional: true,
-    text: `Get a free key at themoviedb.org and paste it under <b>Metadata</b>. Without a key, titles come from file and folder names.`,
-    acts: [["Open Metadata", "#/settings/metadata"]] },
-  { id: "users", title: "Add people and choose their libraries",
-    text: `Under <b>Users</b>, press <b>+ Invite by email</b> (they choose their own username and password) or open <b>Add a user by hand</b>. Pick a role (<b>Viewer</b>, <b>Viewer + Downloads</b> or <b>Admin</b>) and the libraries they can see. <b>All libraries</b> covers movies, TV and music, including libraries you add later. It does <b>not</b> include Photos: tick each Photos library by name, and that person then sees the whole library. If email is not set up (<b>Email</b> tab), an invite gives you a link and QR code to share yourself.`,
-    acts: [["Open Users", "#/settings/users"], ["Open Email", "#/settings/email"]] },
-  { id: "apps", title: "Connect your apps and TVs", manual: true,
-    text: `In a browser, open this server's address, for example <b>http://192.0.2.10:8099</b> (8099 is the default port). For Android, Android TV and Roku, install the app from moxmus.com/download, enter your server's address and sign in. A TV shows a short code and a QR code: on a phone that is already signed in, scan the QR code, or press <b>Approve a TV sign-in</b> on the sign-in page and type the letters. Signed-in devices are listed under <b>Users</b>, <b>Devices</b>.`,
-    acts: [["Download the apps", "https://moxmus.com/download/", true]] },
-  { id: "share", title: "Share a library with another MOXMUS server", optional: true, manual: true,
-    text: `Under <b>Sharing</b>, <b>Libraries I share</b>, press <b>Create a link</b> (or <b>Invite a server by email</b>), choose the libraries and what the other server may do, and send them the code. They open <b>Sharing</b>, <b>Shared with me</b>, press <b>Add a shared server</b> and paste it. A code works once and expires, and the other server needs no account on yours.`,
-    acts: [["Open Sharing", "#/settings/sharing"]] },
-  { id: "remote", title: "Reach it away from home", optional: true, manual: true,
-    text: `Put MOXMUS behind an HTTPS reverse proxy (for example nginx, with Cloudflare in front if you like). Under <b>System</b>, <b>Reverse proxy</b>, add the proxy's address to <b>Trusted proxies</b> so sign-in limits and Activity see each visitor's real address. Under <b>Email</b>, <b>Invite links</b>, set the <b>Public address</b> (for example https://movies.example.com) so invite and share links use it.`,
-    acts: [["Open System", "#/settings/system"], ["Open Email", "#/settings/email"]] },
+  { id: "admin", title: "Sign in as the administrator", hint: "Done when you are signed in. Add your email under My account.", go: "#/settings/account" },
+  { id: "library", title: "Add your first library", hint: "A folder, SMB or NFS share of movies, TV, music or photos.", go: "addlib" },
+  { id: "scan", title: "Let the first scan finish", hint: "Watch it on the Scans tab.", go: "#/settings/scans" },
+  { id: "tmdb", title: "Add a TMDB key for posters", optional: true, hint: "Free key from themoviedb.org, under Metadata.", go: "#/settings/metadata" },
+  { id: "users", title: "Add people and choose their libraries", hint: "Invite by email or add a user. Photos are ticked by name.", go: "#/settings/users" },
+  { id: "apps", title: "Connect your apps and TVs", manual: true, hint: "Android, Android TV and Roku apps are on moxmus.com/download.", go: "https://moxmus.com/download/" },
+  { id: "share", title: "Share with another MOXMUS server", optional: true, manual: true, hint: "Sharing: create a link, or add a shared server.", go: "#/settings/sharing" },
+  { id: "remote", title: "Reach it away from home", optional: true, manual: true, hint: "Reverse proxy, Trusted proxies and the Public address.", go: "#/settings/system" },
 ];
+function isEmbeddedApp() {
+  try {
+    const ua = navigator.userAgent || "";
+    if (/MediaServerAndroid|MoviniteAndroid|MovinitePlayer|MOXMUS(App|Player|Settings)|MoviniteSettings|\bAndroidTV\b|Roku/i.test(ua)) return true;   // the Android app's WebView adds MediaServerAndroid/<version> (+ AndroidTV or MovinitePlayer)
+    if (window.MSAndroid) return true;                                                                                                      // its JavaScript bridge
+    if (/; wv\)/.test(ua)) return true;                                                                                                     // any Android WebView
+  } catch (e) { /* treat as a browser */ }
+  return false;
+}
+if (isEmbeddedApp()) document.documentElement.classList.add("in-app");
 function sgState() { try { return JSON.parse(localStorage.getItem("mx_setup_guide_" + (ME ? ME.id : 0)) || "{}") || {}; } catch (e) { return {}; } }
 function sgSave(st) { try { localStorage.setItem("mx_setup_guide_" + (ME ? ME.id : 0), JSON.stringify(st)); } catch (e) {} }
 // What the server can tell us. Libraries come from LIBS (fresh on every call); users, invites and the TMDB key are cached
-// 15 s per tab, and any change made through api() (POST / PUT / DELETE) clears that cache so ticks update at once.
+// 15 s, and any change made through api() (POST / PUT / DELETE) clears that cache so ticks update at once.
 async function sgFacts(tab) {
   if (tab !== "libraries") await refreshLibs();
   let c = sgFacts._c;
-  if (!(c && c.tab === tab && c.uid === ME.id && Date.now() - c.t < 15000)) {
+  if (!(c && c.uid === ME.id && Date.now() - c.t < 15000)) {
     const [users, inv, cfg] = await Promise.all([api("/api/users").catch(() => null), api("/api/invites").catch(() => null), api("/api/settings").catch(() => null)]);
-    c = sgFacts._c = { tab, uid: ME.id, t: Date.now(), users, inv, cfg };
+    c = sgFacts._c = { uid: ME.id, t: Date.now(), users, inv, cfg };
   }
   const { users, inv, cfg } = c;
   const local = (LIBS || []).filter(l => !l.is_remote);
@@ -4236,52 +4297,119 @@ function sgDone(step, f, st) {
   if (step.id === "users") return f.users;
   return !!(st.ticks && st.ticks[step.id]);
 }
-// Never chosen by the user: an old server (a library with titles in it) starts collapsed; a new one starts open,
-// and stays open while they work through it (sgOpened remembers that it has been shown open).
-function sgCollapsed(f, st) { return st.collapsed === undefined ? (f.scanned && !st.opened) : !!st.collapsed; }
-function sgHtml(f, st) {
-  if (st.dismissed) return `<div class="sg-reopen"><button class="btn ghost small" id="sg-open" type="button">Getting started guide</button></div>`;
-  const done = SG_STEPS.map(x => sgDone(x, f, st));
-  const nDone = done.filter(Boolean).length;
-  const collapsed = sgCollapsed(f, st);
-  const nextI = done.indexOf(false);
-  const head = `<div class="sg-head"><h3 id="sg-h">Getting started</h3><span class="chip${nDone === SG_STEPS.length ? " ok" : ""}">${nDone} of ${SG_STEPS.length} done</span><span class="sg-sp"></span>
-    <button class="btn ghost small" id="sg-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="sg-body">${collapsed ? "Show steps" : "Hide steps"}</button>
-    <button class="btn ghost small" id="sg-dismiss" type="button" title="Hide this guide. Reopen it from the Getting started guide button">Dismiss</button></div>`;
-  if (collapsed) return `<section class="panel setup-guide collapsed" id="setup-guide" aria-labelledby="sg-h">${head}<div class="help sg-next">${nextI < 0 ? "Everything is set up." : `Next: ${esc(SG_STEPS[nextI].title)}`}</div></section>`;
-  const li = SG_STEPS.map((x, i) => {
-    const d = done[i], cur = i === nextI;
-    const mark = x.manual
-      ? `<button type="button" class="sg-check" role="checkbox" aria-checked="${d}" data-tick="${x.id}" title="${d ? "Mark as not done" : "Mark as done"}" aria-label="${esc(x.title)}: ${d ? "done" : "not done"}"></button>`
-      : `<span class="sg-check" role="img" aria-label="${d ? "Done" : "Not done"}"></span>`;
-    const note = x.id === "scan" && f.scanning ? `<div class="sg-note">Scanning now&hellip;</div>` : x.id === "scan" && f.emptyScan ? `<div class="sg-note warn">The scan finished but found no files. Check the folder path and that the service user can read it.</div>` : "";
-    const acts = x.acts.map(([l, h, ext]) => h === "addlib" ? `<button class="btn small${d ? " ghost" : ""}" type="button" data-sg-add>${esc(l)}</button>` : `<a class="btn ghost small" href="${h}"${ext ? ` target="_blank" rel="noopener"` : ""}>${esc(l)}</a>`).join("");
-    return `<li class="sg-step${d ? " done" : ""}${cur ? " cur" : ""}">${mark}<div class="sg-txt"><div class="sg-t"><b>${esc(x.title)}</b>${x.optional ? ` <span class="chip pill">Optional</span>` : ""}</div><p>${x.text}</p>${note}<div class="sg-act">${acts}</div></div></li>`;
-  }).join("");
-  return `<section class="panel setup-guide" id="setup-guide" aria-labelledby="sg-h">${head}<div id="sg-body"><p class="help sg-lead">New to MOXMUS? These steps take a server from empty to ready. Ticks come from this server where it can tell; tick the rest yourself.</p><ol class="sg-steps">${li}</ol></div></section>`;
+const GS = { f: null, t: 0, timer: null, soon: null, built: false, uid: null };
+function gsAllowed() {
+  return !!(ME && ME.is_admin) && !isEmbeddedApp() && !document.documentElement.classList.contains("tv-mode") && !sgState().dismissed;
 }
-async function setupGuide(v, tab) {
-  // 2.12.1: also on Home (tab "home", under #sg-home-anchor) after the first-run setup wizard, until dismissed
-  const home = tab === "home", anchor = home ? "#sg-home-anchor" : ".set-tabs", view = home ? "home" : "settings";
-  if (!$(anchor, v) || v.dataset.view !== view) return;
-  const f = await sgFacts(tab);
-  const draw = () => {
-    const tabs = $(anchor, v);                 // looked up again each time: another render may have replaced the page while we waited
-    if (!tabs || v.dataset.view !== view) return;
-    $$("#setup-guide, .sg-reopen", v).forEach(x => x.remove());
-    const st0 = sgState();
-    if (home && st0.dismissed) return;
-    if (st0.collapsed === undefined && !st0.dismissed && !sgCollapsed(f, st0)) { st0.opened = true; sgSave(st0); }
-    tabs.insertAdjacentHTML("afterend", sgHtml(f, st0));
-    const upd = (fn) => { const st = sgState(); fn(st); sgSave(st); draw(); };
-    const g = (id) => $("#" + id, v);
-    if (g("sg-open")) g("sg-open").onclick = () => upd(st => { st.dismissed = false; st.collapsed = false; });
-    if (g("sg-toggle")) g("sg-toggle").onclick = () => upd(st => { st.collapsed = !sgCollapsed(f, st); });
-    if (g("sg-dismiss")) g("sg-dismiss").onclick = () => { upd(st => { st.dismissed = true; }); toast("Guide hidden. The Getting started guide button brings it back"); };
-    $$("[data-tick]", v).forEach(b => b.onclick = () => upd(st => { st.ticks = st.ticks || {}; st.ticks[b.dataset.tick] = !st.ticks[b.dataset.tick]; }));
-    $$("[data-sg-add]", v).forEach(b => b.onclick = () => addLibraryDialog());
-  };
-  draw();
+function gsBuild() {
+  const w = $("#gs-wrap");
+  if (!w || GS.built) return;
+  GS.built = true;
+  w.innerHTML = `<button class="gs-btn" id="gs-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="gs-menu" title="Getting started">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="gs-lab">Getting started</span><span class="gs-n" id="gs-n"></span></button>
+    <div class="gs-menu hidden" id="gs-menu" role="menu" aria-label="Getting started">
+      <div class="gs-head"><b>Set up MOXMUS</b><span class="gs-prog" id="gs-prog"></span></div>
+      <div class="gs-bar" aria-hidden="true"><i id="gs-barfill"></i></div>
+      <div class="gs-done hidden" id="gs-alldone"><span>Everything is set up.</span><button class="btn small" type="button" id="gs-hide2">Hide guide</button></div>
+      <ul class="gs-list">${SG_STEPS.map(x => `<li class="gs-row" data-step="${x.id}">
+        ${x.manual ? `<button type="button" class="gs-tick" role="checkbox" aria-checked="false" data-tick="${x.id}" aria-label="${esc(x.title)}: not done" title="Mark as done"></button>` : `<span class="gs-tick" aria-hidden="true"></span>`}
+        <button type="button" class="gs-item" role="menuitem" data-go="${x.id}"><span class="gs-t">${esc(x.title)}${x.optional ? ` <span class="chip pill">Optional</span>` : ""}<span class="gs-next-tag">Next</span></span>
+          <span class="gs-h">${esc(x.hint)}</span><span class="gs-note"></span></button></li>`).join("")}</ul>
+      <div class="gs-foot"><a href="https://moxmus.com/docs/getting-started/" target="_blank" rel="noopener">Full guide</a><span class="gs-sp"></span><button class="btn ghost small" type="button" id="gs-hide">Hide guide</button></div>
+    </div>`;
+  const btn = $("#gs-btn"), menu = $("#gs-menu");
+  btn.onclick = (e) => { e.stopPropagation(); gsToggle(); };
+  const items = () => $$(".gs-item", menu);
+  menu.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { gsToggle(false); btn.focus(); return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const a = items(), i = a.indexOf(document.activeElement);
+      a[(i + (e.key === "ArrowDown" ? 1 : a.length - 1)) % a.length].focus(); e.preventDefault();
+    }
+  });
+  btn.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { gsToggle(true); const a = items(); (a.find(x => x.closest(".gs-row.cur")) || a[0]).focus(); e.preventDefault(); } });
+  document.addEventListener("click", (e) => { if (!menu.classList.contains("hidden") && !w.contains(e.target) && !(e.target.closest && e.target.closest("#modal"))) gsToggle(false); }, true);
+  window.addEventListener("hashchange", () => gsToggle(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.classList.contains("hidden") && !document.querySelector("#modal:not(.hidden)")) { gsToggle(false); btn.focus(); } });
+  $$("[data-go]", menu).forEach(b => b.onclick = () => gsGo(b.dataset.go));
+  $$("[data-tick]", menu).forEach(b => b.onclick = (e) => {
+    e.stopPropagation();
+    const st = sgState(); st.ticks = st.ticks || {}; st.ticks[b.dataset.tick] = !st.ticks[b.dataset.tick]; sgSave(st); gsPaint();
+  });
+  const hide = () => { const st = sgState(); st.dismissed = true; sgSave(st); gsToggle(false); gsShow(); toast("Getting started is hidden. Settings has a button to show it again"); if (location.hash.startsWith("#/settings")) route(); };
+  $("#gs-hide").onclick = hide; $("#gs-hide2").onclick = hide;
+}
+function gsToggle(on) {
+  const menu = $("#gs-menu"), btn = $("#gs-btn");
+  if (!menu) return;
+  const open = on === undefined ? menu.classList.contains("hidden") : !!on;
+  menu.classList.toggle("hidden", !open);
+  btn.setAttribute("aria-expanded", String(open));
+  if (open) gsRefresh(true);
+}
+function gsGo(id) {
+  const x = SG_STEPS.find(s => s.id === id);
+  gsToggle(false);
+  if (!x) return;
+  if (x.go === "addlib") { if (GS.f && GS.f.hasLib) location.hash = "#/settings/libraries"; else addLibraryDialog(); return; }
+  if (/^https?:/.test(x.go)) { window.open(x.go, "_blank", "noopener"); return; }
+  location.hash = x.go;
+}
+function gsShow() {
+  const w = $("#gs-wrap");
+  if (!w) return;
+  const on = gsAllowed();
+  w.classList.toggle("hidden", !on);
+  $(".top").classList.toggle("has-gs", on);
+  if (on) { gsBuild(); gsPaint(); }
+}
+// Update the button and the menu in place: no node is replaced, so nothing flickers or moves while a scan adds titles.
+function gsPaint() {
+  const f = GS.f;
+  if (!f || !$("#gs-menu")) return;
+  const st = sgState();
+  const done = SG_STEPS.map(x => sgDone(x, f, st));
+  const n = done.filter(Boolean).length, total = SG_STEPS.length, next = done.indexOf(false);
+  const set = (el, k, v) => { if (el && el[k] !== v) el[k] = v; };
+  set($("#gs-n"), "textContent", n === total ? "Done" : n + " of " + total);
+  $("#gs-btn").classList.toggle("all", n === total);
+  $("#gs-btn").title = "Getting started: " + n + " of " + total + " steps done" + (next >= 0 ? ". Next: " + SG_STEPS[next].title : "");
+  set($("#gs-prog"), "textContent", n + " of " + total + " done");
+  $("#gs-barfill").style.width = Math.round(n / total * 100) + "%";
+  $("#gs-alldone").classList.toggle("hidden", n !== total);
+  SG_STEPS.forEach((x, i) => {
+    const row = $(`.gs-row[data-step="${x.id}"]`);
+    if (!row) return;
+    row.classList.toggle("done", done[i]); row.classList.toggle("cur", i === next);
+    const t = $(".gs-tick", row);
+    if (t.tagName === "BUTTON") { t.setAttribute("aria-checked", String(done[i])); t.setAttribute("aria-label", x.title + ": " + (done[i] ? "done" : "not done")); }
+    const note = $(".gs-note", row);
+    const msg = x.id === "scan" && f.scanning ? "Scanning now\u2026" : x.id === "scan" && f.emptyScan ? "The scan found no files. Check the folder path." : "";
+    set(note, "textContent", msg); note.classList.toggle("warn", !!msg && x.id === "scan" && !f.scanning);
+  });
+}
+// Throttled: at most one fetch of the facts per 12 s from the timer; a change made through api() refreshes within a second.
+async function gsRefresh(force) {
+  if (!gsAllowed() || document.hidden && !force) return;
+  if (!force && GS.t && Date.now() - GS.t < 12000) return;
+  GS.t = Date.now();
+  try { GS.f = await sgFacts("top"); GS.uid = ME.id; gsPaint(); } catch (e) { /* a help, never a blocker */ }
+}
+function gsSoon() { clearTimeout(GS.soon); GS.soon = setTimeout(() => { GS.t = 0; gsRefresh(true); }, 900); }
+function gsInit() {
+  if (GS.uid !== null && GS.uid !== (ME && ME.id)) { GS.f = null; GS.t = 0; }
+  gsShow();
+  if (gsAllowed()) gsRefresh(true);
+  if (!GS.timer) GS.timer = setInterval(() => { if (ME) { if (!$("#gs-wrap").classList.contains("hidden") || gsAllowed()) { gsShow(); gsRefresh(false); } } }, 5000);
+}
+// Settings: when the guide is hidden, a button brings it back (admins, browsers only).
+function gsReopenRow(v) {
+  if (!ME || !ME.is_admin || isEmbeddedApp() || !sgState().dismissed || $(".sg-reopen", v)) return;
+  const bar = $(".set-tabs", v);
+  if (!bar) return;
+  bar.insertAdjacentHTML("afterend", `<div class="sg-reopen"><button class="btn ghost small" id="sg-open" type="button">Show Getting started in the top bar</button></div>`);
+  $("#sg-open", v).onclick = () => { const st = sgState(); st.dismissed = false; sgSave(st); gsShow(); $$(".sg-reopen", v).forEach(x => x.remove()); gsToggle(true); };
 }
 
 async function viewSettings(tab) {
@@ -4593,7 +4721,7 @@ async function viewSettings(tab) {
     route._poll = setInterval(() => { const a = document.activeElement; if (a && (a.tagName === "INPUT" || a.tagName === "SELECT")) return; route._keepScroll = true; route(); }, 5000);
   }
   // 2.11.7: the "Getting started" guide sits under the tabs, for admins, on every Settings tab
-  if (ME.is_admin) { try { await setupGuide(v, tab); } catch (e) { /* the guide is a help, never a blocker */ } }
+  gsReopenRow(v);
 }
 
 // ---------------------------------------------------------------- 1.5.2 hardware transcoding (Settings > Transcoding)
@@ -4621,7 +4749,8 @@ async function viewTranscoding(v, head) {
       const t = tests[m + "|" + dev];
       const res = !t ? "" : t.ok ? `<span class="chip ok pill">passed &middot; ${t.fps || "?"} fps</span>` : `<span class="chip bad pill">failed</span>`;
       return `<div class="hw-test"><button class="btn ghost small" data-hwtest="${m}" data-dev="${esc(dev)}">Test ${HW_LABEL[m]}</button><span class="hw-res" data-res="${m}|${esc(dev)}">${res}</span></div>
-        ${t && !t.ok ? `<div class="help hw-err">${esc(t.error || "")}${t.hint ? `<br><b>${esc(t.hint)}</b>` : ""}</div>` : ""}`;
+        ${t && !t.ok ? `<div class="help hw-err"><b>${esc((t.friendly || {}).title || "The test failed")}</b>${(t.friendly || {}).fix ? `<br>${esc(t.friendly.fix)}` : ""}${t.hint && !(t.friendly || {}).fix ? `<br><b>${esc(t.hint)}</b>` : ""}
+          <details><summary>Technical details</summary><span class="path">${esc(t.error || "")}</span></details></div>` : t && t.ok && t.variant ? `<div class="help">Works with the ${t.variant.low_power ? "low-power" : "standard"} encoder, ${esc(String(t.variant.profile).replace(/_/g, " "))} profile.</div>` : ""}`;
     };
     const cardRows = cards.map(c => `<tr><td><b>${esc(c.name)}</b><div class="help">PCI ${esc((c.slot || "").replace(/^0000:/, ""))}${c.pci_id ? ` [${esc(c.pci_id)}]` : ""}${c.driver ? ` &middot; driver ${esc(c.driver)}` : ""}</div></td>
       <td>${c.render ? `<span class="path">${esc(c.render)}</span>` : c.vendor === "10de" ? "CUDA" : `<span class="muted">none</span>`}</td>
@@ -4638,6 +4767,7 @@ async function viewTranscoding(v, head) {
     v.innerHTML = head + `<div class="panel hw-panel"><h3 style="margin-top:0">Hardware transcoding</h3>
       <p class="help" style="margin-top:-4px">Let a video card convert videos that the browser or app cannot play directly. It uses far less CPU, so more people can watch at once.
         If the card fails on a video, that stream stays on the fallback (the reason is logged) and other streams keep using the card.</p>
+      ${hwNotice(st)}
       <div class="form hw-form">
         <label for="hw-mode">Hardware transcoding</label><select id="hw-mode">${["auto", "qsv", "vaapi", "nvenc", "off"].map(opt).join("")}</select>
         <label for="hw-dev">Video card</label><select id="hw-dev" ${usable.length ? "" : "disabled"}>${devOpts}</select>

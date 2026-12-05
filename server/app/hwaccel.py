@@ -167,6 +167,119 @@ def candidates(det=None):
     return sorted(out, key=lambda x: order[x[0]])
 
 
+# ---------------------------------------------------------------------------------------- 2.12.2: what the card really supports
+# Intel Arc and newer Intel chips only have the low-power encoder (VAEntrypointEncSliceLP, ffmpeg -low_power 1). AMD (Mesa
+# radeonsi) and older Intel only have the normal one (VAEntrypointEncSlice, no -low_power). Before 2.12.2 MOXMUS always asked
+# for -low_power 1, so an AMD card failed with "No usable encoding entrypoint found for profile VAProfileH264High" and
+# hardware transcoding was switched off. Now the test encode tries the combinations and remembers the first that works.
+ALGO = 2                   # bump when the way setup() picks a method changes: an automatic "off" is then tested again once
+PROFILES = ("high", "main", "constrained_baseline")
+_variants = {}             # render node -> {"low_power": 0|1, "profile": ...} | None (probed, nothing worked)
+
+
+def _vainfo(device):
+    """{'H264High': {'EncSlice', 'EncSliceLP'}, ...} from `vainfo`, or {} when vainfo is not installed / fails."""
+    if not shutil.which("vainfo"):
+        return {}
+    rc, out, _ = _run(["vainfo", "--display", "drm", "--device", device], timeout=10)
+    res = {}
+    if rc == 0:
+        for m in re.finditer(r"VAProfile(\w+)\s*:\s*VAEntrypoint(\w+)", out):
+            res.setdefault(m.group(1), set()).add(m.group(2))
+    return res
+
+
+def vaapi_tries(device):
+    """(low_power, profile) combinations to test, most likely first."""
+    ep = _vainfo(device)
+    enc = lambda p: {e for e in ep.get(p, ()) if e.startswith("EncSlice")}      # noqa: E731
+    vendor = next((c.get("vendor") for c in (_det or {}).get("cards", []) if c.get("render") == device), "")
+    order = (1, 0) if vendor == "intel" else (0, 1)
+    for prof, name in (("high", "H264High"), ("main", "H264Main"), ("constrained_baseline", "H264ConstrainedBaseline")):
+        e = enc(name)
+        if e == {"EncSliceLP"}:
+            order = (1, 0); break
+        if e == {"EncSlice"}:
+            order = (0, 1); break
+    return [(lp, prof) for prof in PROFILES for lp in order]
+
+
+def vaapi_variant(device, probe=True):
+    """The (low_power, profile) that works on this render node: memory, then the saved choice, then one probe."""
+    with _lock:
+        if device in _variants:
+            return _variants[device] or {"low_power": 1, "profile": "high"}
+    try:
+        saved = json.loads(settings.get("hw_vaapi") or "{}").get(device)
+    except Exception:                      # bad JSON, or no database yet (unit tests of the argument builders)
+        saved = None
+    if saved and saved.get("profile") in PROFILES:
+        with _lock:
+            _variants[device] = saved
+        return saved
+    if probe and device and os.path.exists(device):
+        test("vaapi", device)
+        with _lock:
+            if device in _variants:
+                return _variants[device] or {"low_power": 1, "profile": "high"}
+    return {"low_power": 1, "profile": "high"}
+
+
+def _remember_variant(device, variant):
+    with _lock:
+        _variants[device] = variant
+    try:
+        cur = json.loads(settings.get("hw_vaapi") or "{}")
+    except Exception:
+        cur = {}
+    if variant:
+        cur[device] = variant
+    else:
+        cur.pop(device, None)
+    try:
+        settings.put("hw_vaapi", json.dumps(cur))
+    except Exception:
+        log.debug("could not save the VAAPI variant", exc_info=True)
+
+
+NOISE = re.compile(r"shader cache|^libva info|^libva: |\bva_openDriver\b|Found init function|Trying to open", re.I)
+
+
+def clean_error(text, rc=None):
+    """The useful last lines of an ffmpeg / driver message, without the harmless cache and libva chatter."""
+    lines = [l.strip() for l in (text or "").strip().splitlines() if l.strip() and not NOISE.search(l)]
+    return (" | ".join(lines[-3:]) or ("ffmpeg exit %d" % rc if rc else ""))[:400]
+
+
+def explain(error, method="vaapi"):
+    """A plain-English reading of a test error: {code, title, text, fix}. The raw text stays available as 'details'."""
+    e = error or ""
+    low = e.lower()
+    name = {"vaapi": "VAAPI", "qsv": "Intel QSV", "nvenc": "NVIDIA NVENC"}.get(method, method)
+    if "no usable encoding entrypoint" in low or "no usable encoder" in low or "does not support encoding" in low:
+        return {"code": "no_encoder", "title": "This video card can't encode with %s" % name,
+                "text": "The card's driver can decode video but offers no hardware video encoder that MOXMUS could use (it tried the standard and the low-power modes and the High, Main and Baseline H.264 profiles).",
+                "fix": "Videos are converted on the CPU instead. A newer Mesa / media driver may add it: sudo apt update && sudo apt install --only-upgrade mesa-va-drivers intel-media-va-driver"}
+    if "permission denied" in low and ("/dev/dri" in low or "render" in low or "drm" in low):
+        return {"code": "permission", "title": "MOXMUS isn't allowed to use the video card",
+                "text": "The service user cannot open the card's render device.",
+                "fix": "sudo usermod -aG render,video media-server && sudo systemctl restart media-server"}
+    if "device creation failed" in low or "-1313558101" in low or "libmfx" in low or "mfx" in low and "fail" in low:
+        return {"code": "runtime", "title": "%s isn't set up on this server" % name,
+                "text": "ffmpeg could not start %s: its runtime library is missing, or this card doesn't support it." % name,
+                "fix": "Intel: sudo apt install libmfx-gen1.2 (VAAPI works without it). Otherwise leave this method off."}
+    if "cannot load libcuda" in low or "nvidia" in low and ("driver" in low or "nvml" in low) or "no nvenc capable devices" in low:
+        return {"code": "nvidia", "title": "The NVIDIA driver isn't ready", "text": "NVENC needs the NVIDIA driver loaded and a card that can encode.",
+                "fix": "Install the NVIDIA driver and reboot, then press Scan for video cards again."}
+    if "no such file" in low or "cannot open" in low and "/dev/dri" in low:
+        return {"code": "missing", "title": "The video card isn't there", "text": "The render device does not exist (the card was removed, or the driver isn't loaded).",
+                "fix": "Press Scan for video cards again."}
+    if "timed out" in low:
+        return {"code": "timeout", "title": "The video card test took too long", "text": "The test encode didn't finish in time.", "fix": "Try the test again; if it keeps timing out, use the CPU."}
+    return {"code": "failed", "title": "The video card test failed", "text": "A short test encode with %s did not work." % name,
+            "fix": "Videos are converted on the CPU instead. The technical details below say why."}
+
+
 # ---------------------------------------------------------------------------------------- ffmpeg arguments
 def rotation(item_or_path):
     """Display rotation of the first video stream in degrees as ffprobe reports it (0, 90, -90, 180 ...).
@@ -434,7 +547,7 @@ def vaapi_one_device(pre, device):
     return ["-init_hw_device", "vaapi=hw:%s" % device] + out + ["-filter_hw_device", "hw"]
 
 
-def stage_args(method, device, stage, height, kbps, rot=0, width=None, codec="h264", hdr="", item=None):
+def stage_args(method, device, stage, height, kbps, rot=0, width=None, codec="h264", hdr="", item=None, variant=None):
     """ffmpeg arguments for one transcode stage.
 
     stage "full": decode, scale and encode on the GPU.  stage "enc": CPU decode + scale, GPU encode.
@@ -459,8 +572,12 @@ def stage_args(method, device, stage, height, kbps, rot=0, width=None, codec="h2
         else:
             pre = ["-init_hw_device", "vaapi=hw:%s" % device, "-filter_hw_device", "hw"]
             vf = software_scale(height, width, hdr, item=item) + ",format=nv12,hwupload=extra_hw_frames=64"
-        # Arc (and other recent Intel) only exposes the low-power / VDENC entry (EncSliceLP).
-        return pre, vf, (["-c:v", "hevc_vaapi", "-profile:v", "main"] if hevc else ["-c:v", "h264_vaapi", "-profile:v", "high"]) + ["-rc_mode", "VBR", "-low_power", "1"] + rate + tag
+        # 2.12.2: Arc / recent Intel only expose the low-power entry (EncSliceLP, -low_power 1); AMD and older Intel only the
+        # normal one (EncSlice, no flag). `variant` (or the one found by the test encode for this card) says which.
+        v = variant or vaapi_variant(device)
+        lp = ["-low_power", "1"] if v.get("low_power") else []
+        prof = v.get("profile") or "high"
+        return pre, vf, (["-c:v", "hevc_vaapi", "-profile:v", "main"] if hevc else ["-c:v", "h264_vaapi", "-profile:v", prof]) + ["-rc_mode", "VBR"] + lp + rate + tag
     if method == "qsv":
         init = ["-init_hw_device", "vaapi=va:%s" % device, "-init_hw_device", "qsv=qs@va", "-filter_hw_device", "qs"]
         if stage == "full":
@@ -485,30 +602,64 @@ def stage_args(method, device, stage, height, kbps, rot=0, width=None, codec="h2
 
 
 # ---------------------------------------------------------------------------------------- test encode
-def test(method, device):
-    """Encode 2 s of a 1080p test picture to 720p with this method (CPU decode + GPU encode).  Never raises."""
-    t0 = time.time()
-    try:
-        pre, vf, venc = stage_args(method, device, "enc", 720, 3000)
-    except ValueError as e:
-        return {"ok": False, "method": method, "device": device, "error": str(e)}
+def _test_once(method, device, variant=None):
+    """One test encode: (rc, cleaned error)."""
+    pre, vf, venc = stage_args(method, device, "enc", 720, 3000, variant=variant)
     cmd = ([config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error"] + pre +
            ["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=2", "-vf", vf] + venc +
            ["-frames:v", "60", "-an", "-f", "null", "-"])
     rc, out, err = _run(cmd, timeout=TEST_TIMEOUT_S)
+    return rc, clean_error(err or out, rc) if rc != 0 else ""
+
+
+def test(method, device):
+    """Encode 2 s of a 1080p test picture to 720p with this method (CPU decode + GPU encode).  Never raises.
+
+    2.12.2: VAAPI tries the standard and the low-power encoder and the High / Main / Baseline profiles and keeps the first
+    combination that works (`variant` in the result); the failed attempts are listed under `attempts`."""
+    t0 = time.time()
+    if method not in ENCODER:
+        return {"ok": False, "method": method, "device": device, "error": "unknown method %r" % method}
+    attempts, variant, rc, err = [], None, 1, ""
+    if method == "vaapi":
+        for lp, prof in vaapi_tries(device):
+            v = {"low_power": lp, "profile": prof}
+            rc, err = _test_once(method, device, v)
+            if rc == 0:
+                variant = v
+                break
+            attempts.append({"low_power": lp, "profile": prof, "error": err})
+        if variant is None:
+            err = attempts[0]["error"] if attempts else err
+            for at in attempts:                      # the most telling message wins over e.g. a cache warning
+                if "entrypoint" in at["error"].lower():
+                    err = at["error"]; break
+        _remember_variant(device, variant)
+    else:
+        try:
+            rc, err = _test_once(method, device)
+        except ValueError as e:
+            return {"ok": False, "method": method, "device": device, "error": str(e)}
     secs = time.time() - t0
     res = {"ok": rc == 0, "method": method, "device": device, "seconds": round(secs, 2),
            "fps": round(60 / secs) if rc == 0 and secs > 0 else None, "at": int(time.time())}
+    if variant:
+        res["variant"] = variant
+        if attempts:
+            res["attempts"] = attempts
     if rc != 0:
-        lines = [l for l in (err or out).strip().splitlines() if l.strip()]
-        res["error"] = (" | ".join(lines[-3:]) or "ffmpeg exit %d" % rc)[:400]
+        res["error"] = err or "ffmpeg exit %d" % rc
+        res["friendly"] = explain(res["error"], method)
+        if attempts:
+            res["attempts"] = attempts
         if method == "qsv" and ("-1313558101" in res["error"] or "Device creation failed" in res["error"] or "unsupported" in res["error"].lower()):
             res["hint"] = "Intel QSV on Arc / 12th-gen+ needs the oneVPL GPU runtime: sudo apt install libmfx-gen1.2  (VAAPI works without it)"
         log.warning("hardware test %s on %s failed: %s", method, device, res["error"])
     else:
         with _lock:
             _failed.pop((method, device), None)
-        log.info("hardware test %s on %s OK (%.2fs)", method, device, secs)
+        log.info("hardware test %s on %s OK (%.2fs)%s", method, device, secs,
+                 (" low_power=%d profile=%s" % (variant["low_power"], variant["profile"])) if variant else "")
     with _lock:
         _last_test[(method, device)] = res
     return res
@@ -552,7 +703,7 @@ def setup(if_unset=True, by="install"):
         _setup_running = False
     settings.put("hw_transcode", m or "off")
     settings.put("hw_device", d if d and d != "nvidia" else "")
-    settings.put("hw_setup_info", json.dumps({"by": by, "at": int(time.time()), "mode": m or "off", "device": d or "",
+    settings.put("hw_setup_info", json.dumps({"by": by, "at": int(time.time()), "mode": m or "off", "device": d or "", "algo": ALGO,
                                               "name": name or "", "tests": tests,
                                               "cards": [c["name"] for c in det["cards"]]}))
     with _lock:
@@ -657,11 +808,46 @@ def state():
                 if time.time() - v[0] < FAIL_HOLD_S]
         tests = list(_last_test.values())
         lf = dict(_last_fail)
-    return {"mode": mode(), "is_set": is_set(), "device": settings.get("hw_device") or "", "modes": list(MODES),
+    summ = _summary(det, m, d, tests)
+    return {"mode": mode(), "is_set": is_set(), "device": settings.get("hw_device") or "", "modes": list(MODES), "summary": summ,
             "labels": LABEL, "active": {"method": m, "device": d, "name": card_name(d) if m else "",
                                         "resolving": mode() == "auto" and _auto is None},
             "detect": det, "candidates": [{"method": a, "device": b, "name": c} for a, b, c in candidates(det)],
             "setup": _info(), "held": held, "last_failure": lf, "tests": tests}
+
+
+def _summary(det, m, d, tests):
+    """What to tell the person in plain words: {level ok|off|cpu|checking, title, text, fix, details[]}."""
+    md = mode()
+    info = _info()
+    auto_off = md == "off" and bool(info.get("by")) and not info.get("changed_by_user_at")   # set by the installer's own test, not by a person
+    cpu = "Videos that need converting use the CPU (software x264). Playback works; it just uses more CPU."
+    if md == "off" and not auto_off:
+        return {"level": "off", "title": "Hardware transcoding is off", "text": cpu, "fix": "", "details": []}
+    if m:
+        v = None
+        if m == "vaapi":
+            with _lock:
+                v = _variants.get(d)
+        how = ""
+        if v:
+            how = " (%s encoder, %s profile)" % ("low-power" if v.get("low_power") else "standard", v["profile"].replace("_", " "))
+        return {"level": "ok", "title": "Hardware transcoding is working", "text": "%s on %s%s." % (LABEL.get(m, m), card_name(d) or d, how), "fix": "", "details": []}
+    if not det.get("cards"):
+        return {"level": "cpu", "title": "No video card found", "text": cpu, "fix": "", "details": []}
+    if not any(c.get("methods") for c in det["cards"]):
+        note = next((c.get("note") for c in det["cards"] if c.get("note")), "")
+        fx = "sudo usermod -aG render,video media-server && sudo systemctl restart media-server" if "render" in (note or "") else ""
+        return {"level": "cpu", "title": "The video card can't be used for transcoding", "text": (note or "No usable video encoder was found.") + " Videos are converted on the CPU (software x264); playback still works.", "fix": fx, "details": []}
+    bad = [t for t in tests if not t.get("ok")] or [t for t in (info.get("tests") or []) if not t.get("ok")]
+    if not bad:
+        if md == "auto" and _auto is None:
+            return {"level": "checking", "title": "Checking the video card", "text": "", "fix": "", "details": []}
+        return {"level": "cpu", "title": "No working hardware encoder found", "text": cpu, "fix": "", "details": []}
+    fr = bad[0].get("friendly") or explain(bad[0].get("error") or "", bad[0].get("method") or "vaapi")
+    return {"level": "cpu", "title": fr["title"], "text": fr["text"] + " Videos are converted on the CPU (software x264); playback still works, with more CPU use.",
+            "fix": fr["fix"], "details": [{"method": t.get("method"), "device": t.get("device"), "error": t.get("error", ""),
+                                            "attempts": t.get("attempts") or []} for t in bad]}
 
 
 def warm_up():
@@ -670,7 +856,11 @@ def warm_up():
     1.7.9: after the card is known, run a tiny VAAPI/NVENC encode so the first real movie is not a cold start.
     """
     try:
-        if not is_set():
+        info = _info()
+        if is_set() and mode() == "off" and info.get("by") and not info.get("changed_by_user_at") and (info.get("algo") or 1) < ALGO:
+            # 2.12.2: an automatic "off" made by the older, VAAPI-low-power-only detection: test the card again, once
+            setup(if_unset=False, by="first start of v%s (tested again)" % _version())
+        elif not is_set():
             setup(if_unset=True, by="first start of v%s" % _version())
         elif mode() == "auto":
             _auto_choice()
@@ -690,8 +880,9 @@ def _warm_encoder():
     cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error",
            "-f", "lavfi", "-i", "color=c=black:s=1280x720:r=30:d=0.2"]
     if m == "vaapi":
-        cmd += ["-vaapi_device", dev, "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi",
-                "-frames:v", "2", "-f", "null", "-"]
+        v = vaapi_variant(dev, probe=False)
+        cmd += ["-vaapi_device", dev, "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-profile:v", v["profile"]] + \
+               (["-low_power", "1"] if v.get("low_power") else []) + ["-frames:v", "2", "-f", "null", "-"]
     elif m == "nvenc":
         cmd += ["-c:v", "h264_nvenc", "-frames:v", "2", "-f", "null", "-"]
     elif m == "qsv":

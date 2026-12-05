@@ -36,6 +36,7 @@
 #   --port N      web port (default 8099)
 #   --user NAME   service user (default media-server)
 #   --skip-apt    do not apt-get anything (packages already present)
+#   (2.12.2: unpacked under /home or /root? It copies itself to /opt/media-server and continues there.)
 #   --create-admin  make user "admin" with a random password now instead of the browser setup wizard (pre-2.12.1)
 #   --no-service  only build the venv / .env / database -- no service user, no systemd unit
 #   --help
@@ -102,9 +103,21 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 if [ "$INSTALL_SERVICE" = "yes" ]; then
+  # 2.12.2: unpacked in a home folder (/home/you/media-server, /root/...)? The service user cannot read it there, so copy the
+  # code to /opt/media-server and carry on from the copy. The original folder is left alone (delete it when you like).
   case "$PROJECT_DIR" in
-    /root/*|/home/*) die "Media Server is in $PROJECT_DIR, which the service user cannot read.
-       Move it somewhere like /opt:   mkdir -p /opt && mv '$PROJECT_DIR' /opt/media-server && cd /opt/media-server && bash install.sh" ;;
+    /root/*|/home/*)
+      DEST="${MS_INSTALL_DEST:-/opt/media-server}"   # MS_INSTALL_DEST is for the tests
+      echo "NOTE: $PROJECT_DIR is inside a home folder, which the '$SVC_USER' service user cannot read."
+      echo "      Copying MOXMUS to $DEST and installing from there (this folder is left as it is; you can delete it afterwards)."
+      mkdir -p "$DEST"
+      if [ -e "$DEST/main.py" ] && [ "$(cd "$DEST" && pwd)" != "$PROJECT_DIR" ]; then
+        echo "      $DEST already holds an install: its code is refreshed; its .env, data and .venv are kept."
+      fi
+      ( cd "$PROJECT_DIR" && tar --exclude=./.env --exclude=./data --exclude=./.venv --exclude=./backups --exclude=./SETUP_CODE \
+          --exclude=./ADMIN_PASSWORD --exclude=__pycache__ -cf - . ) | tar -C "$DEST" -xf - || die "could not copy to $DEST"
+      [ "${MS_INSTALL_COPY_ONLY:-}" = "1" ] && { echo "Copied to $DEST (copy only)."; exit 0; }   # for the tests
+      exec bash "$DEST/install.sh" "${ORIG_ARGS[@]}" ;;
   esac
 fi
 
@@ -180,7 +193,7 @@ else
   cp .env.example .env
   ok ".env created from .env.example"
 fi
-mkdir -p data/thumbs data/transcode data/prefetch data/subs data/offline backups
+mkdir -p data/thumbs data/transcode data/prefetch data/subs data/offline data/cache backups
 chmod 755 "$PROJECT_DIR"
 if [ "$INSTALL_SERVICE" = "yes" ]; then
   chown root:"$SVC_USER" .env; chmod 640 .env
@@ -264,6 +277,7 @@ elif echo "$INIT_OUT" | grep -q '^ADMIN_STATUS=created'; then
   ok "created user 'admin' with a random password (saved to $ADMIN_FILE, mode 600)"
 else
   ok "an admin already exists -- NOT touched, no password generated"
+  rm -f "$CODE_FILE"   # 2.12.2: a setup code left from before the administrator was made is no longer valid
 fi
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,7 @@ class MailError(Exception):
         super().__init__(message)
         self.code, self.message, self.fix, self.retry = code, message, fix, retry
         self.reconnect = fix          # same meaning for the UI as gmail.GmailError.reconnect
+        self.detail = ""              # 2.12.2: what the mail server itself said (no passwords), shown after the message
 
 
 def gmail_host():
@@ -204,7 +205,32 @@ def _gmail_hint(c):
     return c["provider"] == "gmail"
 
 
+def _server_said(e):
+    """2.12.2: the mail server's own words (SMTP code + text) or the network error, single line, short. Never a password."""
+    try:
+        code = getattr(e, "smtp_code", None)
+        txt = getattr(e, "smtp_error", None)
+        if isinstance(e, smtplib.SMTPRecipientsRefused):
+            vals = list((e.recipients or {}).values())
+            code, txt = (vals[0] if vals else (None, None))
+        if isinstance(txt, bytes):
+            txt = txt.decode("utf-8", "replace")
+        if code or txt:
+            out = ("%s %s" % (code or "", txt or "")).strip()
+        else:
+            out = "%s: %s" % (type(e).__name__, e) if str(e) else type(e).__name__
+        return re.sub(r"\s+", " ", out).strip()[:240]
+    except Exception:
+        return ""
+
+
 def _explain(e, c):
+    err = _explain0(e, c)
+    err.detail = _server_said(e)
+    return err
+
+
+def _explain0(e, c):
     """Map an smtplib / socket error to a MailError with a plain message."""
     where = "%s:%s" % (c["host"], c["port"])
     g = _gmail_hint(c)
@@ -286,8 +312,9 @@ def _sleep(sec):
     time.sleep(float(scale) * sec)
 
 
-def send(to_addr, subject, text, html, from_name=None, msgid_domain=None):
-    """Send one message. Raises MailError. Counts toward the hourly / daily caps."""
+def send(to_addr, subject, text, html, from_name=None, msgid_domain=None, quick=False):
+    """Send one message. Raises MailError. Counts toward the hourly / daily caps.
+    quick=True (2.12.2, the "Send test email" button): no 1 / 4 / 16 s retries, so the answer comes back in seconds."""
     if not configured():
         raise MailError("not_configured", "Email sending isn't set up (Settings > Email)", fix=True)
     c = config()
@@ -302,7 +329,7 @@ def send(to_addr, subject, text, html, from_name=None, msgid_domain=None):
     except gmail.GmailError as e:
         raise MailError(e.code, e.message)
     pw = _password()
-    delays = [1, 4, 16]
+    delays = [] if quick else [1, 4, 16]
     attempt = 0
     while True:
         try:
@@ -310,7 +337,7 @@ def send(to_addr, subject, text, html, from_name=None, msgid_domain=None):
             break
         except Exception as e:   # noqa: BLE001 -- mapped below, password never included
             err = _explain(e, c)
-            log.warning("mail: send via %s:%s failed (%s)", c["host"], c["port"], err.code)
+            log.warning("mail: send via %s:%s failed (%s): %s", c["host"], c["port"], err.code, err.detail)
             if err.retry and err.code not in ("auth_busy",) and attempt < len(delays):
                 _sleep(delays[attempt])
                 attempt += 1

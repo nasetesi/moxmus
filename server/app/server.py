@@ -1085,7 +1085,8 @@ def put_email_settings(request: Request, body: dict = Body(...), u=Depends(auth.
 
 # ---- 1.9: email over SMTP -- Gmail app password (default) or any SMTP server
 def _mail_err(e):
-    raise HTTPException(400, e.message)
+    d = getattr(e, "detail", "") or ""
+    raise HTTPException(400, e.message + ((" The mail server said: " + d) if d else ""))
 
 
 @app.get("/api/mail/status")
@@ -1121,7 +1122,7 @@ def smtp_test(request: Request, u=Depends(auth.require_admin)):
     """Send a sample invite to the sending address itself (no invite is created)."""
     st = mailer.status(u)
     if not st["configured"]:
-        raise HTTPException(409, "Save your email address and app password first")
+        raise HTTPException(409, "Type your email address and app password first, then try again")
     base = _base_url(request)
     name = st["from_name"] or mailer.suggested_name(u)
     fake = {"email": st["from_addr"], "role": "view", "libraries": None,
@@ -1130,8 +1131,9 @@ def smtp_test(request: Request, u=Depends(auth.require_admin)):
     subject, text, html = invites.compose(fake, base + "/#/invite/sample-link-not-valid", name, base)
     try:
         mailer.send(st["from_addr"], "[Test] " + subject, text, html, from_name=name,
-                    msgid_domain=__import__("urllib.parse").parse.urlparse(base).hostname)
+                    msgid_domain=__import__("urllib.parse").parse.urlparse(base).hostname, quick=True)
     except mailer.MailError as e:
+        log.warning("mail: test email failed (%s): %s", e.code, getattr(e, "detail", ""))
         useractivity.record("email_error", user=u, detail={"reason": e.code, "test": True})
         _mail_err(e)
     useractivity.record("email_test", user=u, detail={"to": st["from_addr"]})
