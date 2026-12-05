@@ -1,5 +1,6 @@
 """2.2: remux-ready play path, 5.1 audio, HDR tone-map setting, trickplay, Up Next, TV 4K cap."""
 import json, os, shutil, sys, tempfile, time
+import re
 import _private
 from pathlib import Path
 
@@ -55,7 +56,8 @@ for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
 check("2.2" in rd, "README mentions 2.2")
-check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
+_pkgs = re.findall(r"\b(?:com|org|net)\.[A-Za-z0-9_.]+", ch.split("## 2.0.2")[0])
+check(all(p.startswith("org.moxmus.") or p.startswith("org.movinite.") for p in _pkgs), "recent changelog only names public package ids")
 
 print("schema 13 and backup")
 check(schema_at_least(dbpy, 13), "schema is 13 or later")

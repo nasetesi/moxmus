@@ -7,12 +7,10 @@ import org.junit.Test;
 public class SettingsAppTest {
     @Test public void packagesAreSeparateFromThePlayer() {
         String[] pkgs = SettingsApp.packages();
-        assertEquals("com.tukuia.movinite.admin", pkgs[0]);
-        assertEquals("org.moxmus.admin", pkgs[1]);   // 2.10.4: public MOXMUS Settings 1.0.6
-        assertEquals("org.movinite.admin", pkgs[2]);
-        assertEquals(3, pkgs.length);
+        assertEquals("org.moxmus.admin", pkgs[0]);   // public MOXMUS Settings 1.0.6
+        assertEquals("org.movinite.admin", pkgs[1]);
+        assertEquals(2, pkgs.length);
         for (String p : pkgs) {
-            assertFalse(p.equals("com.tukuia.mediaserver"));
             assertFalse(p.equals("org.movinite.app"));
             assertFalse(p.equals("org.moxmus.app"));
         }

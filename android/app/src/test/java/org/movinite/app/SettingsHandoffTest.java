@@ -37,16 +37,13 @@ public class SettingsHandoffTest {
 
     @Test public void deviceIdAuthoritiesMatchSettingsPackages() {
         String[] a = SettingsHandoff.deviceIdAuthorities();
-        assertEquals("com.tukuia.movinite.admin.deviceid", a[0]);
-        assertEquals("org.moxmus.admin.deviceid", a[1]);   // 2.10.4: public MOXMUS Settings 1.0.6
-        assertEquals("org.movinite.admin.deviceid", a[2]);
-        assertEquals(3, a.length);
-        assertEquals("content://com.tukuia.movinite.admin.deviceid/id",
-                SettingsHandoff.deviceIdUriString(a[0]));
+        assertEquals("org.moxmus.admin.deviceid", a[0]);   // public MOXMUS Settings 1.0.6
+        assertEquals("org.movinite.admin.deviceid", a[1]);
+        assertEquals(2, a.length);
         assertEquals("content://org.moxmus.admin.deviceid/id",
-                SettingsHandoff.deviceIdUriString(a[1]));
+                SettingsHandoff.deviceIdUriString(a[0]));
         assertEquals("content://org.movinite.admin.deviceid/id",
-                SettingsHandoff.deviceIdUriString(a[2]));
+                SettingsHandoff.deviceIdUriString(a[1]));
     }
 
     /** 2.10.4: the manifest must let Android 11+ see each Settings package, its OPEN action and its provider. */
