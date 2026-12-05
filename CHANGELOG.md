@@ -1,5 +1,8 @@
 # Changelog
 
+## Player source -- 2026-12-04
+The player no longer looks for a legacy private Settings build when opening MOXMUS Settings. Public Settings (`org.moxmus.admin`, 1.0.6 and later) and the older public package (`org.movinite.admin`) are unchanged. This is a source change; a new player build is needed before it takes effect on devices.
+
 ## Player 2.10.7 (versionCode 59) -- 2026-12-04
 - Seeking far back on a playhead list (the film's chapter or playlist positions) now opens a new stream instead of stalling on the old one.
 - When the native player closes, the app tells the film page so it can redraw the resume point (`window.__msNativeClosed()`), which server 2.11.2 and later use. Public package `org.moxmus.app`.
@@ -24,7 +27,7 @@ Photo libraries are shared from Settings → Users with the same library picker 
 - Built on 2.10.4, so it includes the Settings hand-off fix. 190 unit tests pass.
 
 ## Player 2.10.4 -- 2026-12-03
-"Open MOXMUS Settings" from the player now finds the public MOXMUS Settings app (`org.moxmus.admin`, Settings 1.0.6 and later) and reads its `org.moxmus.admin.deviceid` provider for the password-less hand-off. The private `com.tukuia.movinite.admin` and the older public `org.movinite.admin` still work and are tried in the same order as before, with `org.moxmus.admin` between them. The manifest now has a `<queries>` block for the three Settings packages, the `org.movinite.admin.OPEN` action and their `deviceid` providers, so Android 11 and later let the player see Settings. `versionCode` 56.
+"Open MOXMUS Settings" from the player now finds the public MOXMUS Settings app (`org.moxmus.admin`, Settings 1.0.6 and later) and reads its `org.moxmus.admin.deviceid` provider for the password-less hand-off. The older public package `org.movinite.admin` still works and is tried after it. (A later change dropped detection of a legacy private Settings build.) The manifest has a `<queries>` block for those Settings packages, the `org.movinite.admin.OPEN` action and their `deviceid` providers, so Android 11 and later let the player see Settings. `versionCode` 56.
 
 ## Settings 1.0.6 -- 2026-12-03
 MOXMUS Settings source is in `settings/`. The public package is `org.moxmus.admin`, `versionCode` 7.

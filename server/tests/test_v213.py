@@ -1,5 +1,6 @@
 """2.1.3: pair poll limit per code+IP, 3s poll with 429 backoff, password form stops polling."""
 import json, os, shutil, sys, tempfile, threading, time
+import re
 import _private
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -41,7 +42,8 @@ check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.
 for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
-check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
+_pkgs = re.findall(r"\b(?:com|org|net)\.[A-Za-z0-9_.]+", ch.split("## 2.0.2")[0])
+check(all(p.startswith("org.moxmus.") or p.startswith("org.movinite.") for p in _pkgs), "recent changelog only names public package ids")
 check("POLL_LIMIT = 400" in pair_src, "poll limit is 400 per code+IP")
 check("POLL_IP_LIMIT = 800" in pair_src, "coarse per-IP poll cap is 800")
 check('"%s:%s" % (ip or "?", ph)' in pair_src or '"%s:%s" % (ip or "?"' in pair_src, "poll bucket is keyed with IP and token hash")

@@ -1,5 +1,6 @@
 """2.1.2: hide web header on TV; transparent tab bar; focus-follow; movie-page Play focus."""
 import json, os, shutil, sys, tempfile, threading, time
+import re
 import _private
 from http.cookiejar import CookieJar
 from pathlib import Path
@@ -37,7 +38,8 @@ check("192.0.2.10" in rd and "192.168.1.10" not in rd, "public examples use 192.
 for bad in _private.names():
     if bad in rd:
         check(False, "README contains %s" % bad)
-check("com.tukuia" not in ch.split("## 2.0.2")[0], "recent changelog does not name the private Android package")
+_pkgs = re.findall(r"\b(?:com|org|net)\.[A-Za-z0-9_.]+", ch.split("## 2.0.2")[0])
+check(all(p.startswith("org.moxmus.") or p.startswith("org.movinite.") for p in _pkgs), "recent changelog only names public package ids")
 
 # CSS: web header hidden only in TV plex mode
 block = None

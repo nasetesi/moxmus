@@ -71,9 +71,9 @@ check("safe-area-inset-top" in mq, "top bar respects the notch")
 A = os.environ.get("ANDROID_SRC", "/workspace/media-server/android/src")
 if os.path.isdir(A):
     R = os.path.join(A, "app", "src", "main", "res"); rd = lambda *p: open(os.path.join(*p)).read()
-    g = rd(A, "app", "build.gradle"); lay = rd(R, "layout", "activity_login.xml"); la = rd(A, "app", "src", "main", "java", "com", "tukuia", "mediaserver", "LoginActivity.java")
-    ma = rd(A, "app", "src", "main", "java", "com", "tukuia", "mediaserver", "MainActivity.java")
-    check("versionCode 6" in g and "versionName '1.5'" in g and 'VERSION = "1.5"' in rd(A, "app", "src", "main", "java", "com", "tukuia", "mediaserver", "BuildConfigInfo.java"), "app 1.5 (code 6)")
+    g = rd(A, "app", "build.gradle"); lay = rd(R, "layout", "activity_login.xml"); la = rd(A, "app", "src", "main", "java", "org", "movinite", "app", "LoginActivity.java")
+    ma = rd(A, "app", "src", "main", "java", "org", "movinite", "app", "MainActivity.java")
+    check("applicationId" in g and "org.moxmus.app" in g and "versionCode" in g and 'VERSION =' in rd(A, "app", "src", "main", "java", "org", "movinite", "app", "BuildConfigInfo.java"), "app uses public package org.moxmus.app")
     check('android:src="@drawable/logo_full"' in lay and os.path.exists(os.path.join(R, "drawable-nodpi", "logo_full.png")) and 'android:maxWidth="300dp"' in lay, "app sign-in: the full logo with MOXMUS, 300 dp like the web")
     from PIL import Image
     check(Image.open(os.path.join(R, "drawable-nodpi", "logo_full.png")).width >= 1000, "app sign-in logo sharp at 3.5x")
