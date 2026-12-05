@@ -167,7 +167,7 @@ blk9 = css[i9:]
 check(".ways-menu .ways-check{" in blk9 and "var(--acc-text)" in blk9, "the tick is in the theme's purple")
 check("html:not(.tv-mode) .detail .vers .ways-btn{" in blk9 and "backdrop-filter:blur(" in blk9 and "rgba(18,20,26,.30)" in blk9,
       "the button is see-through like the other film page buttons")
-check(".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop{" in css and "background:var(--pop-bg)" in css,
+check(".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop,.gs-menu{" in css and "background:var(--pop-bg)" in css,
       "the panel look comes from the shared dropdown theme")
 check("@media (max-width:820px)" in css and ".more-menu{position:fixed" in css, "on a phone the shared panel opens as a sheet at the bottom")
 

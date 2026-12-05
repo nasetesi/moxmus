@@ -4241,7 +4241,8 @@ function bindSharing() {
 // A collapsible, dismissible, re-openable panel under the Settings tabs (admins). Steps that the server can answer are
 // ticked from real state (libraries, scans, users, TMDB key); the rest can be ticked by hand. Open / hidden / ticks are
 // kept per user in this browser (localStorage), like the other per-user settings.
-// 2.12.2: Getting started lives in the middle of the top bar of the web page (admins, in a browser only). A button with the
+// 2.12.2: Getting started lives in the middle of the top bar of the web page (admins, in a browser only).
+// 2.12.3: the drop-down reuses Server status classes (ss-h, ss-sub, ss-bar, ss-foot) and the same panel chrome. A button with the
 // progress ("3 of 8") opens a menu of the steps; the next undone step is highlighted; picking one goes to the right Settings
 // section or dialog. Closed by default. The menu is built once and its ticks are updated in place (throttled), so a scan that
 // adds titles never redraws or moves it. The apps (Android / Android TV in a WebView, the Roku channel, the Settings app) never
@@ -4305,19 +4306,21 @@ function gsBuild() {
   const w = $("#gs-wrap");
   if (!w || GS.built) return;
   GS.built = true;
-  w.innerHTML = `<button class="gs-btn" id="gs-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="gs-menu" title="Getting started">
+  w.innerHTML = `<div class="gs-box">
+    <button class="gs-btn" id="gs-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="gs-menu" title="Getting started">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="gs-lab">Getting started</span><span class="gs-n" id="gs-n"></span></button>
     <div class="gs-menu hidden" id="gs-menu" role="menu" aria-label="Getting started">
-      <div class="gs-head"><b>Set up MOXMUS</b><span class="gs-prog" id="gs-prog"></span></div>
-      <div class="gs-bar" aria-hidden="true"><i id="gs-barfill"></i></div>
-      <div class="gs-done hidden" id="gs-alldone"><span>Everything is set up.</span><button class="btn small" type="button" id="gs-hide2">Hide guide</button></div>
+      <div class="ss-h"><b>Getting started</b><span class="muted" id="gs-prog"></span></div>
+      <div class="ss-bar" aria-hidden="true"><i id="gs-barfill"></i></div>
+      <div class="gs-done hidden" id="gs-alldone"><span>Everything is set up.</span> · <button type="button" id="gs-hide2">Hide guide</button></div>
+      <div class="ss-sub">Steps</div>
       <ul class="gs-list">${SG_STEPS.map(x => `<li class="gs-row" data-step="${x.id}">
         ${x.manual ? `<button type="button" class="gs-tick" role="checkbox" aria-checked="false" data-tick="${x.id}" aria-label="${esc(x.title)}: not done" title="Mark as done"></button>` : `<span class="gs-tick" aria-hidden="true"></span>`}
         <button type="button" class="gs-item" role="menuitem" data-go="${x.id}"><span class="gs-t">${esc(x.title)}${x.optional ? ` <span class="chip pill">Optional</span>` : ""}<span class="gs-next-tag">Next</span></span>
           <span class="gs-h">${esc(x.hint)}</span><span class="gs-note"></span></button></li>`).join("")}</ul>
-      <div class="gs-foot"><a href="https://moxmus.com/docs/getting-started/" target="_blank" rel="noopener">Full guide</a><span class="gs-sp"></span><button class="btn ghost small" type="button" id="gs-hide">Hide guide</button></div>
-    </div>`;
+      <div class="ss-foot muted"><a href="https://moxmus.com/docs/getting-started/" target="_blank" rel="noopener">Full guide</a> · <button type="button" id="gs-hide">Hide guide</button></div>
+    </div></div>`;
   const btn = $("#gs-btn"), menu = $("#gs-menu");
   btn.onclick = (e) => { e.stopPropagation(); gsToggle(); };
   const items = () => $$(".gs-item", menu);

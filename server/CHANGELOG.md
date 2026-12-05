@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.12.3 -- 2026-12-05
+**Getting started dropdown matches Server status.** Changes in `app/static/style.css`, `app/static/app.js`; version 2.12.3.
+No database change. All 2.12.2 behaviour is unchanged (closed by default, admins only, web browser only, no flicker during a
+scan, Hide guide, re-openable from Settings).
+
+- **Same panel as Server status.** The menu now uses the shared popover chrome (background, border, 16px radius, shadow and
+  blur) that `.ss-panel` already had, instead of the older glass-purple card. It is the same 340px wide, drops 8px under the
+  top bar, and on a phone (under 820px) becomes the same full-width sheet (`left/right: 10px`, `top: 58px`).
+- **Same header, sections, rows and footer.** The title "Getting started" sits on the left with "3 of 8 done" muted on the
+  right (the `.ss-h` header). A "Steps" label uses `.ss-sub` (small caps, muted). Rows use the same 13px type, tighter
+  spacing and hairline dividers; the next step is marked with a purple edge and a Next tag, not a filled purple card.
+  The footer is the `.ss-foot` line `Full guide · Hide guide`, like `Refreshes every 4 s · Who can see this`. Check and ring
+  icons use the panel accent (purple), not green.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API) moves to **2.12.4**.
+- Tests: new `tests/test_v2123.py` compares computed styles with the Server status panel at desktop and phone widths.
+
 ## 2.12.2 -- 2026-12-05
 **Fixes from the first real install of 2.12.1.** Changes in `app/mailer.py`, `app/server.py`, `app/static/app.js`,
 `app/static/index.html`, `app/static/style.css`, `install.sh`, `update.sh`; new `reset-firstrun.sh`. No database change.
@@ -50,7 +66,7 @@
   off, no card, or why the card can't be used, with the command that fixes a permission problem) and keep the raw ffmpeg text under
   "Technical details". When no mode passes a real test encode, Auto stays off, videos are converted on the CPU (software x264) and
   playback keeps working; the message says so. `GET /api/hw` gains `summary` and per-test `friendly`, `variant`, `attempts`.
-- ACME DNS-01 (Let's Encrypt through the Cloudflare API) moves to **2.12.3**.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API) moves to **2.12.4** (2.12.3 is the Getting started / Server status match).
 - Tests: new `tests/test_v2122.py` (headless Chrome with a fake SMTP server: the test button in the wizard and Settings before
   and after saving, sending / success / the server's error, no password in the message or the log, a temporary error answered
   at once; closed by default; the same DOM nodes and an open menu through a real scan; the Activity pill never overlaps the
@@ -99,7 +115,7 @@ the settings key `firstrun_state`).
   the web page `/` only, on plain HTTP, straight from a browser: never the API, streams, the Roku channel, or a request with
   X-Forwarded-* / Forwarded headers (a reverse proxy).
 - API errors with `{message, code}` details now show the message in the web page instead of JSON.
-- ACME DNS-01 (Let's Encrypt through the Cloudflare API), planned as "2.12.1" in the 2.12.0 notes, moves to 2.12.3 (2.12.2 is the first-install fixes).
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API), planned as "2.12.1" in the 2.12.0 notes, moves to 2.12.4 (2.12.2 is the first-install fixes; 2.12.3 matches the Getting started menu to Server status).
 - Tests: new `tests/test_v2121.py` (unit: code format / file modes / rotation / per-address and global limits / used-up
   code / CLI / upload checks / installer pieces; headless Chrome over the built-in HTTPS port on a brand-new server: plain
   HTTP warning, wrong and expired codes, claim, resume after reload and from another browser, every step with TMDB and Email

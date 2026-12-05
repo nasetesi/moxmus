@@ -30,7 +30,7 @@ def test_shared_tokens():
     check("linear-gradient(" in bg, "popover fill is a gradient")
     check("inset 0 1px 0" in CSS[CSS.index("--pop-shadow:"):CSS.index("--pop-shadow:") + 200],
           "a soft inner highlight is on the shadow")
-    grouped = ".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop{"
+    grouped = ".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop,.gs-menu{"
     check(grouped in CSS, "one shared rule covers the header and page dropdowns")
     chunk = CSS[CSS.index(grouped):CSS.index(grouped) + 400]
     check("background:var(--pop-bg)" in chunk and "border:1px solid var(--pop-border)" in chunk

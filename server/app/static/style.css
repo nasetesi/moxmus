@@ -9,9 +9,10 @@
   --pop-radius:16px;
   --pop-row-hover:rgba(255,255,255,.11);
   --pop-divider:rgba(255,255,255,.10)}
-/* Shared by the profile menu, server status, details "more" menu, library more menu, player options, and volume popover.
-   2.5.1: glossy gray fill and a light-gray row hover; purple stays on the avatar and status dots. */
-.ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop{
+/* Shared by the profile menu, server status, Getting started, details "more" menu, library more menu, player options, and volume popover.
+   2.5.1: glossy gray fill and a light-gray row hover; purple stays on the avatar and status dots.
+   2.12.3: Getting started (.gs-menu) uses this same chrome, header, rows and footer as Server status. */
+.ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop,.gs-menu{
   background:var(--pop-bg);border:1px solid var(--pop-border);border-radius:var(--pop-radius);
   box-shadow:var(--pop-shadow);-webkit-backdrop-filter:var(--pop-blur);backdrop-filter:var(--pop-blur)}
 
@@ -515,9 +516,9 @@ b.warn,.ss-spark.warn{color:var(--warn)} b.bad,.ss-spark.bad{color:var(--bad)}
 .ss-bar.warn i{background:linear-gradient(90deg,#C48416,var(--warn))}.ss-bar.bad i{background:linear-gradient(90deg,#B42A2A,var(--bad))}
 .ss-dot{display:none;width:9px;height:9px;border-radius:50%;background:var(--acc-text);box-shadow:0 0 0 3px rgba(var(--acc-rgb),.28);flex:none}
 .ss-dot.warn{background:var(--warn);box-shadow:0 0 0 3px rgba(var(--warn-rgb),.28)}.ss-dot.bad{background:var(--bad);box-shadow:0 0 0 3px rgba(229,83,75,.28)}
-.ss-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:340px;
-  padding:14px 16px;font-size:13px;font-variant-numeric:tabular-nums}
-.ss-panel::before{content:"";position:absolute;right:0;left:0;top:-10px;height:10px}
+.ss-panel,.gs-menu{z-index:60;width:340px;padding:14px 16px;font-size:13px;font-variant-numeric:tabular-nums}
+.ss-panel{position:absolute;right:0;top:calc(100% + 8px)}
+.ss-panel::before,.gs-menu::before{content:"";position:absolute;right:0;left:0;top:-10px;height:10px}
 .ss-h{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 12px;padding:0 0 10px;font-size:14px;letter-spacing:.01em;border-bottom:1px solid var(--pop-divider)}
 .ss-gauges{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 12px}
 .ss-gauge{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 10px;border-radius:12px;
@@ -561,7 +562,7 @@ b.warn,.ss-spark.warn{color:var(--warn)} b.bad,.ss-spark.bad{color:var(--bad)}
 @media (max-width:820px){
   .ss-pill{padding:4px 1px 5px;border-radius:0;gap:8px;background:transparent;border:0;box-shadow:none}
   .ss-dot{display:none}
-  .ss-panel{position:fixed;left:10px;right:10px;width:auto;top:58px;max-height:calc(100vh - 72px);overflow:auto}
+  .ss-panel,.gs-menu{position:fixed;left:10px;right:10px;width:auto;top:58px;max-height:calc(100vh - 72px);overflow:auto;transform:none}
 }
 /* 1.4.3: details page -- poster opens details, small play button, cast, similar, file info, admin */
 .card .art .qplay{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;border:2px solid rgba(255,255,255,.85);background:rgba(0,0,0,.55);color:#fff;font-size:20px;line-height:1;padding:0 0 0 4px;cursor:pointer;opacity:0;transform:scale(.9);transition:opacity .15s,transform .15s,background .15s}
@@ -1974,7 +1975,9 @@ video.ph-media{width:100%;height:100%}
 .ph-acl-u{display:flex;gap:10px;align-items:center}.ph-acl-u .muted{margin-left:auto;font-size:13px}
 @media (max-width:700px){.ph-grid{grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:3px}.ph-albums{grid-template-columns:repeat(2,1fr)}}
 
-/* 2.12.2: Getting started in the top bar (replaces the 2.11.7 panel) */
+/* 2.12.2: Getting started in the top bar (replaces the 2.11.7 panel).
+   2.12.3: the menu shares Server status chrome (.ss-panel), header (.ss-h), section labels (.ss-sub),
+   bars (.ss-bar) and footer (.ss-foot); same 340px width, 8px drop and 820px phone sheet. */
 .gs-wrap,html:not(.tv-mode) .top>.gs-wrap{position:absolute;left:0;right:0;top:0;bottom:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:30}
 .gs-wrap.hidden{display:none}
 html.in-app .gs-wrap,html.tv-mode .gs-wrap{display:none!important}
@@ -1982,6 +1985,7 @@ html.in-app .gs-wrap,html.tv-mode .gs-wrap{display:none!important}
 /* the scan Activity pill sits between the button and the right-hand icons: it gets what is left of the right half; on narrower windows it makes way for the button */
 .top.has-gs .activity{max-width:max(0px,calc(50% - 390px))}
 @media (min-width:821px) and (max-width:1180px){.top.has-gs .activity{display:none}}
+.gs-box{position:relative;pointer-events:auto;display:flex;align-items:center}
 .gs-btn,.gs-menu{pointer-events:auto}
 .gs-btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 14px 0 12px;border-radius:20px;background:var(--panel2);border:1px solid var(--line);color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
 .gs-btn:hover,.gs-btn[aria-expanded="true"]{border-color:var(--acc);background:var(--acc-tint)}
@@ -1990,41 +1994,42 @@ html.in-app .gs-wrap,html.tv-mode .gs-wrap{display:none!important}
 .gs-btn.all svg{color:var(--ok)}
 .gs-n{font-size:12px;font-weight:600;background:var(--acc-fill);color:var(--on-acc);border-radius:20px;padding:2px 9px}
 .gs-btn.all .gs-n{background:#1f5a2c;color:#d7f5dd}
-.gs-menu{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:min(440px,calc(100vw - 24px));max-height:calc(100vh - 110px);overflow:auto;background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:14px;box-shadow:var(--glass-shadow);-webkit-backdrop-filter:var(--glass-blur);backdrop-filter:var(--glass-blur);padding:14px 14px 10px;text-align:left}
+.gs-menu{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);max-width:calc(100vw - 20px);max-height:calc(100vh - 110px);overflow:auto;text-align:left}
 .gs-menu.hidden{display:none}
-.gs-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.gs-prog{color:var(--muted);font-size:13px}
-.gs-bar{height:5px;border-radius:5px;background:var(--panel2);margin:8px 0 6px;overflow:hidden}
-.gs-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc-fill),var(--acc-text));transition:width .3s}
-.gs-done{display:flex;align-items:center;justify-content:space-between;gap:10px;background:rgba(63,185,80,.1);border:1px solid #2b5a35;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:14px}
+.gs-menu .ss-bar{display:block;width:100%;height:6px;margin:-2px 0 10px}
+.gs-done{margin:0 0 8px;font-size:12px;color:var(--muted)}
 .gs-done.hidden{display:none}
-.gs-list{list-style:none;margin:6px 0 0;padding:0}
-.gs-row{display:flex;gap:10px;align-items:flex-start;padding:2px 0}
-.gs-tick{flex:0 0 22px;width:22px;height:22px;margin-top:11px;border-radius:50%;border:2px solid var(--muted);background:transparent;position:relative;padding:0}
-button.gs-tick{cursor:pointer}button.gs-tick:hover,button.gs-tick:focus-visible{border-color:var(--acc)}
-.gs-row.cur .gs-tick{border-color:var(--acc)}
-.gs-row.done .gs-tick{background:var(--ok);border-color:var(--ok)}
-.gs-row.done .gs-tick::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid #0f1115;border-width:0 2px 2px 0;transform:rotate(45deg)}
-.gs-item{flex:1;min-width:0;display:block;text-align:left;background:none;border:1px solid transparent;border-radius:10px;padding:8px 10px;color:var(--text);font:inherit;cursor:pointer}
-.gs-item:hover,.gs-item:focus-visible{background:rgba(255,255,255,.05);outline:none;border-color:var(--line)}
-.gs-row.cur .gs-item{background:var(--acc-tint);border-color:var(--glass-border)}
-.gs-t{display:block;font-size:14.5px;font-weight:600}
-.gs-row.done .gs-t{color:var(--muted)}
+.gs-list{list-style:none;margin:0;padding:0}
+.gs-row{position:relative;display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--pop-divider)}
+.gs-row:last-child{border-bottom:0}
+.gs-row:hover::before,.gs-row:focus-within::before{content:"";position:absolute;inset:0 -8px;background:var(--pop-row-hover);border-radius:8px;z-index:-1}
+.gs-row.cur{box-shadow:inset 2px 0 0 var(--acc-text)}
+.gs-tick{flex:none;width:16px;height:16px;margin-top:2px;border-radius:50%;border:2px solid var(--muted);background:transparent;position:relative;padding:0;color:var(--acc-text)}
+button.gs-tick{cursor:pointer}button.gs-tick:hover,button.gs-tick:focus-visible{border-color:var(--acc-text)}
+.gs-row.cur .gs-tick{border-color:var(--acc-text);box-shadow:0 0 0 3px rgba(var(--acc-rgb),.28)}
+.gs-row.done .gs-tick{background:var(--acc-fill);border-color:var(--acc-fill);box-shadow:none}
+.gs-row.done .gs-tick::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:7px;border:solid var(--on-acc);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.gs-item{flex:1;min-width:0;display:block;text-align:left;background:none;border:0;padding:0;color:var(--text);font:inherit;cursor:pointer}
+.gs-item:focus-visible{outline:none}
+.gs-t{display:block;font-size:13px;font-weight:600;line-height:1.3}
+.gs-row.done .gs-t{color:var(--muted);font-weight:500}
 .gs-t .chip{font-size:11px;padding:0 7px;margin-left:4px;font-weight:500}
-.gs-next-tag{display:none;margin-left:6px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--acc2)}
+.gs-next-tag{display:none;margin-left:6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--acc2)}
 .gs-row.cur .gs-next-tag{display:inline}
-.gs-h{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.4}
-.gs-note{display:block;color:var(--acc-text);font-size:12.5px;margin-top:2px}
+.gs-h{display:block;color:var(--muted);font-size:12px;margin-top:1px;line-height:1.35}
+.gs-note{display:block;color:var(--acc-text);font-size:12px;margin-top:1px}
 .gs-note:empty{display:none}
 .gs-note.warn{color:var(--warn)}
-.gs-foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);margin-top:8px;padding-top:10px;font-size:13px}
-.gs-foot a{color:var(--acc-text)}
-.gs-foot .gs-sp{flex:1}
+.gs-menu .ss-foot button,.gs-done button{background:none;border:0;padding:0;color:var(--acc2);font:inherit;font-size:inherit;cursor:pointer}
+.gs-menu .ss-foot button:hover,.gs-done button:hover,.gs-menu .ss-foot a:hover{text-decoration:underline}
 .sg-reopen{display:flex;justify-content:flex-end;margin:-6px 0 12px}
+@media (max-width:820px){
+  /* must come after .gs-menu{position:absolute} so it wins, same sheet as .ss-panel */
+  .gs-menu{position:fixed;left:10px;right:10px;width:auto;top:58px;max-height:calc(100vh - 72px);overflow:auto;transform:none}
+}
 @media (max-width:700px){
   .gs-btn{height:36px;padding:0 10px 0 9px;gap:6px}
   .gs-lab{display:none}
-  .gs-menu{left:12px;right:12px;top:calc(100% + 4px);transform:none;width:auto;max-height:calc(100vh - 150px)}
   .gs-h{display:none}
   .gs-row.cur .gs-h{display:block}
 }

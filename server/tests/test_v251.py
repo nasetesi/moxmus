@@ -55,7 +55,7 @@ def test_glossy_gray_tokens():
           "hovered rows go light gray, not purple")
     div = _chunk(CSS, "--pop-divider:", 80)
     check("acc2" not in div, "dividers are not purple")
-    grouped = ".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop{"
+    grouped = ".ss-panel,.acct-menu,.more-menu,.ml-menu,.pl-pop,.ab-vol-pop,.gs-menu{"
     check(grouped in CSS, "one shared rule still covers the header and page dropdowns")
     chunk = CSS[CSS.index(grouped):CSS.index(grouped) + 500]
     check("background:var(--pop-bg)" in chunk and "border:1px solid var(--pop-border)" in chunk
