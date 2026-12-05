@@ -317,7 +317,8 @@ def ensure_leaf(force=False):
         x509, hashes, serialization, ec, NameOID, EKU = _x()
         key = ec.generate_private_key(ec.SECP256R1())
         now = _now()
-        cn = dns[0] if dns else (ips[0] if ips else "moxmus")
+        short = socket.gethostname().split(".")[0].lower()
+        cn = short if short in dns else (dns[0] if dns else (ips[0] if ips else "moxmus"))
         san = [x509.DNSName(n) for n in dns] + [x509.IPAddress(ipaddress.ip_address(i)) for i in ips]
         cert = (x509.CertificateBuilder()
                 .subject_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "MOXMUS"),
