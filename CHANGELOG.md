@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.4 -- 2026-12-05
+The video card does the transcoding work, and a full server says so. A slow 4K start on a busy GPU no longer counts as a GPU failure: it gets 45 s instead of 20 s, a one-off slow start is not remembered, and a stream never moves onto a CPU that is already busy. A quality step-down starts on the GPU again. 4K GPU starts take turns. AMD cards with 4 GB of video memory or less use a smaller surface pool (24 instead of 64). "Max simultaneous transcodes" now counts GPU work (a 4K movie counts as 1, a 1080p movie as 1/2, Direct Play and remux don't count). Its default comes from the detected card (2 on an AMD iGPU with a small carve-out, 4 otherwise). When the limit is full, a new viewer sees "Server busy, try again shortly" (HTTP 503); nobody already watching is stopped. Server status shows the limit use and whether the server is GPU- or CPU-bound. ACME DNS-01 moves to 2.12.5. Details in `server/CHANGELOG.md`.
+
 ## Server 2.12.3 -- 2026-12-05
 The Getting started drop-down now uses the same panel, header, typography, footer and phone sheet as Server status (shared CSS classes). 2.12.2 behaviour is unchanged. ACME DNS-01 moves to 2.12.4. Details in `server/CHANGELOG.md`.
 

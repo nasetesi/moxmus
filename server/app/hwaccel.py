@@ -68,6 +68,70 @@ def _run(cmd, timeout=10):
         return 127, "", str(e)
 
 
+# 2.12.4 (MS-120 ask 5): VAAPI surface pool per stream. 64 extra frames was set for two 4K HEVC 10-bit
+# decodes on the Arc A310 (16 GB of its own memory). On an AMD iGPU with a 3 GB carve-out, three 4K streams
+# at 64 filled VRAM to 96 % and every stream fell to 0.67x. Small-VRAM AMD cards use 24 (measured on the
+# Vega 8: no stall, same speed); MS_VAAPI_EXTRA_FRAMES (8-128) overrides both.
+EXTRA_FRAMES_DEFAULT = 64
+EXTRA_FRAMES_SMALL_VRAM = 24
+SMALL_VRAM_BYTES = 4 * 1073741824
+
+
+def _drm_dev_dir(device):
+    if not device or not str(device).startswith("/"):
+        return ""
+    return os.path.join(_sysfs(), "class", "drm", os.path.basename(str(device)), "device")
+
+
+def vram_total(device):
+    """Bytes of dedicated / carved-out video memory (amdgpu reports it; 0 when unknown)."""
+    try:
+        return int(_read(os.path.join(_drm_dev_dir(device), "mem_info_vram_total")) or 0)
+    except ValueError:
+        return 0
+
+
+def vram_used_pct(device):
+    """Percent of video memory in use, or None when the driver does not say."""
+    tot = vram_total(device)
+    if not tot:
+        return None
+    try:
+        used = int(_read(os.path.join(_drm_dev_dir(device), "mem_info_vram_used")) or 0)
+    except ValueError:
+        return None
+    return round(100.0 * used / tot, 1)
+
+
+def small_vram(device):
+    """True for an AMD GPU with <= 4 GB of video memory (an APU's carve-out, such as the Vega 8's 3 GB)."""
+    d = _drm_dev_dir(device)
+    if not d or _read(os.path.join(d, "vendor")).lower() != "0x1002":
+        return False
+    tot = vram_total(device)
+    return 0 < tot <= SMALL_VRAM_BYTES
+
+
+def extra_frames(device=None):
+    """-extra_hw_frames / hwupload extra_hw_frames for VAAPI on this card."""
+    env = os.environ.get("MS_VAAPI_EXTRA_FRAMES")
+    if env:
+        try:
+            n = int(env)
+            if 8 <= n <= 128:
+                return n
+        except ValueError:
+            pass
+    if device is None:
+        try:
+            m, device = active()
+            if m != "vaapi":
+                return EXTRA_FRAMES_DEFAULT
+        except Exception:
+            return EXTRA_FRAMES_DEFAULT
+    return EXTRA_FRAMES_SMALL_VRAM if small_vram(device) else EXTRA_FRAMES_DEFAULT
+
+
 def _lspci_name(slot):
     if not shutil.which("lspci") or os.environ.get("MS_HW_SYSFS"):
         return ""
@@ -382,6 +446,7 @@ def _vaapi_scale(gw, height, hdr="", item=None):
     # 2.2/2.6: only real HDR (never 10-bit SDR / bt709), and only when the admin has turned the setting on.
     from . import hdr as hdrmod
     kind = _hdr_kind(hdr, item)
+    xf = extra_frames()
     if not hdr_tonemap_enabled() or not kind or kind == hdrmod.KIND_SDR:
         return "scale_vaapi=w=%s:h=%d:format=nv12" % (gw, height)
     if kind == hdrmod.KIND_DV5:
@@ -389,7 +454,7 @@ def _vaapi_scale(gw, height, hdr="", item=None):
             # libplacebo is a software filter; download, map, upload as nv12.
             log.info("HDR DV profile 5: tone-mapping with libplacebo (no HDR10 base layer)")
             return ("hwdownload,format=p010le," + hdrmod.libplacebo_tonemap_vf(kind, scale="") +
-                    ",format=nv12,hwupload=extra_hw_frames=64,scale_vaapi=w=%s:h=%d:format=nv12" % (gw, height))
+                    ",format=nv12,hwupload=extra_hw_frames=%d,scale_vaapi=w=%s:h=%d:format=nv12" % (xf, gw, height))
         log.info("HDR DV profile 5: skipping tone-map (no libplacebo; no HDR10 base layer)")
         return "scale_vaapi=w=%s:h=%d:format=nv12" % (gw, height)
     # 2.6.1: mistagged HDR10 and DV 8.1/7 cannot use tonemap_vaapi correctly
@@ -401,11 +466,11 @@ def _vaapi_scale(gw, height, hdr="", item=None):
         if has_filter("libplacebo"):
             log.info("HDR %s: scale on GPU, libplacebo tone-map at %sp", kind, height)
             return (head + hdrmod.libplacebo_tonemap_vf(kind, item, scale="", fmt="nv12")
-                    + ",hwupload=extra_hw_frames=64")
+                    + ",hwupload=extra_hw_frames=%d" % xf)
         if has_filter("zscale") and has_filter("tonemap"):
             log.info("HDR %s: scale on GPU, zscale+hable at %sp", kind, height)
             return (head + hdrmod.software_tonemap_vf(kind, item, scale="", height=height)
-                    + ",format=nv12,hwupload=extra_hw_frames=64")
+                    + ",format=nv12,hwupload=extra_hw_frames=%d" % xf)
     if has_filter("tonemap_vaapi") and hdrmod.can_tonemap(kind):
         return hdrmod.vaapi_tonemap_vf(kind, item, gw, height)
     return "scale_vaapi=w=%s:h=%d:format=nv12" % (gw, height)
@@ -503,7 +568,7 @@ def burn_filter_complex(stage, method, out_w, out_h, sub_index, base_video_f=Non
         else:
             vid = "scale=%d:%d,format=nv12" % (w, h)
         vid = "[0:v:0]" + pre + vid + "[base]"
-        ov = "[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,hwupload=extra_hw_frames=64[vout]"
+        ov = "[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,hwupload=extra_hw_frames=%d[vout]" % extra_frames()
         if method == "qsv":
             ov = ("[base][sub]overlay=0:0:eof_action=pass:repeatlast=0,format=nv12,"
                   "hwupload=extra_hw_frames=64,format=qsv[vout]")
@@ -566,12 +631,13 @@ def stage_args(method, device, stage, height, kbps, rot=0, width=None, codec="h2
             # ("Error while filtering: Cannot allocate memory", seen on the Arc A310, ffmpeg 6.1.1)
             # -extra_hw_frames 64: two 4K HEVC 10-bit decodes otherwise run out of VAAPI surfaces
             # ("ffmpeg exited", badge flipping CPU/GPU as the player restarts the same stage).
+            # 2.12.4: 24 instead of 64 on a small-VRAM AMD GPU (extra_frames()).
             pre = ["-threads", "1", "-noautorotate", "-hwaccel", "vaapi", "-hwaccel_device", device,
-                   "-hwaccel_output_format", "vaapi", "-extra_hw_frames", "64"]
+                   "-hwaccel_output_format", "vaapi", "-extra_hw_frames", str(extra_frames(device))]
             vf = _vaapi_turn(rot) + _vaapi_scale(gw, height, hdr, item=item)
         else:
             pre = ["-init_hw_device", "vaapi=hw:%s" % device, "-filter_hw_device", "hw"]
-            vf = software_scale(height, width, hdr, item=item) + ",format=nv12,hwupload=extra_hw_frames=64"
+            vf = software_scale(height, width, hdr, item=item) + ",format=nv12,hwupload=extra_hw_frames=%d" % extra_frames(device)
         # 2.12.2: Arc / recent Intel only expose the low-power entry (EncSliceLP, -low_power 1); AMD and older Intel only the
         # normal one (EncSlice, no flag). `variant` (or the one found by the test encode for this card) says which.
         v = variant or vaapi_variant(device)

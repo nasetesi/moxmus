@@ -112,10 +112,10 @@ def stalled(sid, blocked):
     s.stage_i = 0
     s.proc = _Proc()
     s.start_seg = 0
-    s.started_at = time.time() - transcode.HW_STALL_S - 5
+    s.started_at = time.time() - s.stall_limit() - 5      # 2.12.4: stall_limit() (20 s, or 45 s for 4K / a busy GPU)
     s.paused = False
     calls = []
-    def fb(n, reason):            # like the real one: move to the next stage, so the wait loop can end
+    def fb(n, reason, hard=True):   # like the real one: move to the next stage, so the wait loop can end
         calls.append((n, reason))
         s.stage_i = len(s.stages) - 1
     s._fallback = fb
@@ -134,8 +134,11 @@ check(calls == [], "rate-limited: the watchdog does not blame the GPU (%d fallba
 check(s.stage == "full", "the stream stays on the full GPU stage")
 
 s, calls = stalled("v289-wd-free", False)
+_real_load = transcode.cpu_load
+transcode.cpu_load = lambda: 0.0      # 2.12.4: a slow run only moves when the CPU is free
 s.get_segment(3, timeout=0.6)
-check(len(calls) >= 1 and calls[0][1] == "no output after %ds" % transcode.HW_STALL_S,
+transcode.cpu_load = _real_load
+check(len(calls) >= 1 and calls[0][1].startswith("no output after "),
       "not rate-limited: a stalled GPU run still falls back as before")
 
 src = (ROOT / "app/transcode.py").read_text()

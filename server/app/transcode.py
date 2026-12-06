@@ -51,6 +51,19 @@ RESTART_AHEAD_S = 60.0    # restart ffmpeg only if the request is this far past 
 # still request start=0 or seg0. Restarting there wipes the playhead encode.
 BACKWARD_SLACK = 10       # segments (~20s). Requests this far behind the playhead are stray.
 HW_STALL_S = 20          # 1.5.2: a GPU run that makes no segment in this long falls back
+# 2.12.4 (MS-120): slow is not failed. A 4K-source start, or any start while other GPU sessions run, may
+# take longer than 20 s for its first segment on a small GPU (AMD Vega 8: two 4K seeks landing together
+# both missed 20 s and were pushed onto the CPU for good). Such a run gets this long before anything moves.
+HW_STALL_BUSY_S = 45
+# 2.12.4: never move a stream onto a CPU that is already busy. 1-minute load per CPU thread at or above
+# this is "busy" (the 3500U sat at 0.7-0.86 while one CPU-decoded 4K stream ran at 410-610 %).
+CPU_BUSY_LOAD = float(os.environ.get("MS_CPU_BUSY_LOAD") or 0.5)
+# 2.12.4: a 4K "full" start waits (at most this long) until the previous 4K start has its first segment.
+FOURK_GATE_S = 8.0
+# 2.12.4: what a new viewer is told when the transcode limit is full (Nase, 2026-12-05: refuse the
+# newcomer right away; never step them down first and never stop someone else's film).
+BUSY_MESSAGE = "Server busy, try again shortly"
+BUSY_RETRY_S = 30
 HW_RETRY_MAX = 1          # 1.7.7: one extra hardware launch after an unexpected VAAPI/NVENC exit
 HW_RETRY_BACKOFF_S = 1.5  # wait before that retry so we never tight-loop
 LOG_TAIL_N = 50           # ffmpeg stderr lines to copy into the journal on a non-zero exit
@@ -94,6 +107,47 @@ CPU_FALLBACK_BOX = (1920, 1080)   # a 2K/4K H.264 stream that loses the GPU carr
 def split_profile(profile):
     base, _, vc = (profile or "").partition(".")
     return base, vc
+
+
+class ServerBusy(Exception):
+    """2.12.4: the transcode limit is full. Not a ValueError on purpose: callers that swallow ValueError
+    (remux not possible, 2K/4K without a GPU) must not swallow this one; it becomes HTTP 503."""
+
+    def __init__(self, message=None):
+        super().__init__(message or BUSY_MESSAGE)
+
+
+def is_4k_source(item):
+    """2.12.4: a 4K-class source (3840x2160, scope 3840x1600, ...). Its decode is what fills a small GPU."""
+    try:
+        w = int((item or {}).get("width") or 0)
+        h = int((item or {}).get("height") or 0)
+    except (TypeError, ValueError):
+        return False
+    return h > 1600 or w > 2600
+
+
+COST_4K = 1.0        # 2.12.4 (MS-120 ask 7): the transcode limit counts GPU cost; one 4K-source transcode = 1
+COST_HD = 0.5        # a 1440p-or-smaller source (decode is a quarter of the pixels; encode still costs)
+COST_COPY = 0.0      # remux / audio only: no video decode or encode
+
+
+def stream_cost(item, profile, hw_on=True):
+    """What one stream costs against max_transcodes(). Without a GPU every video transcode counts 1."""
+    if profile in ("remux", "audio") or not (item or {}).get("vcodec") or (item or {}).get("media_type") not in (None, "video"):
+        return COST_COPY
+    if not hw_on:
+        return COST_4K
+    return COST_4K if is_4k_source(item) else COST_HD
+
+
+def session_cost(x):
+    """Cost of a live session. Objects without an item (tests, peers' stubs) count 1."""
+    item = getattr(x, "item", None)
+    if item is None:
+        return 1.0
+    hw_on = getattr(x, "encoder", "cpu") != "cpu" if getattr(x, "profile", "") not in ("remux", "audio") else True
+    return stream_cost(item, getattr(x, "profile", ""), hw_on)
 
 
 def valid_profile(profile):
@@ -536,6 +590,9 @@ class Session:
             self.stage_i = max(self.stage_i, self.stages.index("enc"))
         self.fallbacks = []
         self.started_at = 0
+        self.src_4k = is_4k_source(item) and item.get("media_type") == "video"
+        self.busy = False          # 2.12.4: failed because the CPU was busy (HTTP 503 "server busy", not 500)
+        self._slow_hold = 0        # 2.12.4: started_at of a slow run we decided to keep waiting on
         if bounds and not self.hevc:
             self.nseg = len(bounds)
         else:
@@ -645,10 +702,24 @@ class Session:
         """'cpu' or the hardware method this run uses."""
         return "cpu" if self.profile == "remux" or self.stage == "cpu" else self.hw[0]
 
-    def _fallback(self, seg, reason):
-        """The GPU run failed: log it, move to the next stage and restart at `seg`."""
+    def _fallback(self, seg, reason, hard=True):
+        """The GPU run failed: log it, move to the next stage and restart at `seg`.
+
+        2.12.4 (MS-120): `hard` = ffmpeg errored or exited non-zero (a real hardware failure, sticky as before).
+        A slow start (hard=False) is only sticky when the same stream's previous start on this stage was slow
+        too. And a stream never moves onto a busy CPU: it fails with "server busy" instead.
+        """
         method, dev = self.hw
         old = self.stage
+        nxt_stage = self.stages[self.stage_i + 1] if self.stage_i + 1 < len(self.stages) else None
+        if nxt_stage in ("enc", "cpu") and cpu_busy(exclude=self):
+            self.fallbacks.append({"stage": old, "reason": reason[:300], "at": int(time.time()), "busy": True})
+            self.failed = BUSY_MESSAGE
+            self.busy = True
+            log.warning("transcode %s: %s stage %s failed (%s); not moving to %s: the CPU is busy (load %.2f per thread) -> server busy",
+                        self.sid, method, old, reason[:200], nxt_stage, cpu_load())
+            self.stop()
+            return
         if not self.hevc:      # an HEVC-only problem must not take the card away from H.264 streams
             hwaccel.note_failure(method, dev, old, reason)
         self.fallbacks.append({"stage": old, "reason": reason[:300], "at": int(time.time())})
@@ -668,10 +739,50 @@ class Session:
             return
         self.stage_i += 1
         nxt = "CPU" if self.stage == "cpu" else "CPU decode + %s encode" % method
-        log.warning("transcode %s: %s stage %s failed (%s) -> %s (sticky for this stream)",
-                    self.sid, method, old, reason[:200], nxt)
-        remember_stage(self.sid, self.stage, reason, failed=old)
+        sticky = hard or note_slow(self.sid, old) >= 2
+        log.warning("transcode %s: %s stage %s failed (%s) -> %s (%s)",
+                    self.sid, method, old, reason[:200], nxt,
+                    "sticky for this stream" if sticky else "this run only; the next start tries %s again" % old)
+        if sticky:
+            remember_stage(self.sid, self.stage, reason, failed=old, hard=hard)
+        back = None if sticky else self.stage_i - 1
+        self._soft_back = None
         self.start(seg)
+        self._soft_back = back       # 2.12.4: not sticky -> this stream's next start (a seek) tries `old` again
+
+    def stall_limit(self):
+        """2.12.4: seconds a GPU run may go without its first segment before it counts as slow."""
+        if self.stage != "cpu" and (getattr(self, "src_4k", False) or other_hw_live(self) > 0):
+            return HW_STALL_BUSY_S
+        return HW_STALL_S
+
+    def _slow_start(self, n):
+        """2.12.4 (MS-120 ask 1-3): ffmpeg is alive but has no segment after stall_limit(). Slow is not failed.
+
+        - `full`: move to CPU decode only when the CPU is idle, and only for this run (sticky only if the
+          stream's previous full start was slow as well). With a busy CPU, keep the GPU run going.
+        - `enc` (or anything whose next stage is libx264): never software-decode a 4K source because of a
+          timeout, and never onto a busy CPU; keep waiting (the player steps down if it must).
+        """
+        limit = self.stall_limit()
+        reason = "no output after %ds" % limit
+        nxt = self.stages[self.stage_i + 1] if self.stage_i + 1 < len(self.stages) else None
+        hold = None
+        if nxt is None:
+            hold = "no other stage"
+        elif cpu_busy(exclude=self):
+            hold = "the CPU is busy (load %.2f per thread)" % cpu_load()
+        elif nxt == "cpu" and self.src_4k:
+            hold = "a 4K source is never decoded in software because of a slow start"
+        if hold:
+            if self._slow_hold != self.started_at:
+                self._slow_hold = self.started_at
+                note_slow(self.sid, self.stage)
+                log.warning("transcode %s: %s stage %s slow (%s), ffmpeg still running: staying on %s because %s",
+                            self.sid, self.encoder, self.stage, reason, self.stage, hold)
+            return False
+        self._fallback(n, reason, hard=False)
+        return True
 
     def _log_tail(self, n=3, joiner=" | "):
         try:
@@ -850,6 +961,10 @@ class Session:
         self.stop()
         if getattr(self, "destroyed", False):
             return
+        if getattr(self, "_soft_back", None) is not None:
+            log.info("transcode %s: back to %s after a one-off slow start on it", self.sid, self.stages[self._soft_back])
+            self.stage_i = self._soft_back
+            self._soft_back = None
         try:
             from . import preload
             preload.yield_to_playback(item_id=self.item.get("id"), keep_sid=self.sid)
@@ -862,8 +977,14 @@ class Session:
                     f.unlink(missing_ok=True)
             (self.dir / ("list%d.csv" % seg)).unlink(missing_ok=True)
         self.start_seg = seg
+        if self.stage == "full" and getattr(self, "src_4k", False) and self.hw[0]:
+            wait_4k_turn(self)        # 2.12.4 (MS-120 ask 4): one 4K GPU start at a time
+            if getattr(self, "destroyed", False):
+                return
         self.started_at = time.time()
         self._out_seen = False
+        self._slow_hold = 0
+        self._slow_n = None
         cmd = self._cmd(seg)
         log.info("transcode %s start seg %d [%s/%s]: %s", self.sid, seg, self.encoder, self.stage, " ".join(cmd))
         # 2.6.5: destroy() may have removed the session dir between stop() and here.
@@ -1069,6 +1190,9 @@ class Session:
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self._ready(n):
+                if self.stage != "cpu" and getattr(self, "_slow_n", None) is None:
+                    self._slow_n = 0
+                    clear_slow(self.sid, self.stage)   # 2.12.4: this stage made output; a later slow start is a first again
                 return self.seg_path(n)
             if self.failed or getattr(self, "destroyed", False):
                 return None
@@ -1087,13 +1211,18 @@ class Session:
                 continue
             # 2.8.9: not while restarts are rate-limited. _fallback() restarts ffmpeg, a blocked restart leaves
             # started_at as it was, and the next pass blamed the next stage too: full -> enc -> CPU in a millisecond.
-            if (self.stage != "cpu" and self.profile != "remux" and time.time() - self.started_at > HW_STALL_S
+            # 2.12.4: the limit is stall_limit() (45 s for a 4K source or a busy GPU) and a slow run is handled by
+            # _slow_start(), which may keep it going instead of moving the stream onto the CPU.
+            if (self.stage != "cpu" and self.profile != "remux" and self._slow_hold != self.started_at
+                    and time.time() - self.started_at > self.stall_limit()
                     and not self._has_output() and not restart_blocked(self)):
+                moved = False
                 with self.lock:
-                    if (self.stage != "cpu" and not self._has_output() and time.time() - self.started_at > HW_STALL_S
-                            and not restart_blocked(self)):
-                        self._fallback(n, "no output after %ds" % HW_STALL_S)
-                deadline = max(deadline, time.time() + timeout)
+                    if (self.stage != "cpu" and not self._has_output() and self._slow_hold != self.started_at
+                            and time.time() - self.started_at > self.stall_limit() and not restart_blocked(self)):
+                        moved = self._slow_start(n)
+                if moved:
+                    deadline = max(deadline, time.time() + timeout)
                 continue
             time.sleep(0.1)
         return None
@@ -1167,13 +1296,43 @@ _sticky = {}
 _sticky_lock = threading.Lock()
 
 
-def remember_stage(sid, stage, reason, failed=""):
+def remember_stage(sid, stage, reason, failed="", hard=True):
     with _sticky_lock:
-        _sticky[sid] = {"stage": stage, "failed": failed, "reason": (reason or "")[:300], "at": time.time()}
-    log.info("transcode %s: sticky stage %s after %s failed (%s)", sid, stage, failed or "?", (reason or "")[:200])
+        _sticky[sid] = {"stage": stage, "failed": failed, "reason": (reason or "")[:300], "at": time.time(),
+                        "hard": bool(hard)}
+    log.info("transcode %s: sticky stage %s after %s failed (%s%s)", sid, stage, failed or "?", (reason or "")[:200],
+             "" if hard else ", slow twice")
 
 
-def apply_sticky(session):
+# 2.12.4 (MS-120): slow starts per stream and stage. A slow start makes the stage sticky only when the
+# previous start of the same stream on that stage was slow too; output on the stage clears the count.
+_slow = {}
+SLOW_WINDOW_S = 600
+
+
+def note_slow(sid, stage):
+    """Count one slow start; returns how many in a row (within SLOW_WINDOW_S) this stream has had on `stage`."""
+    now = time.time()
+    with _sticky_lock:
+        rec = _slow.get((sid, stage))
+        n = (rec[0] + 1) if rec and now - rec[1] < SLOW_WINDOW_S else 1
+        _slow[(sid, stage)] = (n, now)
+    return n
+
+
+def clear_slow(sid, stage=None):
+    with _sticky_lock:
+        for k in [k for k in _slow if k[0] == sid and (stage is None or k[1] == stage)]:
+            _slow.pop(k, None)
+
+
+def apply_sticky(session, fresh=False):
+    """Start a recreated stream on the stage it last fell back to.
+
+    2.12.4 (MS-120 ask 3): `fresh` = this session replaced the same player's previous stream (a quality step,
+    another title). A slow-start stage is not carried into it: the new job starts on the GPU again. A hard
+    failure (ffmpeg error) still is, except that a <=480p output from a 4K source never starts on libx264
+    while the GPU's full stage is there to try."""
     with _sticky_lock:
         st = _sticky.get(session.sid)
     if not st:
@@ -1181,6 +1340,17 @@ def apply_sticky(session):
     if time.time() - st["at"] > STICKY_S:
         with _sticky_lock:
             _sticky.pop(session.sid, None)
+        return
+    if fresh and not st.get("hard", True):
+        with _sticky_lock:
+            _sticky.pop(session.sid, None)
+        clear_slow(session.sid)
+        log.info("transcode %s: new quality or title, starting on %s again (was %s after a slow start)",
+                 session.sid, session.stage, st["stage"])
+        return
+    if (st["stage"] == "cpu" and getattr(session, "src_4k", False) and "full" in session.stages
+            and PROFILES.get(session.base, (9999,))[0] <= 480 and st.get("failed") != "full"):
+        log.info("transcode %s: not starting a 4K source on the CPU for %s; trying the GPU first", session.sid, session.base)
         return
     if st["stage"] in session.stages:
         session.stage_i = session.stages.index(st["stage"])
@@ -1214,11 +1384,13 @@ def peers_blocked():
     live = [x for x in list(_sessions.values())
             if not getattr(x, "destroyed", False) and now - (x.last_access or 0) < PEER_LIVE_S]
     reserve = 1 if cap > 1 else 0
-    return len(live) >= cap - reserve
+    return sum(session_cost(x) for x in live) >= cap - reserve      # 2.12.4: in cost units
 
 
 def max_transcodes():
-    """Server-wide cap (hardware and software). Setting overrides MS_MAX_TRANSCODES (default 4)."""
+    """Server-wide transcode limit, in GPU cost units (2.12.4: a 4K-source transcode is 1, a 1440p-or-smaller
+    one 1/2, remux 0; without a GPU each transcode is 1). Setting max_transcodes wins, then MS_MAX_TRANSCODES,
+    then suggested_max_transcodes() for the detected video card."""
     try:
         from . import settings
         raw = settings.get("max_transcodes")
@@ -1228,7 +1400,117 @@ def max_transcodes():
                 return n
     except (ValueError, TypeError, Exception):
         pass
-    return config.MAX_TRANSCODES
+    if os.environ.get("MS_MAX_TRANSCODES"):
+        return config.MAX_TRANSCODES
+    try:
+        return suggested_max_transcodes()[0]
+    except Exception:
+        return config.MAX_TRANSCODES
+
+
+def suggested_max_transcodes():
+    """2.12.4 (MS-120 ask 7): (limit, why) for the detected video card. Only measured cases differ from the
+    old default 4: an AMD iGPU with <= 4 GB of video memory (Ryzen 5 3500U / Vega 8, 3 GB) holds two 4K
+    transcodes at real time; the third ran every stream at 0.67x with VRAM 96 % full."""
+    try:
+        m, d = hwaccel.active()
+    except Exception:
+        m, d = None, None
+    if not m:
+        return config.MAX_TRANSCODES, "no video card in use (CPU transcoding)"
+    vram = hwaccel.vram_total(d) if m == "vaapi" else 0
+    if m == "vaapi" and hwaccel.small_vram(d):
+        return 2, "%s with %.0f GB of video memory: two 4K transcodes at once" % (hwaccel.card_name(d) or "AMD GPU", vram / 1073741824.0)
+    return config.MAX_TRANSCODES, "%s" % (hwaccel.card_name(d) or m)
+
+
+def gpu_load(exclude=None):
+    """2.12.4: cost units used by live sessions (see session_cost)."""
+    used = 0.0
+    for x in list(_sessions.values()):
+        if x is exclude or getattr(x, "destroyed", False) or getattr(x, "failed", False):
+            continue
+        used += session_cost(x)
+    return used
+
+
+def other_hw_live(sess):
+    """2.12.4: other running GPU sessions (they slow a new GPU start down)."""
+    n = 0
+    for x in list(_sessions.values()):
+        if x is sess or getattr(x, "destroyed", False) or getattr(x, "failed", False):
+            continue
+        try:
+            if x.encoder != "cpu" and x.running():
+                n += 1
+        except Exception:
+            continue
+    return n
+
+
+def cpu_load():
+    """1-minute load average per CPU thread."""
+    try:
+        return os.getloadavg()[0] / float(os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        return 0.0
+
+
+def cpu_busy(exclude=None):
+    """2.12.4 (MS-120 ask 2): True when moving a stream's video onto the CPU would starve the host:
+    the load is high, or another stream is already decoding a 4K source on the CPU."""
+    if cpu_load() >= CPU_BUSY_LOAD:
+        return True
+    for x in list(_sessions.values()):
+        if x is exclude or getattr(x, "destroyed", False) or getattr(x, "failed", False):
+            continue
+        try:
+            if getattr(x, "src_4k", False) and x.stage in ("enc", "cpu") and x.profile != "remux" and x.running():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def bottleneck():
+    """2.12.4 (MS-120 ask 6): what limits transcoding right now: "gpu", "cpu" or "" (neither)."""
+    cpu = cpu_load() >= 0.85 or any(getattr(x, "src_4k", False) and getattr(x, "stage", "") in ("enc", "cpu")
+                                     and not getattr(x, "destroyed", False) and getattr(x, "profile", "") != "remux"
+                                     for x in list(_sessions.values()))
+    gpu = False
+    try:
+        m, d = hwaccel.active()
+        if m:
+            gpu = gpu_load() >= max_transcodes() or (hwaccel.vram_used_pct(d) or 0) >= 90
+    except Exception:
+        pass
+    return "cpu" if cpu else ("gpu" if gpu else "")
+
+
+def admit(item, profile, player_id=""):
+    """2.12.4 (MS-120 ask 7, Nase 2026-12-05): THE at-cap rule. A new stream that would take the server past
+    max_transcodes() (in cost units) is refused with ServerBusy right away: the newcomer is not stepped down
+    and nobody else's film is stopped. Sessions already past IDLE_KILL_S are cleaned up first. Call with
+    _slock held."""
+    now = time.time()
+    for k, x in list(_sessions.items()):
+        if now - (x.last_access or 0) > IDLE_KILL_S:
+            x.destroy("idle")
+            _sessions.pop(k, None)
+    live = [x for x in _sessions.values() if not getattr(x, "destroyed", False) and not getattr(x, "failed", False)]
+    if not live:
+        return
+    try:
+        hw_on = bool(hwaccel.active()[0])
+    except Exception:
+        hw_on = False
+    need = stream_cost(item, profile, hw_on)
+    used = gpu_load()
+    cap = max_transcodes()
+    if used + need > cap + 1e-6:
+        log.warning("transcode limit reached (%.1f of %d used, %s %s needs %.1f): server busy for player %s",
+                    used, cap, (item.get("title") or "?")[:60], profile, need, normalize_player(player_id) or "-")
+        raise ServerBusy()
 
 
 def max_4k_transcodes():
@@ -1367,7 +1649,8 @@ def is_runaway(session, now=None, item_id=None):
     if has_out:
         return False
     looping = len(getattr(session, "_empty_starts", []) or []) >= 2 or restart_blocked(session, now)
-    stalled = bool(session.started_at and (now - session.started_at) > HW_STALL_S)
+    lim = session.stall_limit() if hasattr(session, "stall_limit") else HW_STALL_S    # 2.12.4: 45 s for a 4K / busy start
+    stalled = bool(session.started_at and (now - session.started_at) > lim)
     return looping or stalled
 
 
@@ -1402,6 +1685,33 @@ def yield_runaway(item_id=None, keep_sid=None):
     return stopped
 
 
+_gate = {"sid": None, "at": 0.0}
+_gate_lock = threading.Lock()
+
+
+def wait_4k_turn(sess):
+    """2.12.4 (MS-120 ask 4): hold a 4K `full` start while the previous 4K start (another stream) has no
+    segment yet, for at most FOURK_GATE_S. Two seeks landing in the same 3 s used to both miss the deadline."""
+    t0 = time.time()
+    deadline = t0 + FOURK_GATE_S
+    while True:
+        with _gate_lock:
+            now = time.time()
+            h = _sessions.get(_gate["sid"]) if _gate["sid"] and _gate["sid"] != sess.sid else None
+            busy = False
+            if h is not None and not getattr(h, "destroyed", False) and not h.failed and now - _gate["at"] < FOURK_GATE_S:
+                try:
+                    busy = (h.running() or now - _gate["at"] < 1.0) and not h._has_output()
+                except OSError:
+                    busy = False
+            if not busy or now >= deadline or getattr(sess, "destroyed", False):
+                _gate["sid"], _gate["at"] = sess.sid, now
+                if now - t0 > 0.05:
+                    log.info("transcode %s: 4K GPU start waited %.1fs for %s", sess.sid, now - t0, h.sid if h else "-")
+                return now - t0
+        time.sleep(0.1)
+
+
 def get_session(item, profile, audio_idx, user_id, player_id="", surr=0, burn=0, acopy=0):
     pid = normalize_player(player_id)
     surr = 6 if int(surr or 0) >= 6 else 0
@@ -1418,31 +1728,20 @@ def get_session(item, profile, audio_idx, user_id, player_id="", surr=0, burn=0,
         if s is None:
             # One transcode per player-session: the same login on two devices can stream at once.
             # Switching title or quality on one device replaces only that device's session.
+            replaced = False
             for k, other in list(_sessions.items()):
                 if other.user_id == user_id and getattr(other, "player_id", "") == pid:
                     other.destroy("replaced")
                     _sessions.pop(k, None)
-            cap = max_transcodes()
-            if _sessions and len(_sessions) >= cap:
-                # 2.7: local viewers win. A shared-server (fedpeer-) stream is evicted before a local one, and a peer
-                # stream never evicts a local session.
-                peer_s = [x for x in _sessions.values() if (getattr(x, "player_id", "") or "").startswith(PEER_PLAYER_PREFIX)]
-                if pid.startswith(PEER_PLAYER_PREFIX):
-                    if not peer_s:
-                        raise ValueError("This server is busy with its own viewers, try again soon")
-                    pool = peer_s
-                else:
-                    pool = peer_s or list(_sessions.values())
-                oldest = min(pool, key=lambda x: x.last_access)
-                log.warning("transcode cap reached (%d of %d), evicting %s (%s, idle %ds)",
-                            len(_sessions), cap, oldest.sid, oldest.item.get("title") or "?",
-                            int(time.time() - oldest.last_access))
-                oldest.destroy("cap")
-                _sessions.pop(oldest.sid, None)
+                    replaced = True
+            # 2.12.4 (MS-120 ask 7): at the limit the NEW viewer gets "server busy" (HTTP 503). Up to 2.12.3 the
+            # least recently used viewer was stopped (destroy "cap") to make room. A quality step or title change
+            # on the same device has already freed its own slot above, so it is never refused for itself.
+            admit(item, profile, pid)
             s = Session(sid, item, profile, audio_idx, bounds, surr=surr, burn=burn, acopy=acopy)
             s.user_id = user_id
             s.player_id = pid
-            apply_sticky(s)
+            apply_sticky(s, fresh=replaced)
             _sessions[sid] = s
         return s
 

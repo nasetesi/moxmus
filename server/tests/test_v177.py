@@ -2,6 +2,7 @@
 
     python3 tests/test_v177.py
 """
+import time
 import os, sys, tempfile
 from pathlib import Path
 
@@ -93,8 +94,9 @@ def main():
           "one hardware retry, then sticky fallback, and ffmpeg stderr is journaled")
     check('"-loglevel", "warning"' in src and "LOG_TAIL_N" in src,
           "ffmpeg loglevel is warning and the last 50 log lines are kept")
+    # 2.12.4 (MS-120): at the limit the newcomer gets ServerBusy; nobody is destroyed with reason "cap" any more
     check("destroy(\"idle\")" in src and "client_close" in src and 'destroy("replaced")' in src
-          and 'destroy("cap")' in src,
+          and "raise ServerBusy()" in src and 'destroy("cap")' not in src,
           "session destroy reasons are logged")
     check("note_client" in src and "normalize_player" in src,
           "player id and advertised caps are recorded")
@@ -143,11 +145,15 @@ def main():
     settings.put("max_transcodes", "1")
     check(transcode.max_transcodes() == 1, "the cap can be lowered in settings")
     transcode._sessions.clear()
-    first = transcode.get_session(dict(h264_it, id=4), "1080p", 0, 1, "devOne")
-    first.last_access = 0  # oldest
-    second = transcode.get_session(dict(h264_it, id=5), "1080p", 0, 2, "devTwo")
-    check(first.sid not in transcode._sessions and second.sid in transcode._sessions and len(transcode._sessions) == 1,
-          "hitting the cap evicts the oldest session")
+    first = transcode.get_session(dict(h264_it, id=4, width=3840, height=2160), "1080p", 0, 1, "devOne")
+    first.last_access = time.time() - 30  # older, but still watching
+    busy = False
+    try:
+        transcode.get_session(dict(h264_it, id=5, width=3840, height=2160), "1080p", 0, 2, "devTwo")
+    except transcode.ServerBusy:
+        busy = True
+    check(busy and first.sid in transcode._sessions and len(transcode._sessions) == 1,
+          "2.12.4: hitting the cap refuses the newcomer (server busy) and keeps the viewer already watching")
     settings.put("max_transcodes", "4")
     transcode._sessions.clear()
 

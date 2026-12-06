@@ -46,7 +46,7 @@ def sess(sid, full):
     s._out_seen = False
     calls = {"start": [], "fallback": []}
     s.start = lambda seg, **kw: calls["start"].append(seg)
-    def fb(seg, reason):                       # like the real one: a new run starts now
+    def fb(seg, reason, hard=True):            # like the real one: a new run starts now (2.12.4: hard flag)
         calls["fallback"].append((seg, reason))
         s.started_at = time.time()
     s._fallback = fb
@@ -99,10 +99,15 @@ check(calls["fallback"] == [], "full list: the video card is not blamed (%r)" % 
 
 # ---- a run that really made nothing is still caught
 s, calls = sess("v2100-dead", False)
-s.started_at = time.time() - (transcode.HW_STALL_S + 5)
+# 2.12.4 (MS-120): the limit is stall_limit() (45 s for a 4K source or a busy GPU), and a slow run only moves
+# when the CPU is free; the stall itself is still caught.
+s.started_at = time.time() - (s.stall_limit() + 5)
 s.last_req = 0
+_real_load = transcode.cpu_load
+transcode.cpu_load = lambda: 0.0
 s.get_segment(0, timeout=0.3)
-check(len(calls["fallback"]) >= 1 and "no output" in calls["fallback"][0][1], "a run with no output after %ds still falls back" % transcode.HW_STALL_S)
+transcode.cpu_load = _real_load
+check(len(calls["fallback"]) >= 1 and "no output" in calls["fallback"][0][1], "a run with no output after %ds still falls back" % s.stall_limit())
 
 # ---- start() clears the mark for the next run
 s, calls = sess("v2100-reset", False)

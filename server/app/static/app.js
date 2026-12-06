@@ -666,6 +666,14 @@ function shortGpuName(name) {
     .replace(/^Advanced Micro Devices,?\s*Inc\.?\s*/i, "AMD ")
     .trim();
 }
+// 2.12.4 (MS-120 ask 7): what "Max simultaneous transcodes" counts and what happens at the limit
+function hwLimitHelp(st) {
+  const tl = st.transcode_limit || {};
+  const sug = tl.suggested ? ` Suggested for this server: <b>${tl.suggested}</b>${tl.why ? ` (${esc(tl.why)})` : ""}${tl.set ? "" : " &mdash; used while the box is left at its default"}.` : "";
+  const now = tl.used != null ? ` In use now: ${(+tl.used).toFixed(1)} of ${tl.value}.` : "";
+  return `Counts the work on the video card: a 4K movie counts as 1, a 1080p (or smaller) movie as &frac12;; Direct Play and remux don't count. Without a video card every transcode counts as 1.
+    When the limit is full, a new viewer sees &ldquo;Server busy, try again shortly&rdquo;; nobody already watching is stopped.${sug}${now}`;
+}
 function transcodeLabel(d, opts) {
   const hw = d.hw || {};
   const short = shortGpuName(hw.name);
@@ -819,6 +827,7 @@ function renderSysPanel() {
     <div class="ss-sub">Media server</div>
     ${row("Active streams", `${d.streams}${ff}`)}
     ${d.hw ? row("Transcoding", transcodeLabel(d)) : ""}
+    ${d.hw && d.hw.limit && (d.hw.limit.used || d.hw.bound) ? row("Transcode limit", `${(+d.hw.limit.used).toFixed(1)} of ${d.hw.limit.max}${d.hw.bound === "gpu" ? ' · <span class="warn">GPU-bound</span>' : d.hw.bound === "cpu" ? ' · <span class="warn">CPU-bound</span>' : ""}${d.hw.vram_pct != null ? ` · VRAM ${Math.round(d.hw.vram_pct)}%` : ""}`) : ""}
     ${bg ? `<div class="ss-row"><span class="ss-bg"><span class="ss-ico" style="display:inline-block;vertical-align:-3px;margin-right:4px">${SS_ACT_ICO}</span>${bg}</span><b></b></div>` : ""}
     ${row("App memory", fmtSize(d.app_rss))}
     <div class="ss-foot muted">Refreshes every 4 s${ME && ME.is_admin ? ` · <a href="#/settings/system">Who can see this</a>` : ""}</div>`;
@@ -4778,7 +4787,7 @@ async function viewTranscoding(v, head) {
         <label for="hw-max">Max simultaneous transcodes</label>
         <input id="hw-max" type="number" min="1" max="32" step="1" value="${st.max_transcodes || 4}">
       </div>
-      <p class="help">The same account can play on more than one device. This is the server-wide cap (hardware and software). The default is 4. A message is logged when a new stream would go over it.</p>
+      <p class="help">${hwLimitHelp(st)}</p>
       <div class="help hw-modes">Auto picks the first method that passes a test: VAAPI, then Intel QSV, then NVIDIA NVENC. ${setBy}${userSet}</div>
       <div class="err" id="hw-err"></div>
       <div class="hw-acts"><button class="btn" id="hw-save">Save</button><button class="btn ghost" id="hw-scan">Scan for video cards again</button></div></div>
@@ -6103,7 +6112,8 @@ function startStream(mode, at) {
   const it = P.it;
   teardownVideo(false);
   P.mode = mode;
-  P.netDead = false; P.netWait = false;
+  P.netDead = false; P.netWait = false; P.busy = false; P.nativeUrl = "";
+  { const ring = $("#pl-ring"); if (ring) ring.classList.remove("hidden"); }
   SLOW.mark();
   // 2.9.1: local HLS playlists are asked for with full=1 and list the whole film, so the element's clock is
   // the film's clock. Shared-server titles still get a list that starts at the playhead (clock from 0).
@@ -6136,6 +6146,7 @@ function startStream(mode, at) {
       hls.on(Hls.Events.FRAG_LOADED, (ev, d) => PST.frag(d));
       hls.on(Hls.Events.ERROR, (ev, data) => {
         PST.err(data);
+        if (hlsBusy(data)) { showServerBusy(); return; }      // 2.12.4: before any step-down or retry
         if (data.fatal) {
           if (P && P.mode === "remux") { fallback("remux failed: " + data.details); return; }
           if (P && /^(2160p|1440p)/.test(P.mode)) { const d = data.details; if (!P.downing) { P.downing = true; setTimeout(() => { if (P) { P.downing = false; hiresDown(d); } }, 0); } return; }   // 1.5.3: step down (after hls.js finishes this event)
@@ -6152,6 +6163,7 @@ function startStream(mode, at) {
       hls.on(Hls.Events.FRAG_BUFFERED, () => tickLoadProgress());
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = url;  // Safari native HLS
+      P.nativeUrl = url;   // 2.12.4: on an error, ask the server whether it was "busy"
       video.addEventListener("loadedmetadata", function onMeta() { video.removeEventListener("loadedmetadata", onMeta); if (at) video.currentTime = at; });
     } else { setStatus("This browser cannot play HLS"); return; }
   }
@@ -6233,6 +6245,29 @@ function netPlan(st) {
   if (i >= 0 && i + 1 < list.length) return { act: "lower", mode: list[i + 1] };
   return { act: "restart", mode: st.mode };
 }
+// 2.12.4 (MS-120): the server's transcode limit is full. It answers 503 with X-MOXMUS-Busy: 1. Show that plainly
+// (no quality step-down, no "Playback error"); pressing play tries again.
+const SERVER_BUSY_MSG = "Server busy, try again shortly";
+function hlsBusy(data) {
+  const r = data && data.response;
+  if (!r || r.code !== 503) return false;
+  try { const x = data.networkDetails; if (x && x.getResponseHeader && x.getResponseHeader("X-MOXMUS-Busy") === "1") return true; } catch (e) {}
+  return /busy/i.test(String(r.text || r.data || ""));
+}
+function showServerBusy() {
+  if (!P) return;
+  const at = video.currentTime || P.start;
+  P.busy = true; P.netDead = true; P.netAt = at;
+  const h = hls; hls = null;
+  setTimeout(() => { try { if (h) h.destroy(); } catch (e) {} }, 0);
+  try { video.pause(); } catch (e) {}
+  clearStartWatch();
+  showWait(SERVER_BUSY_MSG);
+  stopLoadProgress();
+  const ring = $("#pl-ring"); if (ring) ring.classList.add("hidden");
+  setStatus("Everyone's transcode slots are in use. Press play to try again.");
+  toast(SERVER_BUSY_MSG, true);
+}
 function netRecover(h) {
   if (!P || h !== hls) return;
   clearTimeout(P.netTimer); P.netTimer = 0;
@@ -6289,6 +6324,14 @@ function fallback(reason) {
   startStream(next, at);
 }
 video.addEventListener("error", () => {
+  if (P && P.nativeUrl && !hls) {
+    const u = P.nativeUrl;
+    fetch(u, { credentials: "same-origin", cache: "no-store" }).then(r => {
+      if (P && P.nativeUrl === u && r.status === 503 && r.headers.get("X-MOXMUS-Busy") === "1") showServerBusy();
+      else if (P) setStatus("Playback error");
+    }).catch(() => { if (P) setStatus("Playback error"); });
+    return;
+  }
   if (P && P.mode === "direct") fallback("direct play failed");
   else if (P && P.mode === "remux" && !hls) fallback("remux failed");
   else if (P) setStatus("Playback error");

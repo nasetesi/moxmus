@@ -1,5 +1,53 @@
 # Changelog
 
+## 2.12.4 -- 2026-12-05
+**The GPU does the work (MS-120).** Changes in `app/transcode.py`, `app/hwaccel.py`, `app/server.py`, `app/fed.py`,
+`app/sysstat.py`, `app/hdr.py`, `app/static/app.js`, `.env.example`; version 2.12.4. No database change.
+Background: on an AMD Vega 8 iGPU (Ryzen 5 3500U, 3 GB carve-out), two 4K seeks that started 3 s apart both missed the
+20 s "no output" deadline. Both were moved to CPU decode for good, one ran at 410-610 % CPU, and a phone's later 480p
+step reused the sticky stage and fell to libx264. The GPU was busy, not broken.
+
+- **Slow is not failed.** A GPU run gets 45 s (was 20 s) for its first segment when the source is 4K or other GPU sessions
+  are running. When ffmpeg is still alive at that point, the stream moves to CPU decode only if the CPU is idle, and only
+  for that run: the next start (a seek) tries the full GPU path again. The stage becomes sticky only when the stream's
+  next full start is slow as well. An ffmpeg error or non-zero exit is still a real failure: one hardware retry, then a
+  sticky fallback, as before.
+- **Never onto a busy CPU.** Before moving a stream to `enc` (CPU decode) or `cpu` (libx264), the server checks the
+  1-minute load per CPU thread (busy at 0.5 or more, `MS_CPU_BUSY_LOAD`) and whether another stream is already decoding a
+  4K source on the CPU. If the CPU is busy, a slow run stays on the GPU and keeps going; a run that really failed ends
+  with "Server busy, try again shortly" (HTTP 503) instead of starting a software decode that cannot keep up. A slow start
+  of a 4K source never drops to libx264.
+- **A step-down starts on the GPU again.** A new quality or title on the same device does not inherit a stage chosen
+  because of a slow start. A <=480p output from a 4K source never starts on libx264 while the full GPU path has not failed.
+- **4K GPU starts take turns.** A 4K `full` start waits until the previous 4K start has its first segment, for at most 8 s.
+- **Smaller VAAPI surface pool on small-VRAM AMD cards.** `-extra_hw_frames` / `hwupload extra_hw_frames` is 24 instead
+  of 64 on AMD cards with 4 GB of video memory or less (`MS_VAAPI_EXTRA_FRAMES`, 8-128, overrides). Measured on the Vega 8,
+  standalone ffmpeg, 4K HEVC 10-bit to 1440p/1080p H.264, 40 s each: one stream 1.51x at both values (peak VRAM 843 vs
+  1202 MiB). Three streams: 0.57x vs 0.53x, peak VRAM 2395 vs 2854 MiB of 3072. All frames were delivered and nothing
+  stalled. Three 4K streams are still below real time on this chip, so its suggested limit is 2. Intel (Arc) and larger
+  cards keep 64.
+- **The transcode limit counts GPU work.** "Max simultaneous transcodes" is now in cost units: a 4K-source transcode
+  counts as 1, a 1440p-or-smaller source as 1/2, remux and audio-only as 0. Without a GPU every transcode counts as 1. Left
+  empty, the limit is suggested from the card (`suggested_max_transcodes()`): 2 for an AMD GPU with 4 GB of video memory or
+  less, otherwise the old default 4 (`MS_MAX_TRANSCODES` and a number set in Settings still win). Settings > Transcoding
+  explains what the number counts, shows the suggestion and the current use. Shared-server (peer) streams use the same
+  units, and one unit stays free for local viewers.
+- **At the limit a new viewer gets "Server busy, try again shortly".** `transcode.admit()` is the one at-cap rule. The
+  newcomer is refused with HTTP 503 (`Retry-After: 30`, `X-MOXMUS-Busy: 1`) on the playlist, init and segment routes. The
+  newcomer is not stepped down first, and nobody already watching is stopped (up to 2.12.3 the least recently used session
+  was evicted with reason `cap`). A quality step on a device that is already streaming frees its own slot first, so it is
+  never refused for itself. Sessions already past the 90 s idle timeout are cleaned up before the check. The web player shows
+  the message in the player with "Press play to try again" (hls.js and Safari's native HLS), with no quality step-down or
+  "Playback error". The Android player (2.9.10 and later) already shows a 503's sentence and retries after Retry-After.
+  A peer's stream at the limit gets the federation "busy" answer.
+- **Server status shows the bottleneck.** A "Transcode limit" row shows the units in use, "GPU-bound" or "CPU-bound", and
+  VRAM use on AMD (`gpu_busy_percent` only counts the 3D engine and made a full video engine look idle).
+- `.env.example` no longer sets `MS_MAX_TRANSCODES=3`, so new installs use the suggested limit. Existing `.env` files are not
+  touched (update.sh never edits `.env`), and a number set in Settings still wins over both.
+- ACME DNS-01 (Let's Encrypt through the Cloudflare API) moves to **2.12.5**.
+- Tests: new `tests/test_v2124.py` (73 checks); `tests/test_v177.py` now expects the newcomer to be refused at the cap, not an
+  eviction; `tests/test_v2100.py` checks a dead run is still caught after `stall_limit()` with a free CPU.
+
 ## 2.12.3 -- 2026-12-05
 **Getting started dropdown matches Server status.** Changes in `app/static/style.css`, `app/static/app.js`; version 2.12.3.
 No database change. All 2.12.2 behaviour is unchanged (closed by default, admins only, web browser only, no flicker during a

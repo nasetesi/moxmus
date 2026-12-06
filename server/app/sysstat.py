@@ -156,6 +156,15 @@ def _sample():
         hw = {"streams": len(gpu), "method": method,
               "label": hwaccel.LABEL.get(method, "") if method else "",
               "name": hwaccel.card_name(dev) if method else "", "mode": hwaccel.mode()}
+        # 2.12.4 (MS-120 ask 6): what limits transcoding. gpu_busy_percent is the 3D engine only and showed
+        # an AMD iGPU as idle while its video engine and memory were full, so report the limit use and VRAM.
+        try:
+            from . import transcode as _tc
+            hw["limit"] = {"used": round(_tc.gpu_load(), 2), "max": _tc.max_transcodes()}
+            hw["bound"] = _tc.bottleneck()
+            hw["vram_pct"] = hwaccel.vram_used_pct(dev) if method == "vaapi" else None
+        except Exception:
+            pass
     except Exception:
         hw = {"streams": 0, "method": None, "label": "", "name": "", "mode": "off"}
     bg = {"running": 0, "kind": None, "ffmpeg": 0}

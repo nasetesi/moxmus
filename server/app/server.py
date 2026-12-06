@@ -3678,6 +3678,8 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
             # A playlist reload often arrives with start=0; kickoff keeps the
             # playhead, and the playlist must list from that run's first segment.
             play_start = max(0, int(getattr(s, "start_seg", play_start) or 0))
+        except transcode.ServerBusy:
+            raise _server_busy()        # 2.12.4: refused at the limit, before the player gets a playlist
         except ValueError:
             pass
     # 2.9.1: full=1 (the web player) lists every segment from 0, so the player's clock is the film's clock:
@@ -3687,6 +3689,14 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
         play_start = 0
     return PlainTextResponse(transcode.playlist(it, _player_query(audio, player, surr=surr, burn=burn, acopy=acopy, session=sess), bounds, init, start=play_start), media_type="application/vnd.apple.mpegurl",
                              headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
+
+
+def _server_busy():
+    """2.12.4 (MS-120 ask 7): the transcode limit is full. 503 + Retry-After, and a header the players look for
+    so they show "Server busy, try again shortly" instead of a playback error or a quality step-down."""
+    return HTTPException(503, transcode.BUSY_MESSAGE,
+                         headers={"Retry-After": str(transcode.BUSY_RETRY_S), "X-MOXMUS-Busy": "1",
+                                  "Cache-Control": "no-store"})
 
 
 def _hls_session(item_id, profile, audio, u, player="", disp=0, dec=0, nocap=0, surr=0, burn=0, acopy=0):
@@ -3699,6 +3709,8 @@ def _hls_session(item_id, profile, audio, u, player="", disp=0, dec=0, nocap=0, 
     _profile_ok(profile)
     try:
         return transcode.get_session(it, profile, max(0, audio), u["id"], player, surr=surr, burn=burn, acopy=acopy)
+    except transcode.ServerBusy:
+        raise _server_busy()
     except ValueError as e:
         raise HTTPException(409, "This file cannot be remuxed" if profile == "remux" else str(e))
 
@@ -3714,6 +3726,8 @@ def hls_init(item_id: int, profile: str, audio: int = 0, start: int = 0, player:
     s = _hls_session(item_id, profile, audio, u, player, disp, dec, nocap, surr, burn, acopy)
     p = s.get_init(max(0, start))
     if not p:
+        if getattr(s, "busy", False):
+            raise _server_busy()
         raise HTTPException(500, "Transcode failed" + (": " + s.failed if s.failed else ""))
     return Response(p.read_bytes(), media_type="video/mp4", headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
@@ -3736,6 +3750,8 @@ def _hls_segment_response(item_id, profile, n, audio, u, player="", disp=0, dec=
         status = transcode.segment_missing_status(s, n)
         if status == 404:
             raise HTTPException(404, "Segment is before the current transcode start")
+        if getattr(s, "busy", False):
+            raise _server_busy()        # 2.12.4: the GPU run failed and the CPU was too busy to take it
         raise HTTPException(500, "Transcode failed; see %s" % (s.dir / "ffmpeg.log"))
     try:
         data = p.read_bytes()
@@ -4103,6 +4119,12 @@ def hw_state(u=Depends(auth.require_admin)):
     st = hwaccel.state()
     st["streams"] = [t for t in transcode.list_sessions() if t.get("running")]
     st["max_transcodes"] = transcode.max_transcodes()
+    # 2.12.4 (MS-120 ask 7): what the number means, and what this card is suggested to hold
+    sug, why = transcode.suggested_max_transcodes()
+    st["transcode_limit"] = {"value": transcode.max_transcodes(), "set": settings.get("max_transcodes") not in (None, ""),
+                             "suggested": sug, "why": why, "used": round(transcode.gpu_load(), 2),
+                             "cost": {"4k": transcode.COST_4K, "hd": transcode.COST_HD, "copy": transcode.COST_COPY},
+                             "bottleneck": transcode.bottleneck()}
     return st
 
 

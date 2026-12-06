@@ -389,9 +389,10 @@ def vaapi_tonemap_vf(kind, item=None, gw="-2", height=1080):
     core = "scale_vaapi=w=%s:h=%d:format=p010,tonemap_vaapi=format=nv12:p=bt709:t=bt709:m=bt709" % (gw, height)
     if needs_setparams(kind, item):
         pin, minc, tin = _input_color(kind, item)
+        from . import hwaccel           # 2.12.4: 24 on a small-VRAM AMD card, else 64
         return ("hwdownload,format=p010le,"
                 "setparams=color_primaries=%s:color_trc=%s:colorspace=%s,"
-                "hwupload=extra_hw_frames=64," + core) % (pin, tin, minc)
+                "hwupload=extra_hw_frames=%d," + core) % (pin, tin, minc, hwaccel.extra_frames())
     return core
 
 

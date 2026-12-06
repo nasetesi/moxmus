@@ -2004,6 +2004,8 @@ def _peer_session(t, start=0, kick=True):
         # then sought mid-VOD and ffmpeg was restarted before the first 2K HEVC segment landed).
         if kick:             # 2.7.9: only the playlist request starts (or moves) the encode; a segment request does not
             transcode.kickoff(sess, start)
+    except transcode.ServerBusy:                     # 2.12.4: this server's transcode limit is full
+        raise HTTPException(429, {"message": "%s's server is busy, try again soon" % server_name(), "code": "busy"})
     except ValueError as e:
         raise HTTPException(409 if "remux" in str(e) else 429, str(e))
     return it, sess, transcode
