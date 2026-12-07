@@ -61,10 +61,10 @@ with db.tx() as c:
     c.execute("INSERT INTO items(library_id, path, media_type, kind, title, sort_title, year, duration, added_at, probed) "
               "VALUES(?,?, 'video','movie',?,?,?,8,?,0)", (lib1, "/x/Local.mp4", "Local Film", "Local Film", 2000, now))
     c.execute("INSERT INTO peers(server_id, name, url, pubkey, direction, status, created_at) VALUES(?,?,?,?,?,?,?)",
-              ("peer-sunset", "Sunset", "http://192.0.2.10:8099", "testkey", "incoming", "active", now))
-    peer_id = c.execute("SELECT id FROM peers WHERE server_id='peer-sunset'").fetchone()[0]
+              ("peer-coastal", "Coastal", "http://192.0.2.10:8099", "testkey", "incoming", "active", now))
+    peer_id = c.execute("SELECT id FROM peers WHERE server_id='peer-coastal'").fetchone()[0]
     c.execute("INSERT INTO remote_libraries(peer_id, remote_library_id, name, kind, item_count, last_sync) "
-              "VALUES(?,?,?,?,?,?)", (peer_id, 1, "Sunset Movies", "movies", 2, now))
+              "VALUES(?,?,?,?,?,?)", (peer_id, 1, "Coastal Movies", "movies", 2, now))
     rl_id = c.execute("SELECT id FROM remote_libraries").fetchone()[0]
     c.execute("INSERT INTO remote_items(remote_library_id, remote_item_id, kind, title, year, sort_title, duration, added_at) "
               "VALUES(?,?, 'movie',?,?,?,?,?)", (rl_id, 11, "Shared One", 2019, "Shared One", 120, now))

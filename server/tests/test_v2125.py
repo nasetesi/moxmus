@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 TMP = tempfile.mkdtemp(prefix="ms-v2125-")
 os.environ["MS_DATA_DIR"] = TMP + "/data"
 from app.version import __version__  # noqa: E402
+import _private  # private-name list lives outside the repo (tests/_private.py)
 
 fails = []
 
@@ -123,7 +124,8 @@ check("route._poll = setInterval" in js[js.find("if (libSyncing(lib))"):js.find(
 section("public docs stay on example addresses")
 # new comments and UI strings in this change must not mention private names
 new_bits = js[idx:idx + 2500] + fed[fed.find("already = False"):fed.find("already = False") + 2500]
-check("tukuia.com" not in new_bits and "192.168." not in new_bits, "new code does not include private IPs or tukuia.com")
+check(not any(n.lower() in new_bits.lower() for n in _private.names()) and "192.168." not in new_bits,
+      "new code does not include private host names or private LAN IPs")
 check("example.com" in js[js.find("share-in-link"):js.find("share-in-link") + 400],
       "the paste-link placeholder still uses example.com")
 
