@@ -18,7 +18,7 @@ from urllib.parse import parse_qs
 
 from . import auth, db, netutil, useractivity
 
-RE_LIB = re.compile(r"^/api/libraries/(\d+)(?:/|$)")
+RE_LIB = re.compile(r"^/api/libraries/(-?\d+)(?:/|$)")  # 2.12.7: also shared libraries (/api/libraries/-N/...)
 # 2.7.7: shared titles use a negative id (/api/items/-N/...). The old (\d+) pattern missed them,
 # so a play on a shared title never reached Activity on the viewing server.
 RE_ITEM = re.compile(r"^/api/items/(-?\d+)(?:/|$)")
@@ -105,6 +105,23 @@ def _header_token(headers):
     return None
 
 
+
+def allowed_with_remotes(u, allowed):
+    """2.12.7: a restricted user's allow-list is local library ids. Shared libraries use
+    negative ids and are granted via Sharing (visible_to), not user_libraries. Add those
+    ids so scrub() and /api/libraries keep the titles the user is actually allowed to see.
+    """
+    if allowed is None:
+        return None
+    extra = []
+    try:
+        from . import fed
+        extra = [int(rl["id"]) for rl in fed.list_remote_libraries(user=u)]
+    except Exception:
+        extra = []
+    return frozenset(int(x) for x in allowed) | frozenset(extra)
+
+
 class Guard:
     def __init__(self, app):
         self.app = app
@@ -131,7 +148,7 @@ class Guard:
             return await self.app(scope, receive, send)
         qs = parse_qs((scope.get("query_string") or b"").decode("latin-1"))
         method = scope.get("method", "GET")
-        allowed = u.get("libs")
+        allowed = allowed_with_remotes(u, u.get("libs"))
 
         # ---- direct access checks for restricted users
         item = None

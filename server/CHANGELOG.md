@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.12.7 -- 2026-12-07
+**Shared libraries show their titles for viewers who do not have "All libraries".** Changes in `app/guard.py`; version 2.12.7. No database change. Tests in `tests/test_v2127.py`. The exact version pin in `tests/test_v2126.py` now accepts 2.12.7 or later.
+
+The request guard's allow-list was only the positive ids in `user_libraries`. Shared libraries use a negative id and are granted in Settings > Sharing (`visible_to`), so a restricted user could see "2044 items" with an empty grid, and a Home row with no posters. The library list hid the shared library entirely. 2.7.7 already skipped the 404 for a shared *title* path; scrubbing the JSON and `/api/libraries` were never updated.
+
+- `allowed_with_remotes` adds the shared library ids `fed.list_remote_libraries` already allows for that user.
+- `/api/libraries/{id}/...` also matches a negative id, so a user who may not see that share gets 404 rather than an empty 2044-item grid.
+- A user who is not in `visible_to` still does not see the library.
+
+ACME DNS-01 and the invite-link HTTPS-behind-proxy case move to **2.12.8**.
+
 ## 2.12.6 -- 2026-12-07
 **CPU and GPU temperatures on the Server status card.** Changes in `app/temps.py`, `app/sysstat.py`,
 `app/static/app.js`, `app/static/style.css`, `app/version.py`; version 2.12.6. No database change.

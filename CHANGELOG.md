@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.7 -- 2026-12-07
+A viewer who does not have "All libraries" can still see a shared library they were granted. The request guard used to keep only local library ids, so shared titles (negative ids) were stripped out of the grid and Home: the header could say "2044 items" over an empty "No videos found" page. Access for shared libraries is still decided in Sharing. ACME DNS-01 moves to 2.12.8. Details in `server/CHANGELOG.md`.
+
 ## Server 2.12.6 -- 2026-12-07
 The Server status card now shows CPU and GPU temperature when the machine reports them, for example
 "CPU 54 °C" and "GPU 61 °C". Readings come from the system's own sensors (no extra packages, no root).
