@@ -1680,7 +1680,11 @@ function resBadge(i) {
   return `<span class="rbadge${r === "4K" ? " k4" : ""}" title="${esc(t)}">${r}${more ? `<small> +${more}</small>` : ""}</span>`;
 }
 // 1.7: "1,965 movies" for movie libraries (several files of one film count once), else "N items"
-function libCountText(l) { return l.film_count != null ? nf(l.film_count) + " movie" + (l.film_count === 1 ? "" : "s") : nf(l.item_count || 0) + " items"; }
+function libSyncing(l) { return !!(l && l.is_remote && !l.last_sync); }
+function libCountText(l) {
+  if (libSyncing(l)) return l.item_count ? nf(l.item_count) + " so far, syncing" : "Syncing…";
+  return l.film_count != null ? nf(l.film_count) + " movie" + (l.film_count === 1 ? "" : "s") : nf(l.item_count || 0) + " items";
+}
 function libCountTitle(l) { return l.film_count != null && l.item_count > l.film_count ? ` title="${nf(l.item_count)} files -- ${nf(l.item_count - l.film_count)} are other versions (e.g. 1080p next to 4K)"` : ""; }
 function cardShow(libId, s) {
   return `<div class="card" tabindex="0" data-href="#/show/${libId}/${enc(s.show)}"><div class="art"${s.poster ? ` data-bg="${thumbUrl(s.poster)}"` : ""}>
@@ -2424,6 +2428,23 @@ async function viewLibrary(id, sub, collId) {
   } };
   bindLibTools(id, sub, sort, d, lib);
   if (isMov && !collId) bindCatBar(id);
+  if (libSyncing(lib)) {
+    route._poll = setInterval(async () => {
+      if (tok !== route._token || !$("#lib-body")) { clearInterval(route._poll); return; }
+      try {
+        const d2 = await api(url);
+        if (tok !== route._token || !$("#lib-body")) return;
+        d2.cat_pending = d2.library.meta_counts && d2.library.meta_counts.pending;
+        d2.cat_note = isMov && !collId && catActive(cat) ? cat.genres : null;
+        const body = libBody(id, d2.library, d2, true, bodySort, filt);
+        if (lastBody !== body) { lastBody = body; const top = $("#view").scrollTop; $("#lib-body").innerHTML = body; $("#view").scrollTop = top; if (d2.view === "items" && d2.library.kind === "music") bindTrackList(d2.items); markSel(); }
+        if ($("#lib-count")) $("#lib-count").textContent = libCountText(d2.library);
+        if (ML && ML.id === id) { ML.d = d2; ML.lib = d2.library; }
+        if ($("#ml-count")) $("#ml-count").textContent = mlCount(d2);
+        if (d2.library && d2.library.last_sync) clearInterval(route._poll);
+      } catch (e) { /* keep trying until the page changes */ }
+    }, 4000);
+  }
   if ($("#libselect")) $("#libselect").onclick = () => { SEL.on = !SEL.on; SEL.lib = id; SEL.ids.clear(); $("#libselect").classList.toggle("on", SEL.on); $("#libselect").textContent = SEL.on ? "Selecting" : "Select"; markSel(); selBar(); };
   if (SEL.on && SEL.lib === id) { markSel(); selBar(); } else if (SEL.on) { SEL.on = false; SEL.ids.clear(); selBar(); }
   mlBind({ id, key: "filter", menu: mlMore });
@@ -2433,15 +2454,15 @@ function libBody(id, lib, d, scanning, sort, filt) {
   if (d.cat_note) html += `<div class="help cat-note" style="margin:-4px 0 12px">${nf(d.total || 0)} movie${d.total === 1 ? "" : "s"}${d.cat_note.length > 1 ? " with all of: " + esc(d.cat_note.join(", ")) : ""}.</div>`;
   if (filt) html += `<div class="help" style="margin:-4px 0 12px">${filt === "review" ? "Matches the automatic matcher was not sure about (low confidence, a year far from the file name's, or only a same-title suggestion). Open one and use <b>Fix match</b> or <b>Accept</b>." : filt === "nomatch" ? "No TMDB match was found for these. Open one and use <b>Fix match</b>." : "Movies with an edition in the file name (Director's Cut, Extended...)."} ${nf((d.items || []).length)} shown.</div>`;
   if (d.view === "shows") {
-    html += d.shows.length ? `<div class="grid">${d.shows.map(s => cardShow(id, s)).join("")}</div>` : `<div class="empty">No shows found${scanning ? " yet" : ""}.</div>`;
+    html += d.shows.length ? `<div class="grid">${d.shows.map(s => cardShow(id, s)).join("")}</div>` : `<div class="empty">${libSyncing(lib) ? "Syncing titles from the other server…" : "No shows found" + (scanning ? " yet" : "") + "."}</div>`;
     if (d.items.length) html += `<h3>Other videos</h3><div class="grid wide">${d.items.map(i => cardItem(i, { landscape: true })).join("")}</div>`;
   } else if (d.view === "albums") {
-    html += d.albums.length ? `<div class="grid">${d.albums.map(a => cardAlbum(id, a)).join("")}</div>` : `<div class="empty">No music found${scanning ? " yet" : ""}.</div>`;
+    html += d.albums.length ? `<div class="grid">${d.albums.map(a => cardAlbum(id, a)).join("")}</div>` : `<div class="empty">${libSyncing(lib) ? "Syncing titles from the other server…" : "No music found" + (scanning ? " yet" : "") + "."}</div>`;
   } else if (lib.kind === "music") {
     html += trackList(d.items, true);
   } else {
     const grid = (xs) => `<div class="grid ${lib.kind === "other" ? "wide" : ""}">${xs.map(i => cardItem(i, { landscape: lib.kind === "other" })).join("")}</div>`;
-    if (!d.items.length) html += `<div class="empty">No videos found${scanning ? " yet" : ""}.</div>`;
+    if (!d.items.length) html += `<div class="empty">${libSyncing(lib) ? "Syncing titles from the other server…" : "No videos found" + (scanning ? " yet" : "") + "."}</div>`;
     else if (sort === "poster" && lib.kind === "movies") {
       // 1.2.1: titles with real artwork first; the rest move up live as TMDB finds their posters
       const withArt = d.items.filter(i => i.has_art), rest = d.items.filter(i => !i.has_art);
@@ -4031,10 +4052,17 @@ async function viewAddShare(v) {
   const go = $("#as-go");
   if (go) go.onclick = async () => {
     go.disabled = true;
+    const oldLabel = go.textContent;
+    go.textContent = "Adding…";
+    $("#as-err").textContent = "";
     try {
-      await api("/api/sharing/accept", { method: "POST", body: { url: r.url || from, code, expect_fp: fp, source: "link", confirm: true, my_url: location.origin, expose_names: $("#as-names").checked } });
-      toast("Added. The libraries are in your menu"); await refreshLibs(); location.hash = "#/settings/sharing";
-    } catch (e) { $("#as-err").textContent = e.message; go.disabled = false; }
+      const acc = await api("/api/sharing/accept", { method: "POST", body: { url: r.url || from, code, expect_fp: fp, source: "link", confirm: true, my_url: location.origin, expose_names: $("#as-names").checked } });
+      const name = (acc && acc.name) || h.name || "the shared server";
+      toast(((acc && acc.already) || r.known)
+        ? (name + " was already added, syncing titles...")
+        : ("Added " + name + ", syncing titles..."));
+      await refreshLibs(); location.hash = "#/settings/sharing";
+    } catch (e) { $("#as-err").textContent = e.message; go.disabled = false; go.textContent = oldLabel; }
   };
 }
 
@@ -4065,7 +4093,7 @@ async function viewSharing() {
     ${stopped ? `<div class="inv-warn"><b>${esc(r.peer_name)} stopped sharing this.</b> It can't be played any more. <button class="btn small" data-rdismiss="${r.peer_id}">Dismiss</button></div>` : ""}
     ${ident ? `<div class="inv-warn"><b>${esc(r.peer_name)} answered with a different identity.</b> Nothing was updated. If you expected this (they reinstalled), dismiss it and ask them for a new code. <button class="btn small" data-rdismiss="${r.peer_id}">Dismiss</button></div>` : ""}
     ${r.state === "unreachable" ? `<div class="help">Can't reach ${esc(r.peer_name)} right now. It will retry.</div>` : ""}
-    <p class="muted" style="margin:0 0 8px">${r.item_count || 0} titles · ${r.online ? "online" : stopped ? "stopped" : "offline"}${r.shared_by ? " · shared by " + esc(r.shared_by) : ""}${r.last_sync ? " · synced " + agoShort(Math.max(0, (Date.now()/1000) - r.last_sync)) : ""}</p>
+    <p class="muted" style="margin:0 0 8px">${r.last_sync ? (r.item_count || 0) + " titles" : (r.item_count ? (r.item_count + " titles so far · syncing") : "syncing titles")} · ${r.online ? "online" : stopped ? "stopped" : "offline"}${r.shared_by ? " · shared by " + esc(r.shared_by) : ""}${r.last_sync ? " · synced " + agoShort(Math.max(0, (Date.now()/1000) - r.last_sync)) : ""}</p>
     <label class="chk" style="margin:0 0 8px"><input type="checkbox" data-names="${r.peer_id}" ${pp.expose_names === false ? "" : "checked"}> Show my users' names to ${esc(r.peer_name || "them")}</label>
     <div class="row-head"><button class="btn" data-rsync="${r.id}">Sync now</button>
       <button class="btn danger" data-rremove="${r.id}">Remove</button></div>
@@ -4199,10 +4227,17 @@ function bindSharing() {
          <input id="share-in-code" placeholder="7K3Q-M9PX-2TQA" style="width:35%"></p>
       <button class="btn" id="share-preview">Continue</button>
       <button class="btn ghost" id="share-cancel2">Cancel</button>
+      <div class="err" id="share-add-err"></div>
       <div id="share-prev"></div>
     </div>`;
     $("#share-cancel2").onclick = () => { box.innerHTML = ""; };
     $("#share-preview").onclick = async () => {
+      const prevBtn = $("#share-preview");
+      const errBox = $("#share-add-err") || (() => { const d = document.createElement("div"); d.className = "err"; d.id = "share-add-err"; $("#share-prev").before(d); return d; })();
+      errBox.textContent = "";
+      prevBtn.disabled = true;
+      const prevLabel = prevBtn.textContent;
+      prevBtn.textContent = "Checking…";
       try {
         const r = await api("/api/sharing/accept", { method: "POST", body: {
           link: $("#share-in-link").value, url: $("#share-in-url").value, code: $("#share-in-code").value
@@ -4211,18 +4246,33 @@ function bindSharing() {
         const offered = (h.offered || []).map(l => `${esc(l.name)} (${l.item_count || 0})`).join(", ");
         $("#share-prev").innerHTML = `<p><b>${esc(h.shared_by ? h.shared_by + " at " : "")}${esc(h.name || "Other server")}</b> wants to share: ${offered || "no libraries"}.</p>
           <p class="muted">Fingerprint ${esc(h.fingerprint || "")}</p>
+          ${r.known ? `<p class="help">This server is already connected; accepting updates its libraries.</p>` : ""}
           <button class="btn" id="share-confirm">Accept</button>`;
         $("#share-confirm").onclick = async () => {
+          const go = $("#share-confirm");
+          go.disabled = true;
+          const oldLabel = go.textContent;
+          go.textContent = "Adding…";
+          errBox.textContent = "";
           try {
-            await api("/api/sharing/accept", { method: "POST", body: {
+            const acc = await api("/api/sharing/accept", { method: "POST", body: {
               link: $("#share-in-link").value, url: r.url || $("#share-in-url").value, code: r.code || $("#share-in-code").value,
               confirm: true, my_url: location.origin
             }});
-            toast("Libraries added");
+            const name = (acc && acc.name) || h.name || "the shared server";
+            toast(((acc && acc.already) || r.known)
+              ? (name + " was already added, syncing titles...")
+              : ("Added " + name + ", syncing titles..."));
+            await refreshLibs();
             redraw();
-          } catch (err) { toast(err.message || "Could not accept", true); }
+          } catch (err) {
+            errBox.textContent = err.message || "Could not accept";
+            go.disabled = false;
+            go.textContent = oldLabel;
+          }
         };
-      } catch (err) { toast(err.message || "Could not reach the other server", true); }
+      } catch (err) { errBox.textContent = err.message || "Could not reach the other server"; }
+      finally { prevBtn.disabled = false; prevBtn.textContent = prevLabel; }
     };
   };
   $$("[data-stop]").forEach(b => b.onclick = async () => {

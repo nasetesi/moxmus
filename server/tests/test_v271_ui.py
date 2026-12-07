@@ -557,11 +557,11 @@ with sync_playwright() as pw:
     check("Harbor" in page.inner_text("#share-prev") and "Harbor Films" in page.inner_text("#share-prev"), "Continue shows who is sharing what (%s)" % page.inner_text("#share-prev").replace("\n", " ")[:80])
     page.click("#share-confirm")
     try:
-        page.wait_for_function("document.body.innerText.includes('Libraries added')", timeout=10000)
+        page.wait_for_function("document.body.innerText.includes('syncing titles')", timeout=10000)
         added = True
     except Exception:
         added = False
-    check(added, "Accept adds the library (no 'Paste the share link' error)")
+    check(added, "Accept adds the library and shows a confirmation (no 'Paste the share link' error)")
     check(db.row("SELECT COUNT(*) n FROM peers WHERE status='active' AND name='Harbor'")["n"] >= 1, "this server now has the other server as a partner")
     toasts = page.inner_text("body")
     check("Paste the share link" not in toasts, "no error toast")

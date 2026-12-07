@@ -1,5 +1,8 @@
 # Changelog
 
+## Server 2.12.5 -- 2026-12-07
+Accepting a shared server now confirms it in the web UI, and titles appear as the catalog is pulled. Clicking Accept no longer waits for the whole catalog (and its posters) to sync, which on a large share could sit for minutes with no feedback, lock the database, and show the offered item count over an empty "No videos found" grid. The dialog shows a busy state, names the server that was added, and keeps the error on screen if it fails. Catalog pages are committed 200 at a time; posters are fetched after the titles are visible. ACME DNS-01 moves to 2.12.6. Details in `server/CHANGELOG.md`.
+
 ## Server 2.12.4 -- 2026-12-05
 The video card does the transcoding work, and a full server says so. A slow 4K start on a busy GPU no longer counts as a GPU failure: it gets 45 s instead of 20 s, a one-off slow start is not remembered, and a stream never moves onto a CPU that is already busy. A quality step-down starts on the GPU again. 4K GPU starts take turns. AMD cards with 4 GB of video memory or less use a smaller surface pool (24 instead of 64). "Max simultaneous transcodes" now counts GPU work (a 4K movie counts as 1, a 1080p movie as 1/2, Direct Play and remux don't count). Its default comes from the detected card (2 on an AMD iGPU with a small carve-out, 4 otherwise). When the limit is full, a new viewer sees "Server busy, try again shortly" (HTTP 503); nobody already watching is stopped. Server status shows the limit use and whether the server is GPU- or CPU-bound. ACME DNS-01 moves to 2.12.5. Details in `server/CHANGELOG.md`.
 

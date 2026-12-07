@@ -715,9 +715,11 @@ def accept_share(admin, body: dict):
     now = int(time.time())
     name = (data.get("name") or "Shared server")[:80]
     shared_by = (data.get("shared_by") or info.get("shared_by") or "")[:80] or None
+    already = False
     with db.tx() as c:
         existing = c.execute("SELECT * FROM peers WHERE server_id=?", (sid,)).fetchone()
         if existing:
+            already = True
             pid = existing["id"]
             direction = "both" if existing["direction"] in ("outgoing", "both") else "incoming"
             c.execute("UPDATE peers SET name=?, url=?, pubkey=?, direction=?, status='active', last_seen=?, last_error=NULL, "
@@ -743,14 +745,23 @@ def accept_share(admin, body: dict):
                 rlid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
     useractivity.record("share_accept", user=admin, detail={"event": "added", "peer": name, "fingerprint": _fp(sid),
                                                                            "libraries": [l.get("name") for l in data.get("libraries") or []]})
-    try:
-        log.info("accept: syncing catalog for peer %s", pid)
-        sync_peer(pid)
-        log.info("accept: sync done")
-    except Exception:
-        log.exception("catalog sync after pair")
+    # 2.12.5: pair is done; do not keep the Accept request open for the first catalog sync.
+    # That sync can take a long time (or stall) over the public address, and it holds a database
+    # write while it fetches titles, so the browser used to sit on Accept with no feedback.
+    def _sync():
+        try:
+            log.info("accept: syncing catalog for peer %s", pid)
+            sync_peer(pid)
+            log.info("accept: sync done")
+        except Exception:
+            log.exception("catalog sync after pair")
+    t = threading.Thread(target=_sync, daemon=True, name="fed-sync-accept-%s" % pid)
+    t.start()
+    t.join(3)
+    if t.is_alive():
+        log.info("accept: catalog sync continues in the background for peer %s", pid)
     return {"ok": True, "peer_id": pid, "name": name, "shared_by": shared_by, "fingerprint": data.get("fingerprint"),
-            "older_server": older, "libraries": list_remote_libraries(pid)}
+            "older_server": older, "already": already, "libraries": list_remote_libraries(pid)}
 
 
 # ---- catalog (A side + B sync) ----------------------------------------------
@@ -1016,6 +1027,10 @@ def sync_peer(peer_id: int):
     libs = data if isinstance(data, list) else (data.get("libraries") or [])
     now = int(time.time())
     seen = set()
+    work = []
+    gone = []
+    # 2.12.5: keep this transaction short (library rows only). Item pages and posters
+    # used to be fetched inside it, which locked the database for minutes on a large share.
     with db.tx() as c:
         c.execute("UPDATE peers SET last_seen=?, last_error=NULL, remote_state='ok' WHERE id=?", (now, peer_id))
         push._recovered(peer_id)
@@ -1027,28 +1042,32 @@ def sync_peer(peer_id: int):
             if row and row[2] == DECLINED:
                 continue            # the admin removed this one on purpose; do not bring it back
             if row:
-                c.execute("UPDATE remote_libraries SET name=?, kind=?, item_count=?, hidden_at=NULL WHERE id=?",
-                          (lib.get("name"), lib.get("kind"), lib.get("item_count") or 0, row[0]))
+                c.execute("UPDATE remote_libraries SET name=?, kind=?, hidden_at=NULL WHERE id=?",
+                          (lib.get("name"), lib.get("kind"), row[0]))
                 rlid = row[0]
                 since = row[1] or 0
             else:
+                # item_count stays 0 until the first page commits, so the UI does not show
+                # "2044 items" over an empty grid
                 c.execute("INSERT INTO remote_libraries(peer_id, remote_library_id, name, kind, item_count) "
                           "VALUES(?,?,?,?,?)",
-                          (peer_id, rid, lib.get("name"), lib.get("kind"), lib.get("item_count") or 0))
+                          (peer_id, rid, lib.get("name"), lib.get("kind"), 0))
                 rlid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
                 since = 0
-            _sync_items(c, peer, rlid, rid, since)
-            c.execute("UPDATE remote_libraries SET last_sync=?, item_count=("
-                      "SELECT COUNT(*) FROM remote_items WHERE remote_library_id=?) WHERE id=?",
-                      (now, rlid, rlid))
+            work.append((rlid, rid, since))
         # libraries no longer offered: gone from this server at once (2.7.1; before, they lingered greyed out)
-        gone = []
         for old in c.execute("SELECT id, remote_library_id, name FROM remote_libraries WHERE peer_id=?",
                              (peer_id,)).fetchall():
             if old[1] not in seen:
                 gone.append(old[2])
                 c.execute("DELETE FROM remote_items WHERE remote_library_id=?", (old[0],))
                 c.execute("DELETE FROM remote_libraries WHERE id=?", (old[0],))
+    for rlid, rid, since in work:
+        _sync_items(peer, rlid, rid, since)
+        with db.tx() as c:
+            c.execute("UPDATE remote_libraries SET last_sync=?, item_count=("
+                      "SELECT COUNT(*) FROM remote_items WHERE remote_library_id=?) WHERE id=?",
+                      (now, rlid, rlid))
     if gone:
         useractivity.record("share_revoked", actor=peer.get("name"),
                             detail={"peer": peer.get("name"), "libraries": [g for g in gone if g][:10]})
@@ -1059,42 +1078,61 @@ def sync_peer(peer_id: int):
                 _settle_peer(c, peer_id)
 
 
-def _sync_items(c, peer, rlid, remote_lib_id, since):
+def _item_values(rlid, it):
+    return (rlid, int(it["id"]), it.get("kind") or "movie", it.get("title"), it.get("year"), it.get("tmdb_id"),
+            it.get("sort_title") or it.get("title"), it.get("duration"), it.get("poster"), it.get("backdrop"),
+            it.get("overview"), it.get("runtime"), it.get("certification"), it.get("rating"),
+            it.get("genres") if isinstance(it.get("genres"), str) else json.dumps(it.get("genres") or []),
+            it.get("added_at"), it.get("added_at"),
+            it.get("show"), it.get("season"), it.get("episode"), it.get("episode_title"),
+            it.get("thumb"), it.get("show_poster"), it.get("season_poster"), it.get("show_title"),
+            it.get("show_backdrop"))
+
+
+def _sync_items(peer, rlid, remote_lib_id, since):
+    """Pull one remote library a page at a time and commit each page so titles appear
+    before the whole catalog (and its posters) have been fetched. 2.12.5."""
     offset = 0
+    pending_art = []
     while True:
         _st, data, _h = call(peer["url"], "GET", "/api/fed/libraries/%d/items" % remote_lib_id,
                              query="since=%d&offset=%d&limit=200" % (int(since or 0), offset), timeout=30)
         items = (data or {}).get("items") or []
-        for it in items:
-            c.execute(
-                "INSERT INTO remote_items(remote_library_id, remote_item_id, kind, title, year, tmdb_id, sort_title, "
-                "duration, poster, backdrop, overview, runtime, certification, rating, genres, added_at, updated_at, "
-                "show, season, episode, episode_title, thumb, show_poster, season_poster, show_title, show_backdrop) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(remote_library_id, remote_item_id) DO UPDATE SET "
-                "kind=excluded.kind, title=excluded.title, year=excluded.year, tmdb_id=excluded.tmdb_id, "
-                "sort_title=excluded.sort_title, duration=excluded.duration, poster=excluded.poster, "
-                "backdrop=excluded.backdrop, overview=excluded.overview, runtime=excluded.runtime, "
-                "certification=excluded.certification, rating=excluded.rating, genres=excluded.genres, "
-                "added_at=excluded.added_at, updated_at=excluded.updated_at, "
-                "show=excluded.show, season=excluded.season, episode=excluded.episode, "
-                "episode_title=excluded.episode_title, thumb=excluded.thumb, show_poster=excluded.show_poster, "
-                "season_poster=excluded.season_poster, show_title=excluded.show_title, "
-                "show_backdrop=excluded.show_backdrop",
-                (rlid, int(it["id"]), it.get("kind") or "movie", it.get("title"), it.get("year"), it.get("tmdb_id"),
-                 it.get("sort_title") or it.get("title"), it.get("duration"), it.get("poster"), it.get("backdrop"),
-                 it.get("overview"), it.get("runtime"), it.get("certification"), it.get("rating"),
-                 it.get("genres") if isinstance(it.get("genres"), str) else json.dumps(it.get("genres") or []),
-                 it.get("added_at"), it.get("added_at"),
-                 it.get("show"), it.get("season"), it.get("episode"), it.get("episode_title"),
-                 it.get("thumb"), it.get("show_poster"), it.get("season_poster"), it.get("show_title"),
-                 it.get("show_backdrop")))
-            for key in ("poster", "backdrop", "thumb", "show_poster", "season_poster", "show_backdrop"):
-                _cache_art(peer, it.get(key))
+        if items:
+            with db.tx() as c:
+                for it in items:
+                    c.execute(
+                        "INSERT INTO remote_items(remote_library_id, remote_item_id, kind, title, year, tmdb_id, sort_title, "
+                        "duration, poster, backdrop, overview, runtime, certification, rating, genres, added_at, updated_at, "
+                        "show, season, episode, episode_title, thumb, show_poster, season_poster, show_title, show_backdrop) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                        "ON CONFLICT(remote_library_id, remote_item_id) DO UPDATE SET "
+                        "kind=excluded.kind, title=excluded.title, year=excluded.year, tmdb_id=excluded.tmdb_id, "
+                        "sort_title=excluded.sort_title, duration=excluded.duration, poster=excluded.poster, "
+                        "backdrop=excluded.backdrop, overview=excluded.overview, runtime=excluded.runtime, "
+                        "certification=excluded.certification, rating=excluded.rating, genres=excluded.genres, "
+                        "added_at=excluded.added_at, updated_at=excluded.updated_at, "
+                        "show=excluded.show, season=excluded.season, episode=excluded.episode, "
+                        "episode_title=excluded.episode_title, thumb=excluded.thumb, show_poster=excluded.show_poster, "
+                        "season_poster=excluded.season_poster, show_title=excluded.show_title, "
+                        "show_backdrop=excluded.show_backdrop",
+                        _item_values(rlid, it))
+                    for key in ("poster", "backdrop", "thumb", "show_poster", "season_poster", "show_backdrop"):
+                        if it.get(key):
+                            pending_art.append(it.get(key))
+                c.execute("UPDATE remote_libraries SET item_count=("
+                          "SELECT COUNT(*) FROM remote_items WHERE remote_library_id=?) WHERE id=?",
+                          (rlid, rlid))
         total = int((data or {}).get("total") or 0)
         offset += len(items)
         if not items or offset >= total:
             break
+    # posters after the titles are visible; never hold a write lock during the fetches
+    seen = set()
+    for name in pending_art:
+        if name and name not in seen:
+            seen.add(name)
+            _cache_art(peer, name)
 
 
 def fed_thumb(peer, name: str):

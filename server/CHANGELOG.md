@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.12.5 -- 2026-12-07
+**Accept a shared server with clear feedback, and show titles as they arrive.** Changes in `app/fed.py`,
+`app/static/app.js`, `app/version.py`; version 2.12.5. No database change. Tests in `tests/test_v2125.py`;
+`tests/test_v271_ui.py` expects the new confirmation.
+Background: adding a share link on another server, then clicking Accept, looked like nothing happened. The
+browser waited for `POST /api/sharing/accept` until the first catalog sync finished. That sync held one
+SQLite write for every title page and every poster fetch, so a 2000-title library could take many minutes,
+lock the database (`database is locked` in trickplay), and leave the library header showing the offered
+item count over an empty "No videos found" grid.
+
+- **Accept returns after pairing.** The confirm request creates the peer, then starts the catalog sync in a
+  background thread and waits at most 3 seconds so a small local share still finishes in-request. A slower
+  sync continues in the background; the existing fed-sync loop also refreshes later.
+- **The Add a shared server dialog (Settings > Sharing) tells you what happened.** Accept shows "Adding…" and
+  is disabled while the request runs; Continue shows "Checking…". On success the dialog closes, the shared
+  list and the library rail refresh, and a toast says "Added <name>, syncing titles...". If the server
+  was already connected, the preview says so and the toast is "was already added, syncing titles...". On
+  failure the dialog stays open and the server's error (for example the HTTPS requirement) is shown inline.
+  The link-based "Add to my server" path uses the same wording and busy state.
+- **Catalog pages commit as they arrive.** `_sync_items` no longer runs inside the outer write. Each page of
+  200 titles is committed in its own transaction and `item_count` is the number of rows actually stored. A
+  new remote library starts at 0, so the UI does not show the pair-time count over an empty grid. Poster
+  fetches (`_cache_art`) run after the titles are visible, never while a write is held.
+- **The empty grid says it is syncing.** When `last_sync` is still empty, the library page shows "Syncing
+  titles from the other server…" instead of "No videos found", the header says "Syncing…" (or "N so far,
+  syncing"), and the page polls every 4 seconds until the first sync finishes. The Sharing card says
+  "syncing titles" until then.
+- **ACME DNS-01 moves to 2.12.6.** The invite-link / `_base_url` HTTPS-behind-proxy case is also left for
+  a later build (setting the invite link remains the workaround).
+
 ## 2.12.4 -- 2026-12-05
 **The GPU does the work (MS-120).** Changes in `app/transcode.py`, `app/hwaccel.py`, `app/server.py`, `app/fed.py`,
 `app/sysstat.py`, `app/hdr.py`, `app/static/app.js`, `.env.example`; version 2.12.4. No database change.
