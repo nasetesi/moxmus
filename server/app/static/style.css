@@ -543,6 +543,7 @@ b.warn,.ss-spark.warn{color:var(--warn)} b.bad,.ss-spark.bad{color:var(--bad)}
 .ss-row{display:grid;grid-template-columns:1fr auto;column-gap:10px;align-items:center;padding:3px 0}
 .ss-row>span{color:var(--muted);min-width:0}
 .ss-row>b{font-weight:500;text-align:right}
+.ss-temps .warn{color:var(--warn)}.ss-temps .bad{color:var(--bad)}
 .ss-row .ss-bar{grid-column:1/-1;width:100%;margin:3px 0 2px}
 .ss-big{margin:2px 0 4px}.ss-big .ss-spark{width:100%;color:var(--acc-text)}
 .ss-cores{display:flex;align-items:flex-end;gap:2px;height:26px;margin:2px 0 6px}

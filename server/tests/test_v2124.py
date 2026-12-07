@@ -86,7 +86,7 @@ gpu(True)
 
 # ------------------------------------------------------------------ version
 section("version")
-check(__version__ == "2.12.4", "version is 2.12.4 (%s)" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= tuple(int(x) for x in "2.12.4".split(".")), "version is 2.12.4 or later (%s)" % __version__)
 
 # ------------------------------------------------------------------ ask 7: limit by cost, server busy
 section("ask 7: the limit counts GPU cost; at the limit the new viewer gets 'server busy'")

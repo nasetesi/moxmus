@@ -1,5 +1,12 @@
 # Changelog
 
+## Server 2.12.6 -- 2026-12-07
+The Server status card now shows CPU and GPU temperature when the machine reports them, for example
+"CPU 54 °C" and "GPU 61 °C". Readings come from the system's own sensors (no extra packages, no root).
+A reading turns amber at 80 °C and red at 90 °C; "n/a" is used when only one side is missing, and the
+row is hidden on a VM with no sensors. Some Intel Arc cards do not yet report a GPU temperature. ACME
+DNS-01 moves to 2.12.7. Details in `server/CHANGELOG.md`.
+
 ## Server 2.12.5 -- 2026-12-07
 Accepting a shared server now confirms it in the web UI, and titles appear as the catalog is pulled. Clicking Accept no longer waits for the whole catalog (and its posters) to sync, which on a large share could sit for minutes with no feedback, lock the database, and show the offered item count over an empty "No videos found" grid. The dialog shows a busy state, names the server that was added, and keeps the error on screen if it fails. Catalog pages are committed 200 at a time; posters are fetched after the titles are visible. ACME DNS-01 moves to 2.12.6. Details in `server/CHANGELOG.md`.
 

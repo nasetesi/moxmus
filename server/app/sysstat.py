@@ -1,5 +1,7 @@
 """1.4.2: server status for the top bar -- CPU, memory, swap, disks, uptime, streams. Reads /proc only.
 
+2.12.6: also CPU and GPU temperatures from sysfs hwmon (see temps.py).
+
 A small sampler thread runs only while someone is looking (stops 60 s after the last request), samples every
 3 s and keeps a short history for the sparkline. Every client gets the same cached snapshot.
 """
@@ -185,12 +187,17 @@ def _sample():
     bg["running"] = max(int(bg.get("running") or 0), 1 if bg["ffmpeg"] else 0)
     if bg["ffmpeg"] and not bg.get("kind"):
         bg["kind"] = "cache"
+    try:
+        from . import temps as _temps
+        tstat = _temps.read()
+    except Exception:
+        tstat = {"cpu_c": None, "gpu_c": None, "gpu_name": None}
     snap = {"at": time.time(), "cpu": cpu, "cores": cores, "ncpu": len(cores) or os.cpu_count() or 1,
             "load": la, "mem": {"total": total, "used": total - avail, "available": avail},
             "swap": {"total": m.get("SwapTotal", 0), "used": m.get("SwapTotal", 0) - m.get("SwapFree", 0)},
             "disks": [d for d in disks if d.get("total")], "uptime_s": int(up),
             "app_rss": _rss("self"), "ffmpeg": {"count": ff_n, "rss": ff_rss},
-            "streams": streams, "hw": hw, "background": bg}
+            "streams": streams, "hw": hw, "background": bg, "temps": tstat}
     _hist.append([round(snap["at"]), cpu or 0, round(100.0 * snap["mem"]["used"] / total, 1) if total else 0])
     return snap
 

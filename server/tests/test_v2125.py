@@ -33,7 +33,7 @@ def section(t):
 
 
 section("version")
-check(__version__ == "2.12.5", "version is 2.12.5 (%s)" % __version__)
+check(tuple(int(x) for x in __version__.split(".")) >= tuple(int(x) for x in "2.12.5".split(".")), "version is 2.12.5 or later (%s)" % __version__)
 
 js = (ROOT / "app" / "static" / "app.js").read_text()
 fed = (ROOT / "app" / "fed.py").read_text()

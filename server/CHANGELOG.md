@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.12.6 -- 2026-12-07
+**CPU and GPU temperatures on the Server status card.** Changes in `app/temps.py`, `app/sysstat.py`,
+`app/static/app.js`, `app/static/style.css`, `app/version.py`; version 2.12.6. No database change.
+Tests in `tests/test_temps.py` and `tests/test_v2126.py`. The exact version pins in `tests/test_v2124.py`
+and `tests/test_v2125.py` now accept 2.12.6 or later.
+Background: the status card already showed CPU, RAM and GPU *use*, but not how hot the chips were.
+
+- **`/api/system/status` includes `temps`.** `{cpu_c, gpu_c, gpu_name}`, each `null` when that reading is
+  not available. Values are whole degrees Celsius.
+- **The card shows "CPU 54 °C" and "GPU 61 °C".** The row sits under Swap. A reading turns amber at
+  80 °C and red at 90 °C. "n/a" is used when only one side is missing. The row is hidden when both are
+  null (typical on a VM with no sensors). The top-bar tooltip includes the same numbers when they exist.
+- **Readings come from sysfs hwmon, with no root and no new packages.** The CPU figure is the hottest
+  package: k10temp/zenpower Tctl or Tdie, coretemp "Package id N", then any remaining coretemp/zenpower
+  reading, then acpitz. The GPU figure is amdgpu junction (else edge), then i915 or xe `temp*_input`,
+  then nvidia-smi if it is on PATH (1.5 s timeout). Results are cached for 5 seconds. `MS_HWMON_DIR`
+  points the reader at a fake tree in tests; `MS_NVIDIA_SMI=off` disables the nvidia-smi fallback.
+- **An Intel Arc card may show GPU n/a.** On current i915, some Arc cards expose energy and power in
+  hwmon but no `temp*_input`. If a later kernel or the xe driver adds a temperature file, this build
+  will pick it up with no further change.
+- **ACME DNS-01 and the invite-link HTTPS-behind-proxy case move to 2.12.7.**
+
 ## 2.12.5 -- 2026-12-07
 **Accept a shared server with clear feedback, and show titles as they arrive.** Changes in `app/fed.py`,
 `app/static/app.js`, `app/version.py`; version 2.12.5. No database change. Tests in `tests/test_v2125.py`;

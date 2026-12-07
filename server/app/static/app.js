@@ -640,6 +640,23 @@ function fmtDisk(b, dp) {
 function fmtUptime(s) { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
 function cpuPct(d) { return d.cpu == null ? "n/a" : Math.round(d.cpu) + "%"; }
 function sysLevel(p, warn, bad) { return p >= bad ? "bad" : p >= warn ? "warn" : "ok"; }
+// 2.12.6: CPU / GPU package temperatures on the status card. Amber at 80 °C, red at 90 °C.
+function fmtTempC(c) { return c == null ? "n/a" : Math.round(c) + " °C"; }
+function tempLevel(c) { return c == null ? "" : sysLevel(c, 80, 90); }
+function tempsRow(d) {
+  const t = d.temps || {};
+  if (t.cpu_c == null && t.gpu_c == null) return "";
+  const one = (label, c) => {
+    const lvl = tempLevel(c);
+    return `<span${lvl ? ` class="${lvl}"` : ""}>${label} ${fmtTempC(c)}</span>`;
+  };
+  return `<div class="ss-row ss-temps">${one("CPU", t.cpu_c)}<b>${one("GPU", t.gpu_c)}</b></div>`;
+}
+function tempsTip(d) {
+  const t = d && d.temps;
+  if (!t || (t.cpu_c == null && t.gpu_c == null)) return "";
+  return ` -- CPU ${fmtTempC(t.cpu_c)}, GPU ${fmtTempC(t.gpu_c)}`;
+}
 function sysSpark(vals, w, h) {
   if (!vals.length) return "";
   const n = vals.length, step = n > 1 ? w / (n - 1) : w;
@@ -718,7 +735,7 @@ function renderSysstat() {
   $("#ss-pill").innerHTML = `${gpu ? `<span class="hw-badge ss-gpu" title="${hw.streams} stream${hw.streams > 1 ? "s" : ""} on the video card (${esc(hw.label || "")})">GPU</span>` : ""}
     <span class="ss-metric" title="CPU ${cpuPct(d)}"><span class="ss-pill-ico ${cl}">${SS_CPU_ICO}</span><b class="${cl}">${cpuPct(d)}</b></span>
     <span class="ss-metric" title="RAM ${ssMem(d)} (${ramPct})"><span class="ss-pill-ico ${ml}">${SS_RAM_ICO}</span><b class="${ml}">${ramPct}</b></span>`;
-  $("#ss-pill").title = `Server status -- CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB (${ramPct})${gpu ? ` -- ${hw.streams} on the GPU (${hw.label})` : ""}`;
+  $("#ss-pill").title = `Server status -- CPU ${cpuPct(d)}, RAM ${fmtGB(d.mem.used)} of ${fmtGB(d.mem.total)} GB (${ramPct})${gpu ? ` -- ${hw.streams} on the GPU (${hw.label})` : ""}${tempsTip(d)}`;
   if (SYS.open) renderSysPanel();
   renderPlayerStat();
 }
@@ -823,6 +840,7 @@ function renderSysPanel() {
     ${cores ? `<div class="ss-cores" title="Per core">${cores}</div>` : ""}
     ${row("Load average", d.load.map(x => x.toFixed(2)).join(" &nbsp;"))}
     ${row("Swap", d.swap.total ? `${fmtGB(d.swap.used)} / ${fmtGB(d.swap.total)} GB` : "none", d.swap.total ? sysBar(swPct, sysLevel(swPct, 50, 80)) : "")}
+    ${tempsRow(d)}
     <div class="ss-sub">Disks</div>${disks || `<div class="muted">-</div>`}
     <div class="ss-sub">Media server</div>
     ${row("Active streams", `${d.streams}${ff}`)}
