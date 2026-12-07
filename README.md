@@ -200,7 +200,7 @@ On servers with a supported video card, transcoding can run on the GPU.
 
 ## Quick install
 
-The current server is **2.11.4**. The Android player, the Roku channel and Settings have their own version numbers,
+The current server is **2.12.7**. The Android player, the Roku channel and Settings have their own version numbers,
 listed on each [GitHub release](../../releases) and on [moxmus.com](https://moxmus.com/).
 
 On the server, run these commands as they are. They download the package from
@@ -209,11 +209,11 @@ unpack it and run the installer.
 
 ```bash
 mkdir -p ~/Downloads && cd ~/Downloads
-curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz
-curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz.sha256
-sha256sum -c media-server-ver2.11.4.tar.gz.sha256
+curl -LO https://moxmus.com/releases/media-server-ver2.12.7.tar.gz
+curl -LO https://moxmus.com/releases/media-server-ver2.12.7.tar.gz.sha256
+sha256sum -c media-server-ver2.12.7.tar.gz.sha256
 sudo mkdir -p /opt
-sudo tar -xzf media-server-ver2.11.4.tar.gz -C /opt
+sudo tar -xzf media-server-ver2.12.7.tar.gz -C /opt
 cd /opt/media-server
 sudo bash install.sh
 ```
@@ -221,7 +221,7 @@ sudo bash install.sh
 The `sha256sum -c` step is optional but recommended. Downloaded the package in a browser instead? Browsers save to
 `~/Downloads`, so skip the two `curl` lines and start from the folder it is in, usually `cd ~/Downloads`; if you copied
 the file to the server another way, `cd` into that folder first. The file name must match exactly:
-`media-server-ver2.11.4.tar.gz`.
+`media-server-ver2.12.7.tar.gz`.
 
 The installer installs Python, ffmpeg and the share tools, creates a locked-down service user and the systemd service
 `media-server`, and prints the server URL and a one-time **setup code** (server 2.12.1 and later; also saved, readable by
@@ -236,15 +236,15 @@ The default port is `8099`, for example `http://192.0.2.10:8099`. You can pick a
 
 ## Update
 
-To update to server 2.11.4, run these on the server. The download and checksum steps are the same as for a new install.
+To update to server 2.12.7, run these on the server. The download and checksum steps are the same as for a new install.
 
 ```bash
 mkdir -p ~/Downloads && cd ~/Downloads
-curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz
-curl -LO https://moxmus.com/releases/media-server-ver2.11.4.tar.gz.sha256
-sha256sum -c media-server-ver2.11.4.tar.gz.sha256
+curl -LO https://moxmus.com/releases/media-server-ver2.12.7.tar.gz
+curl -LO https://moxmus.com/releases/media-server-ver2.12.7.tar.gz.sha256
+sha256sum -c media-server-ver2.12.7.tar.gz.sha256
 cd /opt/media-server
-sudo bash update.sh ~/Downloads/media-server-ver2.11.4.tar.gz
+sudo bash update.sh ~/Downloads/media-server-ver2.12.7.tar.gz
 ```
 
 `update.sh` checks the `.sha256` file if it's next to the tarball, then backs up the code, settings and the database to
