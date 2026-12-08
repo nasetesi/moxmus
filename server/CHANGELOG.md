@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.13.0 -- 2026-12-07
+**Skip Intro / Skip Credits markers now reach movies.** Changes in `app/preload.py`, `app/skipintro.py` and `app/server.py`; version 2.13.0. No database change. Tests in `tests/test_v2130.py`.
+
+Some movies showed no Skip button, because the background marker job had never reached a movie (none of the movies on one server had been checked, and only 52 of 1,018 episodes had markers). Three things kept it from them:
+- The idle loop ran trickplay first and returned after one title (about two minutes each), so with a trickplay backlog the marker job never got a turn.
+- Markers always started with TV seasons, and only looked at the 80 largest seasons, so movies were never picked.
+- A block of 40 titles waiting for a retry could hide every other movie.
+
+- Trickplay and markers now take turns. A marker turn is a time slice (up to 60 seconds, several titles); a turn with nothing to do hands over to the other job. Playback still comes first: nothing runs while someone is watching.
+- Titles that were played or started in the last 7 days, and titles somebody opened (item page or player) that have no markers yet, are done first, newest first. An episode is done together with its season, which gives better intros.
+- After that, movies and TV seasons take turns (no 80-season cap; retry rows still in their wait no longer block the list).
+- Movies: chapter titles give the intro and credits; otherwise black frames and silence at the end give the credits (key frames only, 2 threads, `nice 15`, so a 4K film is not decoded in full). Without chapters the intro stays empty (nothing is guessed). A processed title reports `ready` or `none`, never `pending`.
+- Opening an item with no markers asks for them (`GET /api/items/{id}` and `/markers`); the work happens later in the idle job, never during playback.
+
+ACME DNS-01 and the invite-link HTTPS-behind-proxy case are still planned.
+
+## 2.12.9 -- 2026-12-07
+**Auto-skip intros / Auto-skip credits now stay on.** Change in `app/auth.py`; version 2.12.9. No database change. Tests in `tests/test_v2129.py`.
+
+Since 2.3 the toggles (phone Account screen, web My account, Settings app) saved with `PUT /api/me/prefs`, and the value was written to the `users` table. But the signed-in user lookup (`auth._load`) never read the `auto_skip_intro` / `auto_skip_credits` columns, so `GET /api/me` always reported them as off. Reopening the Account screen showed the switches off again, and the players, which read the setting from `/api/me`, never skipped.
+
+- The sign-in lookup now includes both columns, so `/api/me` reports what was saved, right away and after a relaunch or on another device.
+- Fixes it for every client without an app update: Android phone and Android TV player (`PlayerActivity`), the web player and the Settings app all read `/api/me`.
+
+ACME DNS-01 and the invite-link HTTPS-behind-proxy case are still planned for 2.12.9 or later.
+
+## 2.12.8 -- 2026-12-07
+**Long IPv6 addresses stay inside the Now playing card (Settings > Activity).** Changes in `app/static/app.js` and `app/static/style.css`; version 2.12.8. No database change. Tests in `tests/test_v2128.py`.
+
+On Settings > Activity, a Now playing card for a viewer on IPv6 showed the full address, for example `iPhone / iPad · Safari · 2001:db8:… · 2 min`, and on a narrow card the address ran past the card's right edge.
+
+- A long IPv6 address is shown as its first 4 groups plus "…"; the full address is in the `title` tooltip. IPv4 and short or compressed IPv6 are unchanged.
+- The same shortening is used in the Activity list and in Signed-in devices (My account, and Users > Devices).
+- Now playing cards are at least 320px wide on desktop (`minmax(min(100%,320px),1fr)`) and never wider than the row, so a long address cannot push a card past the panel (on a 390px phone the old card was 13px wider than its grid). Cards have `min-width:0; overflow:hidden`, and the detail lines wrap long words (`overflow-wrap:anywhere`).
+- **Settings tabs:** each Settings tab has an icon to its left (inline stroke SVGs in the same style as the sidebar and phone tab bar). The bordered pills are gone: no border and no filled background. Unselected tabs are muted gray and lighten on hover; the selected tab's icon and text turn the theme purple (`--acc-text`) with a short purple underline. Keyboard focus shows a purple outline, `aria-selected` is unchanged, and on phones the row still scrolls sideways. Library and season tabs (also `.tabs`) keep their pills; the rules are scoped to `.set-tabs`. TV focus rings are unchanged.
+
+ACME DNS-01 and the invite-link HTTPS-behind-proxy case move to **2.12.9**.
+
 ## 2.12.7 -- 2026-12-07
 **Shared libraries show their titles for viewers who do not have "All libraries".** Changes in `app/guard.py`; version 2.12.7. No database change. Tests in `tests/test_v2127.py`. The exact version pin in `tests/test_v2126.py` now accepts 2.12.7 or later.
 

@@ -4,6 +4,18 @@
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// 2.12.8: a full IPv6 address (8 groups) is longer than a narrow card, so show the first 4 groups + "…"
+// and keep the full address in a title tooltip. IPv4 and short/compressed IPv6 are shown as they are.
+function shortIp(ip) {
+  const s = String(ip == null ? "" : ip);
+  if (!s.includes(":")) return s;
+  const bare = s.replace(/^\[|\]$/g, "").split("%")[0];
+  const groups = bare.split(":");
+  if (groups.length <= 5) return s;
+  return groups.slice(0, 4).join(":") + "\u2026";
+}
+const ipHtml = (ip) => { const s = String(ip == null ? "" : ip), sh = shortIp(s);
+  return `<span class="ip-addr"${sh !== s ? ` title="${esc(s)}"` : ""}>${esc(sh)}</span>`; };
 const enc = encodeURIComponent;
 let ME = null, LIBS = [];
 
@@ -3623,7 +3635,7 @@ const DEV_ICO = { phone: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7
 function deviceRows(list, admin) {
   if (!list.length) return `<div class="muted">Not signed in anywhere.</div>`;
   return `<div class="dev-list">${list.map(s => `<div class="dev-row${s.current ? " cur" : ""}"><span class="dev-ic">${/Android|iPhone|app/.test(s.device) ? DEV_ICO.phone : DEV_ICO.desk}</span>
-    <div class="dev-txt"><b>${esc(s.device)}</b>${s.current ? ` <span class="chip ok pill">this device</span>` : ""}<div class="help">${s.ip ? esc(s.ip) + " · " : ""}last active ${esc(ago(s.last_seen))} · signed in ${esc(fmtWhen(s.created_at))}</div></div>
+    <div class="dev-txt"><b>${esc(s.device)}</b>${s.current ? ` <span class="chip ok pill">this device</span>` : ""}<div class="help">${s.ip ? ipHtml(s.ip) + " · " : ""}last active ${esc(ago(s.last_seen))} · signed in ${esc(fmtWhen(s.created_at))}</div></div>
     ${s.current && !admin ? "" : `<button class="btn ghost small" data-endsess="${esc(s.id)}">Sign out</button>`}</div>`).join("")}</div>`;
 }
 
@@ -3829,7 +3841,7 @@ function actDetail(e) {
 function actRow(e) {
   const what = (UACT[e.kind] || [e.kind])[0];
   return `<div class="act-row g-${esc(e.group)}">${actIcon(e.kind)}<div class="act-main"><div><b>${esc(e.actor || "Server")}</b> <span class="act-what">${esc(what)}</span>${e.title ? ` <span class="act-title">${esc(e.title)}</span>` : ""}</div>
-    <div class="help">${esc(new Date(e.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}${e.device ? " · " + esc(e.device) : ""}${e.ip ? " · " + esc(e.ip) : ""}${actDetail(e) ? " · " + actDetail(e) : ""}</div></div></div>`;
+    <div class="help">${esc(new Date(e.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}${e.device ? " · " + esc(e.device) : ""}${e.ip ? " · " + ipHtml(e.ip) : ""}${actDetail(e) ? " · " + actDetail(e) : ""}</div></div></div>`;
 }
 function actDays(events) {
   let out = "", last = "";
@@ -3849,7 +3861,7 @@ function nowCard(n) {
   return `<div class="np-card"><div class="np-art"${(seriesPoster(it) || it.poster || it.thumb) ? ` style="background-image:url('${thumbUrl(seriesPoster(it) || it.poster || it.thumb)}')"` : ""}></div>
     <div class="np-txt"><div class="np-title">${esc(title || "?")}</div><div class="np-user"><span class="gm-av sm">${esc((n.username || "?").slice(0, 1).toUpperCase())}</span>${esc(n.username || "?")}</div>
     <div class="help">${mode}${n.profile && n.profile !== "remux" && n.profile !== "audio" ? " · " + esc(n.profile) : ""}${t && t.paused ? " · buffered ahead" : ""}</div>
-    <div class="help">${esc(n.device || "")}${n.ip ? " · " + esc(n.ip) : ""} · ${esc(fmtLen(Math.max(1, Date.now() / 1000 - n.started)))}</div>
+    <div class="help">${esc(n.device || "")}${n.ip ? " · " + ipHtml(n.ip) : ""} · ${esc(fmtLen(Math.max(1, Date.now() / 1000 - n.started)))}</div>
     ${pct != null ? `<div class="np-bar"><i style="width:${pct.toFixed(1)}%"></i></div>` : ""}</div>
     <button class="iconbtn np-stop" title="Stop this stream" aria-label="Stop ${esc(n.username)}'s stream" data-npstop="${n.user_id}:${it.id}">&#9632;</button></div>`;
 }
@@ -4501,7 +4513,23 @@ async function viewSettings(tab) {
     ["transcoding", "Transcoding", 1], ["users", "Users", 1], ["downloads", "Downloads", 1], ["sharing", "Sharing", 1], ["email", "Email", 1], ["account", "My account", 0], ["system", "System", 1]];
   const tabs = ALL_TABS.filter(t => ME.is_admin || !t[2]).map(t => [t[0], t[1]]);
   if (!tabs.some(t => t[0] === tab)) tab = tabs[0][0];
-  let html = `<h2>Settings</h2><div class="tabs set-tabs" role="tablist" aria-label="Settings sections">${tabs.map(([k, n]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-href="#/settings/${k}">${n}</button>`).join("")}</div>`;
+  // 2.12.8: an icon to the left of each Settings tab (same stroke style as the sidebar / phone tab bar)
+  const SET_TAB_ICO = {
+    libraries: `<path d="M5 4v16M10 4v16M15 4.5l4.5 15"/>`,
+    scans: `<path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/>`,
+    activity: `<path d="M2.5 12.5h4l2.2-6 3.6 11.5 2.6-7.5 1.6 2h5"/>`,
+    sounds: `<path d="M4 9.5v5h3.5l4.5 3.5v-12L7.5 9.5H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.5a7.8 7.8 0 0 1 0 11"/>`,
+    metadata: `<path d="M3.5 11V4.5a1 1 0 0 1 1-1H11l9.5 9.5a1 1 0 0 1 0 1.4l-6.1 6.1a1 1 0 0 1-1.4 0L3.5 11z"/><circle cx="8" cy="8" r="1.5"/>`,
+    transcoding: `<rect x="7" y="7" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="4" height="4" rx=".5"/><path d="M10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5"/>`,
+    users: `<circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.7-3.4 3.1-5.2 6-5.2s5.3 1.8 6 5.2"/><path d="M15.5 5.5a3.2 3.2 0 0 1 0 6"/><path d="M17.5 14.6c1.9.7 3.1 2.4 3.5 4.9"/>`,
+    downloads: `<path d="M12 4v10.5M7.5 10l4.5 4.5 4.5-4.5M5 17v2h14v-2"/>`,
+    sharing: `<circle cx="17.5" cy="5.5" r="2.5"/><circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/><path d="M8.7 10.8l6.6-4M8.7 13.2l6.6 4"/>`,
+    email: `<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/>`,
+    account: `<circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>`,
+    system: `<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>`,
+  };
+  const setTabIco = (k) => SET_TAB_ICO[k] ? `<svg class="set-tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${SET_TAB_ICO[k]}</svg>` : "";
+  let html = `<h2>Settings</h2><div class="tabs set-tabs" role="tablist" aria-label="Settings sections">${tabs.map(([k, n]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-href="#/settings/${k}">${setTabIco(k)}<span class="set-tab-l">${n}</span></button>`).join("")}</div>`;
   const v = $("#view");
   if (tab === "libraries") {
     await refreshLibs();

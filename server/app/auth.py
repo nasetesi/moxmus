@@ -187,8 +187,9 @@ def invalidate_cache():
 
 
 def _load(th):
+    # 2.12.9: include the per-user auto-skip prefs, so /api/me reports what PUT /api/me/prefs saved
     u = db.row(
-        "SELECT u.id, u.username, u.is_admin, u.must_change_pw, u.role, u.all_libraries, u.email, u.disabled_at, "
+        "SELECT u.id, u.username, u.is_admin, u.must_change_pw, u.role, u.all_libraries, u.email, u.disabled_at, u.auto_skip_intro, u.auto_skip_credits, "
         "s.last_seen, s.ip s_ip, s.device s_dev FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?",
         (th, int(time.time())))
     if not u or u.get("disabled_at"):

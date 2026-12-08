@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -36,6 +37,11 @@ BANDS = (80, 160, 320, 640, 1280, 2000, 2600)  # Hz edges after 0
 MAX_HAM = 1
 RETRY_S = 6 * 3600
 MAX_ATTEMPTS = 6
+# 2.13.0: how long marker detection works in one turn (preload alternates it with trickplay),
+# how far back "recently played" reaches, and how many "someone opened this" requests are kept.
+SLICE_S = 60
+RECENT_DAYS = 7
+WANT_MAX = 200
 
 INTRO_RE = re.compile(
     r"\b(intro|opening(?:\s+(?:credits?|sequence|titles?|theme))?|title\s+sequence|main\s+title|theme\s+song)\b",
@@ -72,6 +78,40 @@ def public_markers(item_id):
             "credits_start": _n(row.get("credits_start")),
             "status": row["status"],
             "method": row.get("method") or ""}
+
+
+_want_lock = threading.Lock()
+_wanted = []          # item ids a player or item page asked for, oldest first
+_turn = [0]
+
+
+def want(item_id):
+    """2.13.0: a player or item page asked for this item's markers and it has none yet. The idle job
+    looks at these first (after the current viewer is done; it never runs during playback)."""
+    try:
+        item_id = int(item_id)
+    except Exception:
+        return
+    if item_id <= 0:
+        return
+    with _want_lock:
+        if item_id in _wanted:
+            _wanted.remove(item_id)
+        _wanted.append(item_id)
+        del _wanted[:-WANT_MAX]
+
+
+def has_wanted():
+    with _want_lock:
+        return bool(_wanted)
+
+
+def markers_for_player(item_id):
+    """public_markers() plus a request for detection when the item has no markers yet."""
+    m = public_markers(item_id)
+    if m.get("status") in ("pending", "retry"):
+        want(item_id)
+    return m
 
 
 # ---------------------------------------------------------------------------
@@ -495,18 +535,25 @@ def parse_black_silence(text, duration, window_start):
     return start
 
 
-def detect_credits_black(path, duration, timeout=120):
+def detect_credits_black(path, duration, timeout=120, fast=False):
+    """fast=True (2.13.0, movies): decode only key frames, two threads, lowest CPU priority. A 4K HEVC
+    film would otherwise be decoded in full for 8 minutes. Black stretches are seen to within one
+    key-frame interval, which is plenty for a credits start; a miss just means no credits marker."""
     from . import preload
     dur = float(duration or 0)
     if dur < 60:
         return None
     win = min(CREDITS_WINDOW_S, max(60, dur * 0.3))
     start = max(0, dur - win)
-    cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "info",
-           "-ss", "%.3f" % start, "-t", "%.3f" % (win + 1), "-i", path,
-           "-vf", "blackdetect=d=2:pic_th=0.95:pix_th=0.12",
-           "-af", "silencedetect=noise=-35dB:d=2",
-           "-f", "null", "-"]
+    cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "info"]
+    if fast:
+        cmd += ["-threads", "2", "-skip_frame", "nokey"]
+    cmd += ["-ss", "%.3f" % start, "-t", "%.3f" % (win + 1), "-i", path,
+            "-vf", "blackdetect=d=2:pic_th=0.95:pix_th=0.12",
+            "-af", "silencedetect=noise=-35dB:d=2",
+            "-f", "null", "-"]
+    if fast and shutil.which("nice"):
+        cmd = ["nice", "-n", "15"] + cmd
     try:
         rc, out, err = preload.run_cmd(cmd, timeout, kind="intro")
     except subprocess.TimeoutExpired:
@@ -583,14 +630,27 @@ def _season_episodes(library_id, show, season):
     )
 
 
+def _row_needs(r):
+    """r is a joined row: item fields plus status / c_mtime / checked_at from intro_cache."""
+    return _needs_work({"status": r.get("status"), "mtime": r.get("c_mtime"), "checked_at": r.get("checked_at")},
+                       {"mtime": r.get("mtime")})
+
+
+_NEED_SQL = ("(ic.status IS NULL OR ic.status='pending' OR (ic.status='retry' AND ic.checked_at<=?) "
+             "OR (ic.mtime IS NOT NULL AND i.mtime IS NOT NULL AND ic.mtime!=i.mtime))")
+_ITEM_COLS = ("i.id, i.path, i.mtime, i.duration, i.kind, i.show, i.season, i.episode, i.library_id, i.title, "
+              "ic.status, ic.mtime AS c_mtime, ic.checked_at, ic.attempts")
+
+
 def _pick_season():
-    """A season with 2+ episodes that still needs markers."""
+    """A season with 2+ episodes that still needs markers (largest first; no cap, so a big backlog
+    cannot hide the seasons after the first 80)."""
     seasons = db.rows(
         "SELECT i.library_id, i.show, i.season, COUNT(*) AS n "
         "FROM items i WHERE i.kind='episode' AND i.media_type='video' "
         "AND i.show IS NOT NULL AND i.show!='' AND i.season IS NOT NULL "
         "GROUP BY i.library_id, i.show, i.season HAVING n>=2 "
-        "ORDER BY n DESC LIMIT 80"
+        "ORDER BY n DESC LIMIT 2000"
     )
     for s in seasons or []:
         eps = _season_episodes(s["library_id"], s["show"], s["season"])
@@ -607,19 +667,60 @@ def _pick_season():
 
 
 def _pick_standalone():
-    """A movie or a lone episode that still needs chapters / credits."""
+    """A movie (first) or a lone episode that still needs chapters / credits."""
     rows = db.rows(
-        "SELECT i.id, i.path, i.mtime, i.duration, i.kind, i.show, i.season, i.episode, "
-        "i.library_id, i.title, ic.status, ic.mtime AS c_mtime, ic.checked_at, ic.attempts "
-        "FROM items i LEFT JOIN intro_cache ic ON ic.item_id=i.id "
-        "WHERE i.media_type='video' AND i.kind IN ('movie','episode','video') "
-        "AND (ic.status IS NULL OR ic.status='pending' OR ic.status='retry' "
-        "     OR (ic.mtime IS NOT NULL AND i.mtime IS NOT NULL AND ic.mtime!=i.mtime)) "
-        "ORDER BY CASE i.kind WHEN 'movie' THEN 0 ELSE 1 END, i.id LIMIT 40"
+        "SELECT " + _ITEM_COLS + " FROM items i LEFT JOIN intro_cache ic ON ic.item_id=i.id "
+        "WHERE i.media_type='video' AND i.kind IN ('movie','episode','video') AND " + _NEED_SQL + " "
+        "ORDER BY CASE i.kind WHEN 'movie' THEN 0 ELSE 1 END, i.id LIMIT 40",
+        (int(time.time()) - RETRY_S,),
     )
     for r in rows or []:
-        if _needs_work(r, r):
+        if _row_needs(r):
             return r
+    return None
+
+
+def _as_pick(r):
+    """An episode of a season with 2+ episodes is analysed with its season (better intros); anything else alone."""
+    if r.get("kind") == "episode" and r.get("show") and r.get("season") is not None:
+        eps = _season_episodes(r["library_id"], r["show"], r["season"])
+        if len(eps) >= 2:
+            return ("season", eps)
+    return ("one", r)
+
+
+def _pick_recent():
+    """2.13.0: titles somebody asked for (player / item page) or played in the last RECENT_DAYS days,
+    most recent first, that still have no markers."""
+    now = int(time.time())
+    retry_before = now - RETRY_S
+    with _want_lock:
+        wanted = list(reversed(_wanted))
+    for iid in wanted:
+        r = db.row("SELECT " + _ITEM_COLS + " FROM items i LEFT JOIN intro_cache ic ON ic.item_id=i.id "
+                   "WHERE i.id=? AND i.media_type='video' AND i.kind IN ('movie','episode','video') AND " + _NEED_SQL,
+                   (iid, retry_before))
+        if r and _row_needs(r):
+            return _as_pick(r)
+        with _want_lock:           # done, or not something we analyse: stop asking
+            if iid in _wanted:
+                _wanted.remove(iid)
+    cutoff = now - RECENT_DAYS * 86400
+    rows = db.rows(
+        "SELECT " + _ITEM_COLS + " FROM items i "
+        "JOIN (SELECT item_id, MAX(t) AS t FROM ("
+        "  SELECT item_id, updated_at AS t FROM progress WHERE updated_at>=? "
+        "  UNION ALL SELECT item_id, ts AS t FROM activity "
+        "   WHERE kind IN ('play_start','play_stop') AND item_id IS NOT NULL AND ts>=?"
+        ") GROUP BY item_id) rp ON rp.item_id=i.id "
+        "LEFT JOIN intro_cache ic ON ic.item_id=i.id "
+        "WHERE i.media_type='video' AND i.kind IN ('movie','episode','video') AND " + _NEED_SQL + " "
+        "ORDER BY rp.t DESC LIMIT 20",
+        (cutoff, cutoff, retry_before),
+    )
+    for r in rows or []:
+        if _row_needs(r):
+            return _as_pick(r)
     return None
 
 
@@ -774,7 +875,8 @@ def _analyze_one(it):
     blk = None
     if ch_c is None:
         try:
-            blk = detect_credits_black(it["path"], it.get("duration") or 0)
+            blk = detect_credits_black(it["path"], it.get("duration") or 0,
+                                       fast=(it.get("kind") != "episode"))
         except Exception:
             log.exception("intro blackdetect %s", it["id"])
     if _busy():
@@ -786,23 +888,56 @@ def _analyze_one(it):
     return True
 
 
-def _do_one():
-    """One unit of idle work. Returns True if something ran."""
-    if _busy():
-        return False
-    eps = _pick_season()
-    if eps:
+def _run_pick(pick):
+    kind, obj = pick
+    if kind == "season":
         try:
-            return _analyze_season(eps)
+            return _analyze_season(obj)
         except Exception:
             log.exception("intro season")
             return False
-    it = _pick_standalone()
-    if not it:
-        return False
     try:
-        return _analyze_one(it)
+        return _analyze_one(obj)
     except Exception:
-        log.exception("intro one %s", it.get("id"))
-        _touch_retry(it)
+        log.exception("intro one %s", obj.get("id"))
+        _touch_retry(obj)
         return False
+
+
+def _do_one():
+    """One unit of idle work. Returns True if something ran.
+
+    2.13.0 order: titles somebody asked for or played lately first; then movies and TV seasons
+    take turns, so a long list of seasons cannot keep every movie waiting (and the other way round)."""
+    if _busy():
+        return False
+    pick = _pick_recent()
+    if pick:
+        return _run_pick(pick)
+    _turn[0] += 1
+    movies_first = _turn[0] % 2 == 1
+    for want_movies in ((True, False) if movies_first else (False, True)):
+        if want_movies:
+            it = _pick_standalone()
+            if it:
+                return _run_pick(("one", it))
+        else:
+            eps = _pick_season()
+            if eps:
+                return _run_pick(("season", eps))
+    return False
+
+
+def run_slice(max_s=None, pause=0.6):
+    """2.13.0: keep doing idle marker work for up to max_s seconds (default SLICE_S). preload gives this a
+    turn between trickplay builds, so markers make steady progress while trickplay has a backlog.
+    Stops at once when a viewer starts or there is nothing left."""
+    limit = SLICE_S if max_s is None else max_s
+    t0 = time.time()
+    did = False
+    while time.time() - t0 < limit:
+        if not _do_one():
+            break
+        did = True
+        time.sleep(pause)
+    return did

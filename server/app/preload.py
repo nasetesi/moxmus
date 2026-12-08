@@ -303,37 +303,40 @@ def _tick():
         time.sleep(NAS_PAUSE_S)
         return
     if cache_gb() <= 0:
-        try:
-            from . import trickplay
-            if trickplay._do_one():
-                time.sleep(NAS_PAUSE_S)
-                return
-        except Exception:
-            log.exception("trickplay tick")
-        try:
-            from . import skipintro
-            if skipintro._do_one():
-                time.sleep(NAS_PAUSE_S)
-        except Exception:
-            log.exception("intro tick")
+        _idle_media_work()
         return
     if _do_one_prefetch():
         evict_lru()
         time.sleep(NAS_PAUSE_S)
         return
-    try:
-        from . import trickplay
-        if trickplay._do_one():
+    _idle_media_work()
+
+
+_idle_turn = [0]
+
+
+def _idle_media_work():
+    """2.13.0: trickplay sprites and Skip Intro / Credits markers take turns.
+
+    Until 2.12.9 trickplay always ran first and returned after one item (about two minutes each), so with
+    a trickplay backlog the marker job never got a pass and no movie was ever checked. Now the two
+    alternate: a marker turn lasts up to skipintro.SLICE_S seconds (it is mostly ffprobe and a short
+    ffmpeg per title), a trickplay turn is one item. A turn with nothing to do hands over to the other,
+    and a title somebody just opened or played gets the marker turn first."""
+    from . import skipintro, trickplay
+    _idle_turn[0] += 1
+    intro_first = skipintro.has_wanted() or _idle_turn[0] % 2 == 0
+    steps = ("intro", "trickplay") if intro_first else ("trickplay", "intro")
+    for step in steps:
+        try:
+            did = skipintro.run_slice() if step == "intro" else trickplay._do_one()
+        except Exception:
+            log.exception("%s tick", "intro" if step == "intro" else "trickplay")
+            did = False
+        if did:
             time.sleep(NAS_PAUSE_S)
-            return
-    except Exception:
-        log.exception("trickplay tick")
-    try:
-        from . import skipintro
-        if skipintro._do_one():
-            time.sleep(NAS_PAUSE_S)
-    except Exception:
-        log.exception("intro tick")
+            return True
+    return False
 
 
 def _drain_urgent_subs():

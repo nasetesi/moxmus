@@ -3154,7 +3154,7 @@ def item_detail(item_id: int, request: Request, disp: int = 0, dec: int = 0, noc
     out["next"] = nxt
     try:
         from . import skipintro
-        out["markers"] = skipintro.public_markers(item_id)
+        out["markers"] = skipintro.markers_for_player(item_id)
     except Exception:
         out["markers"] = {"intro_start": None, "intro_end": None, "credits_start": None, "status": "pending"}
     lib = db.row("SELECT id, name, kind FROM libraries WHERE id=?", (it["library_id"],))
@@ -3908,7 +3908,7 @@ def _mask(key):
 def item_markers(item_id: int, u=Depends(auth.require_user)):
     _get_item(item_id)
     from . import skipintro
-    return skipintro.public_markers(item_id)
+    return skipintro.markers_for_player(item_id)
 
 
 @app.get("/api/items/{item_id}/trickplay")

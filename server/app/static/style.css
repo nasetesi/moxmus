@@ -95,6 +95,21 @@ h3{font-size:16px;margin:24px 0 10px}
 .tabs{display:flex;gap:6px;margin:20px 0 10px;flex-wrap:wrap}
 .tabs button{background:var(--panel2);border:1px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer}
 .tabs button.on{background:var(--acc-fill);color:var(--on-acc);border-color:var(--acc-fill)}
+/* 2.12.8: Settings tabs are plain text + icon: no pill border or fill. Unselected = muted gray with a subtle hover;
+   selected = theme purple icon and text with a short purple underline. Scoped to .set-tabs, so library / season tabs keep their pills.
+   TV focus rings (html.tv-mode ...) are unchanged. */
+.set-tabs{gap:2px 0}
+.set-tabs button{display:inline-flex;align-items:center;gap:5px;background:none;border:0;border-radius:8px 8px 0 0;padding:8px 7px 10px;color:var(--muted);position:relative;transition:color .12s,background .12s}
+.set-tabs button:hover{color:var(--text);background:rgba(255,255,255,.04)}
+.set-tabs button.on,.set-tabs button.on:hover{background:none;color:var(--acc-text)}
+.set-tabs button.on::after{content:"";position:absolute;left:10px;right:10px;bottom:2px;height:2px;border-radius:2px;background:var(--acc)}
+.set-tabs button:focus-visible{outline:2px solid var(--acc-text);outline-offset:-2px}
+.set-tab-ic{width:16px;height:16px;flex:none}
+/* TV WebView: the TV layout gives tabs 20px text and 22px side padding with a 12px gap, so the 12 tabs with icons
+   would push My account onto the second line. Tighter side padding and gap fit all 12 on one line at 1920 (!important:
+   tv-plex.css loads after this file and sets the TV tab padding and gap). */
+html.tv-mode.tv-plex.tv-plex-off .set-tabs,html.tv-mode .set-tabs{gap:12px 4px!important}
+html.tv-mode.tv-plex.tv-plex-off .set-tabs button,html.tv-mode .set-tabs button{padding-left:12px!important;padding-right:12px!important}
 .list{border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .li{display:flex;align-items:center;gap:14px;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
 .li:last-child{border-bottom:0}
@@ -1482,12 +1497,17 @@ details.inv-old{margin-top:14px}
 .gm-paste{margin-top:12px;padding:12px 14px;border:1px dashed var(--glass-border);border-radius:10px;font-size:13px}
 .gm-paste ol{margin:8px 0;padding-left:20px}
 .gm-paste-in{display:flex;gap:8px;margin-top:8px}
-.np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
-.np-card{position:relative;display:flex;gap:12px;padding:12px;border-radius:14px;background:var(--glass-bg);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow)}
+/* 2.12.8: cards are at least 320px wide on desktop (the mode line "Transcode · 1080p · buffered ahead" fits on one
+   line) and never wider than the row, so a long address cannot push a card past the panel. */
+.np-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px}
+.np-card{position:relative;display:flex;gap:12px;padding:12px;border-radius:14px;background:var(--glass-bg);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);min-width:0;overflow:hidden}
 .np-art{width:64px;height:96px;flex:none;border-radius:8px;background:#222 center/cover no-repeat}
 .np-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .np-title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:26px}
 .np-user{font-size:13px;color:var(--acc2)}
+.np-txt .help,.act-main .help,.act-main>div,.dev-txt .help,.dev-txt b{overflow-wrap:anywhere}
+.np-user{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:26px}
+.ip-addr{overflow-wrap:anywhere}
 .np-bar{height:4px;border-radius:4px;background:rgba(255,255,255,.08);margin-top:auto;overflow:hidden}
 .np-bar i{display:block;height:100%;background:var(--acc)}
 .np-stop{position:absolute;top:8px;right:8px;font-size:13px;color:var(--muted)}

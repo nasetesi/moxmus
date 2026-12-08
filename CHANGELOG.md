@@ -1,5 +1,23 @@
 # Changelog
 
+## Server 2.13.0 -- 2026-12-07
+Skip Intro / Skip Credits markers now reach movies. Marker detection used to lose its turn to thumbnail
+building and always did TV seasons first, so no movie had a marker and no Skip button appeared. Now the two
+take turns, recently played and opened titles go first, and movies get a fair share. Movies use chapters for
+the intro; credits come from chapters or the black frames at the end. Details in `server/CHANGELOG.md`.
+
+## Server 2.12.9 -- 2026-12-07
+The Auto-skip intros and Auto-skip credits switches now stay on. They were saved, but the server always
+reported them as off, so the Account screen flipped back and the players never skipped. No app update
+needed. Details in `server/CHANGELOG.md`.
+
+## Server 2.12.8 -- 2026-12-07
+Long IPv6 addresses no longer run past the edge of the Now playing card on Settings > Activity. A long IPv6
+address is shortened to its first 4 groups plus "…", with the full address on hover; the Activity list and
+Signed-in devices do the same. Cards are at least 320px wide on desktop and never wider than the row. The Settings tabs now have an icon to the left of each label,
+no pill border or fill, and the selected tab's icon and text turn purple with a short underline. ACME
+DNS-01 moves to 2.12.9. Details in `server/CHANGELOG.md`.
+
 ## Server 2.12.7 -- 2026-12-07
 A viewer who does not have "All libraries" can still see a shared library they were granted. The request guard used to keep only local library ids, so shared titles (negative ids) were stripped out of the grid and Home: the header could say "2044 items" over an empty "No videos found" page. Access for shared libraries is still decided in Sharing. ACME DNS-01 moves to 2.12.8. Details in `server/CHANGELOG.md`.
 

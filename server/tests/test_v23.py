@@ -145,7 +145,7 @@ cs = skipintro.parse_black_silence(logtxt, 3600, 3000)
 check(cs is not None and abs(cs - 3480) < 2, "blackdetect in a seek window maps to file time (got %s)" % cs)
 check("yield" in sip.lower() and "preload.busy()" in sip or "def _busy" in sip, "intro work yields to playback")
 check("fpcalc" in sip and "extract_pcm" in sip, "fpcalc is optional; ffmpeg PCM is the fallback")
-check("skipintro._do_one" in pre, "idle tick runs intro detection")
+check("skipintro.run_slice" in pre, "idle tick runs intro detection")   # 2.13.0: a time slice, was skipintro._do_one
 
 print("image subtitles + burn-in")
 subs = json.dumps([
