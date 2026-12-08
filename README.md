@@ -287,7 +287,7 @@ your network during setup (`_movinite._tcp`); you can still type the address.
 
 Version **2.5.0** (current) adds **Forgot password** (type the 8-letter code from the email, or one an admin gives you) and a native screen to choose your own password after signing in with a temporary one, with *Sign out my other devices*; it needs server 2.7.0 for that. Version **2.4.10** lets an offline download wait for playback to finish (server 2.6.10). Version **2.4.6** through **2.4.9** simplify the Android TV app to Home, Search, Libraries and Settings. Settings shows the signed-in user, the server, and the app version, with Change server and Sign out kept on screen. Libraries is a two-column grid that works with the remote; the slide-out menu is off. The phone UI and the native ExoPlayer are unchanged from 2.4.4.
 
-To install it, download `moxmus-android-v2.10.7.apk` from [moxmus.com/releases](https://moxmus.com/releases/) or [Releases](../../releases) onto your phone or TV, then open it
+To install it, download `moxmus-android-v2.10.8.apk` from [moxmus.com/releases](https://moxmus.com/releases/) or [Releases](../../releases) onto your phone or TV, then open it
 from the **Files** app. Allow "Install unknown apps" when Android asks. A TV also needs the 2.0 app sideloaded for the
 home-screen banner. To build it yourself, see [android/README.md](android/README.md). This repository does not include
 pre-built APKs.
