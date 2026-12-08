@@ -128,7 +128,7 @@ public class PlayerActivity extends Activity {
     private boolean lanDropped;      // 2.9.10: the LAN address failed once; stay on the saved address
     private boolean triedDirect;
     private boolean autoSkipIntro, autoSkipCredits;
-    private boolean skippedIntro, shownUpNext, cancelledUpNext;
+    private boolean skippedIntro, shownUpNext, cancelledUpNext, skippedCredits;
     private int upNextLeft;
     private boolean chromeOn = true;
     private boolean seeking;
@@ -1037,9 +1037,9 @@ public class PlayerActivity extends Activity {
         boolean inIntro = !Double.isNaN(i0) && !Double.isNaN(i1) && pos >= i0 && pos < i1 - 0.4 && !skippedIntro;
         boolean inCredits = !Double.isNaN(c0) && pos >= c0;
         if (inIntro && autoSkipIntro && !skippedIntro) { skipIntro(); return; }
-        if (inCredits && autoSkipCredits && !shownUpNext) { skipCredits(); return; }
+        if (inCredits && autoSkipCredits && !shownUpNext && !skippedCredits) { skipCredits(); return; }
         btnIntro.setVisibility(inIntro ? View.VISIBLE : View.GONE);
-        btnCredits.setVisibility(inCredits && itemHasNext() ? View.VISIBLE : View.GONE);
+        btnCredits.setVisibility(inCredits && !skippedCredits ? View.VISIBLE : View.GONE);   // 2.10.8: also on a last item or a film
         if (inIntro && btnIntro.getVisibility() == View.VISIBLE && !menuOpen() && !btnIntro.isFocused())
             btnIntro.requestFocus();
         if (!cancelledUpNext && itemHasNext() && dur > 0 && pos >= Math.max(dur - 15, Double.isNaN(c0) ? dur - 15 : c0))
@@ -1053,9 +1053,15 @@ public class PlayerActivity extends Activity {
         if (player != null && i1 > 0) seekToTitle((long) (i1 * 1000));
     }
 
+    /** 2.10.8: with a next item show Up Next; without one go to the end of the title (as the web player does). */
     private void skipCredits() {
         btnCredits.setVisibility(View.GONE);
-        showUpNext(true);
+        long dur = titleDurMs();
+        int act = SkipControls.creditsAction(itemHasNext(), dur);
+        if (act == SkipControls.CREDITS_UP_NEXT) { showUpNext(true); return; }
+        skippedCredits = true;
+        if (act == SkipControls.CREDITS_FINISH || player == null) { finish(); return; }
+        seekToTitle(SkipControls.endSeekMs(dur));
     }
 
     private boolean itemHasNext() {
@@ -1096,7 +1102,7 @@ public class PlayerActivity extends Activity {
         if (n == null) { finish(); return; }
         saveProgress(true);
         itemId = n.optLong("id");
-        startAt = 0; audioIdx = 0; subKey = ""; skippedIntro = false; shownUpNext = false; cancelledUpNext = false;
+        startAt = 0; audioIdx = 0; subKey = ""; skippedIntro = false; shownUpNext = false; cancelledUpNext = false; skippedCredits = false;
         upNext.setVisibility(View.GONE);
         setWait(true, "Starting next episode…");
         IO.execute(this::loadAndPlay);

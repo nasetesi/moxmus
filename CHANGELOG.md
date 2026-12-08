@@ -1,5 +1,9 @@
 # Changelog
 
+## Android 2.10.8 -- 2026-12-07
+Skip Credits with no next item (a film or the last episode) now goes to the end of the title, like the web player,
+instead of doing nothing. The button also shows there, and auto-skip credits fires once. Phone and TV share the code.
+
 ## Server 2.13.0 -- 2026-12-07
 Skip Intro / Skip Credits markers now reach movies. Marker detection used to lose its turn to thumbnail
 building and always did TV seasons first, so no movie had a marker and no Skip button appeared. Now the two

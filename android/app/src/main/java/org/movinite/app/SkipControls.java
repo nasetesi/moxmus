@@ -12,7 +12,23 @@ final class SkipControls {
     /** Unique mark in {@code ic_skip_fwd}: Material forward tip points right. */
     static final String FORWARD_TIP = "L17,6";
 
+    /** 2.10.8: Skip Credits with no next item parks this far before the end, like the web player. */
+    static final long END_GAP_MS = 400L;
+    static final int CREDITS_UP_NEXT = 0, CREDITS_SEEK_END = 1, CREDITS_FINISH = 2;
+
     private SkipControls() {}
+
+    /**
+     * 2.10.8: what Skip Credits does. With a next item it shows Up Next. Without one it seeks to the end
+     * (the title then finishes by itself); when the length is unknown it finishes the player.
+     */
+    static int creditsAction(boolean hasNext, long durMs) {
+        if (hasNext) return CREDITS_UP_NEXT;
+        return durMs > END_GAP_MS ? CREDITS_SEEK_END : CREDITS_FINISH;
+    }
+
+    /** Where Skip Credits seeks to when there is no next item. */
+    static long endSeekMs(long durMs) { return Math.max(0L, durMs - END_GAP_MS); }
 
     static long seekMs(boolean left) { return left ? LEFT_MS : RIGHT_MS; }
 

@@ -48,7 +48,7 @@ public class CapsTest {
 
     @Test
     public void versionMatchesRelease() {
-        assertEquals("2.10.7", BuildConfigInfo.VERSION);
+        assertEquals("2.10.8", BuildConfigInfo.VERSION);
     }
 
     @Test
