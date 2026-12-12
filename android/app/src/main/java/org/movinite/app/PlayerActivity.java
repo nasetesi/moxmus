@@ -129,6 +129,9 @@ public class PlayerActivity extends Activity {
     private boolean triedDirect;
     private boolean autoSkipIntro, autoSkipCredits;
     private boolean skippedIntro, shownUpNext, cancelledUpNext, skippedCredits;
+    /** 2.10.9: title time before / target of a seek that has not produced a picture yet; -1 when none. */
+    private long seekFromMs = -1, seekToMs = -1;
+    private boolean seekRetried;
     private int upNextLeft;
     private boolean chromeOn = true;
     private boolean seeking;
@@ -586,6 +589,7 @@ public class PlayerActivity extends Activity {
                 }
                 if (st == Player.STATE_READY) {
                     shareWaits = 0;   // 2.9.10: it played, so a later share stall gets its full set of retries
+                    seekFromMs = -1; seekToMs = -1; seekRetried = false;   // 2.10.9: the seek (if any) arrived
                     ackPlayOn(true, "");
                     setWait(false, null);
                     if (playStartedAt == 0) playStartedAt = System.currentTimeMillis();
@@ -710,6 +714,7 @@ public class PlayerActivity extends Activity {
         if (m != null) triedModes.add(m);
         ended = false;
         shownUpNext = false;
+        seekFromMs = -1; seekToMs = -1;
         long seekMs = (long) Math.max(0, at * 1000);
         setWait(true, label(m));
         if (modeLab != null) modeLab.setText(label(m));
@@ -872,6 +877,16 @@ public class PlayerActivity extends Activity {
             main.postDelayed(() -> { if (!isFinishing()) startStream(again, at); }, waitS * 1000L);
             return;
         }
+        // 2.10.9: the stream failed on a seek (MS-117: the server refused the init segment). Open a new
+        // stream once at the same quality rather than stepping down. It opens at the seek target, or at
+        // the place the viewer came from when the target is the very end of the title.
+        if (seekFromMs >= 0 && !seekRetried && mode != null) {
+            final double at = SeekRecovery.reopenAtS(seekFromMs, seekToMs, titleDurMs());
+            seekFromMs = -1; seekToMs = -1; seekRetried = true;
+            startAt = at;
+            startStream(mode, at);
+            return;
+        }
         // 2.9.10: a failure while using the LAN address goes back to the saved address once,
         // at the same quality, before any fallback.
         if (bad == null && api.onLan() && !lanDropped && mode != null) {
@@ -984,6 +999,8 @@ public class PlayerActivity extends Activity {
     private void seekToTitle(long ms) {
         if (player == null) return;
         if (clock.needsRestart(ms, clock.absMs(player.getBufferedPosition()))) { startAt = ms / 1000.0; startStream(mode, startAt); return; }
+        if (seekFromMs < 0) seekFromMs = clock.absMs(player.getCurrentPosition());
+        seekToMs = ms;
         player.seekTo(clock.toPlayerMs(ms));
     }
 
@@ -1053,15 +1070,26 @@ public class PlayerActivity extends Activity {
         if (player != null && i1 > 0) seekToTitle((long) (i1 * 1000));
     }
 
-    /** 2.10.8: with a next item show Up Next; without one go to the end of the title (as the web player does). */
+    /**
+     * 2.10.8: with a next item show Up Next; without one the title is over.
+     * 2.10.9: "over" no longer seeks to the end. That seek opened a new stream for the last 0.4 s, and
+     * when the server refused it the title was reopened at its last segment (MS-117).
+     */
     private void skipCredits() {
         btnCredits.setVisibility(View.GONE);
-        long dur = titleDurMs();
-        int act = SkipControls.creditsAction(itemHasNext(), dur);
+        int act = SkipControls.creditsAction(itemHasNext());
         if (act == SkipControls.CREDITS_UP_NEXT) { showUpNext(true); return; }
         skippedCredits = true;
-        if (act == SkipControls.CREDITS_FINISH || player == null) { finish(); return; }
-        seekToTitle(SkipControls.endSeekMs(dur));
+        if (player == null) { finish(); return; }
+        endTitle();
+    }
+
+    /** 2.10.9: finish the title where it stands, exactly as when the stream reaches its end. */
+    private void endTitle() {
+        player.pause();
+        ended = true;
+        saveProgress(true);
+        showUpNext(true);
     }
 
     private boolean itemHasNext() {
