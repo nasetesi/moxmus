@@ -1,5 +1,11 @@
 # Changelog
 
+## Android 2.10.9 -- 2026-12-12
+Skip Credits on a film or the last episode now ends the title where it stands instead of seeking to the very end,
+which some servers refused and which could mark the title as watched from its last segment. If a stream fails
+while a seek is pending, the player opens one new stream at the same quality, at the seek target (or where you
+were, when the target is the very end of the title). Phone and TV share the code.
+
 ## Android 2.10.8 -- 2026-12-07
 Skip Credits with no next item (a film or the last episode) now goes to the end of the title, like the web player,
 instead of doing nothing. The button also shows there, and auto-skip credits fires once. Phone and TV share the code.
