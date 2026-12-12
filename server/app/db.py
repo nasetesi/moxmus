@@ -617,6 +617,15 @@ def migrate():
             c.execute("INSERT OR IGNORE INTO user_libraries(user_id, library_id) SELECT user_id, library_id FROM photo_access")
         except Exception:
             pass
+        # 2.13.1: credits markers found by black detection could sit on the text cards before the roll.
+        # Look at those titles again, once (they show no marker until the idle worker has redone them).
+        try:
+            if not c.execute("SELECT 1 FROM meta WHERE key='credits_recheck_2131'").fetchone():
+                c.execute("UPDATE intro_cache SET status='pending' WHERE credits_start IS NOT NULL "
+                          "AND method LIKE '%blackdetect%'")
+                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('credits_recheck_2131','1')")
+        except Exception:
+            pass
         c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
         c.commit()
     finally:

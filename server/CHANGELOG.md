@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.13.1 -- 2026-12-12
+**A seek near the end of a film no longer stops playback after a server restart, and Skip Credits no longer jumps over closing text cards.** Changes in `app/transcode.py`, `app/server.py`, `app/skipintro.py` and `app/db.py`; version 2.13.1. No schema change (one `meta` key). Tests in `tests/test_v2131.py`.
+
+A film stopped six minutes before its end. The server had been restarted mid-film; the player kept its playlist and carried on, and the server rebuilt the stream from a segment request. An hour later auto Skip Credits made the player seek, the player reloaded the stream's init file, and the server answered 500.
+
+- The init file of a running encode is served as long as the file exists. Before, once housekeeping had deleted the encode's first segment (40 segments behind the playhead), the init request went looking for that segment: on a short list it was refused (500), on a whole-film list the encode was restarted at its old start.
+- A whole-film playlist (`full=1`) now marks its segment and init URLs with `full=1`, and those routes set the flag on the session. A stream rebuilt after a restart from one of those requests keeps whole-film rules. Before, only the playlist request set it, so the rebuilt stream was treated as a short list.
+- Credits found by black detection: white text on black counts as black, so the marker sat at the cut to black even when still text cards (an epilogue) came before the credits. The first 150 seconds of the black stretch are now decoded in full (2 threads, `nice 15`) and the marker moves to where the picture starts to move for 10 seconds or more. If the picture moves from the start, or never moves in those 150 seconds, the marker stays where it was. Still cards that are credits are skipped later too; that only makes Skip Credits appear later.
+- Existing credits markers from black detection are checked again once after the update. Those titles show no Skip Credits until the idle job has redone them (recently played titles first).
+
 ## 2.13.0 -- 2026-12-07
 **Skip Intro / Skip Credits markers now reach movies.** Changes in `app/preload.py`, `app/skipintro.py` and `app/server.py`; version 2.13.0. No database change. Tests in `tests/test_v2130.py`.
 

@@ -535,6 +535,76 @@ def parse_black_silence(text, duration, window_start):
     return start
 
 
+ROLL_PROBE_S = 150            # 2.13.1: how much of a black ending is decoded in full to look for the roll
+ROLL_MIN_MOVE_S = 10          # moving picture for this long = the credits roll
+ROLL_JOIN_S = 3               # still stretches closer than this are one (fades between text cards)
+ROLL_LEAD_S = 5               # movement this soon after the black starts: the marker is already right
+
+
+def parse_freeze(text, probe_len):
+    """[(start, end)] of still-picture stretches from an ffmpeg freezedetect log, seconds from the probe start."""
+    out, cur = [], None
+    for line in (text or "").splitlines():
+        m = re.search(r"freeze_start:\s*([0-9.]+)", line)
+        if m:
+            cur = float(m.group(1))
+            continue
+        m = re.search(r"freeze_end:\s*([0-9.]+)", line)
+        if m and cur is not None:
+            out.append((cur, float(m.group(1))))
+            cur = None
+    if cur is not None:
+        out.append((cur, float(probe_len)))
+    return out
+
+
+def roll_offset(freezes, probe_len):
+    """Seconds from the start of a black ending to the first ROLL_MIN_MOVE_S of moving picture, or None.
+
+    None means "leave the marker where it is": the picture moves from the start (a roll straight after the
+    last scene), or it never moves inside the probe (still cards only, nothing to tell them apart by)."""
+    merged = []
+    for s, e in sorted(freezes or []):
+        if merged and s - merged[-1][1] < ROLL_JOIN_S:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    t = 0.0
+    for s, e in merged:
+        if s - t >= ROLL_MIN_MOVE_S:
+            break
+        t = max(t, e)
+    if probe_len - t < ROLL_MIN_MOVE_S or t < ROLL_LEAD_S:
+        return None
+    return t
+
+
+def credits_roll_start(path, start, duration, timeout=300):
+    """2.13.1: a black ending often opens with still text cards (an epilogue, "based on a true story")
+    before the credits roll, and blackdetect cannot tell white text on black from the roll. Decode the first
+    ROLL_PROBE_S of the black stretch in full (the key-frame pass sees one frame per ten seconds) and move
+    the marker to where the picture starts to move. Still cards that are credits are kept too; that only
+    makes Skip Credits appear later. Returns `start` unchanged when it cannot tell."""
+    from . import preload
+    dur = float(duration or 0)
+    probe = min(ROLL_PROBE_S, dur - start)
+    if probe < ROLL_MIN_MOVE_S + ROLL_LEAD_S:
+        return start
+    cmd = [config.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "info", "-threads", "2",
+           "-ss", "%.3f" % start, "-t", "%.3f" % probe, "-i", path, "-an", "-sn",
+           "-vf", "scale=320:-2,freezedetect=n=0.002:d=1.5", "-f", "null", "-"]
+    if shutil.which("nice"):
+        cmd = ["nice", "-n", "15"] + cmd
+    try:
+        rc, out, err = preload.run_cmd(cmd, timeout, kind="intro")
+    except subprocess.TimeoutExpired:
+        return start
+    if rc != 0:
+        return start
+    off = roll_offset(parse_freeze(((err or b"") + (out or b"")).decode("utf-8", "replace"), probe), probe)
+    return start if off is None else round(start + off, 3)
+
+
 def detect_credits_black(path, duration, timeout=120, fast=False):
     """fast=True (2.13.0, movies): decode only key frames, two threads, lowest CPU priority. A 4K HEVC
     film would otherwise be decoded in full for 8 minutes. Black stretches are seen to within one
@@ -559,7 +629,13 @@ def detect_credits_black(path, duration, timeout=120, fast=False):
     except subprocess.TimeoutExpired:
         return None
     text = ((err or b"") + (out or b"")).decode("utf-8", "replace")
-    return parse_black_silence(text, dur, start)
+    cs = parse_black_silence(text, dur, start)
+    if cs is not None:
+        try:
+            cs = credits_roll_start(path, cs, dur)
+        except Exception:
+            log.exception("credits roll probe %s", path)
+    return cs
 
 
 # ---------------------------------------------------------------------------

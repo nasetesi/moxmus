@@ -3543,7 +3543,7 @@ def _profile_ok(profile):
         raise HTTPException(409, "2K and 4K need hardware transcoding")
 
 
-def _player_query(audio, player, start=None, surr=0, burn=0, acopy=0, session=None):
+def _player_query(audio, player, start=None, surr=0, burn=0, acopy=0, session=None, full=0):
     q = "?audio=%d" % audio
     if player:
         q += "&player=%s" % transcode.normalize_player(player)
@@ -3555,6 +3555,10 @@ def _player_query(audio, player, start=None, surr=0, burn=0, acopy=0, session=No
         q += "&burn=%d" % int(burn)
     if int(acopy or 0):
         q += "&acopy=1"
+    if full:
+        # 2.13.1: the whole-film list marks its own segment and init URLs, so a session rebuilt from one of
+        # them (after a server restart the player keeps its list) still follows whole-film rules.
+        q += "&full=1"
     if session:
         from urllib.parse import quote
         q += "&ms_session=%s" % quote(str(session), safe="")
@@ -3658,7 +3662,7 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
         # fMP4 fragments with no init segment and never produced a picture.
         bounds = None
     sess = _embed_session(request)
-    init = ("init.mp4" + _player_query(audio, player, max(0, start), surr, burn, acopy, session=sess)) if need_init else None
+    init = ("init.mp4" + _player_query(audio, player, max(0, start), surr, burn, acopy, session=sess, full=full)) if need_init else None
     # 1.7.9: start ffmpeg as soon as the playlist is requested, so the first segment overlaps the player's next RTT
     play_start = max(0, start)
     # 2.8.4: HEVC remux clears `bounds` for the playlist layout, but kickoff still
@@ -3687,7 +3691,7 @@ def hls_playlist(item_id: int, profile: str, request: Request, audio: int = 0, s
     # `start`. Without it (the Android player, Roku) the list starts at the playhead, as since 2.6.9.
     if full:
         play_start = 0
-    return PlainTextResponse(transcode.playlist(it, _player_query(audio, player, surr=surr, burn=burn, acopy=acopy, session=sess), bounds, init, start=play_start), media_type="application/vnd.apple.mpegurl",
+    return PlainTextResponse(transcode.playlist(it, _player_query(audio, player, surr=surr, burn=burn, acopy=acopy, session=sess, full=full), bounds, init, start=play_start), media_type="application/vnd.apple.mpegurl",
                              headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
 
@@ -3718,12 +3722,14 @@ def _hls_session(item_id, profile, audio, u, player="", disp=0, dec=0, nocap=0, 
 @app.get("/api/items/{item_id}/hls/{profile}/init.mp4")
 def hls_init(item_id: int, profile: str, audio: int = 0, start: int = 0, player: str = "",
              disp: int = 0, dec: int = 0, nocap: int = 0, surr: int = 0, burn: int = 0,
-             acopy: int = 0, u=Depends(auth.require_user)):
+             acopy: int = 0, full: int = 0, u=Depends(auth.require_user)):
     """1.5.3: init segment of an HEVC (fMP4) stream (transcode or HEVC remux)."""
     it = _get_item(item_id)
     if transcode.split_profile(profile)[1] != "hevc" and not (profile == "remux" and transcode.remux_codec(it) == "hevc"):
         raise HTTPException(404)
     s = _hls_session(item_id, profile, audio, u, player, disp, dec, nocap, surr, burn, acopy)
+    if full:
+        s.full_list = True          # 2.13.1: see _player_query
     p = s.get_init(max(0, start))
     if not p:
         if getattr(s, "busy", False):
@@ -3732,7 +3738,7 @@ def hls_init(item_id: int, profile: str, audio: int = 0, start: int = 0, player:
     return Response(p.read_bytes(), media_type="video/mp4", headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"})
 
 
-def _hls_segment_response(item_id, profile, n, audio, u, player="", disp=0, dec=0, nocap=0, surr=0, burn=0, acopy=0):
+def _hls_segment_response(item_id, profile, n, audio, u, player="", disp=0, dec=0, nocap=0, surr=0, burn=0, acopy=0, full=0):
     """Shared body for MPEG-TS (.ts) and fMP4 (.m4s) segment routes.
 
     2.4.3: the .m4s wrapper used to call hls_segment() with an extra positional
@@ -3743,6 +3749,8 @@ def _hls_segment_response(item_id, profile, n, audio, u, player="", disp=0, dec=
     this helper, which takes acopy.
     """
     s = _hls_session(item_id, profile, audio, u, player, disp, dec, nocap, surr, burn, acopy)
+    if full:
+        s.full_list = True          # 2.13.1: see _player_query
     if n < 0 or n >= s.nseg:
         raise HTTPException(404)
     p = s.get_segment(n)
@@ -3763,18 +3771,18 @@ def _hls_segment_response(item_id, profile, n, audio, u, player="", disp=0, dec=
 @app.get("/api/items/{item_id}/hls/{profile}/seg{n}.m4s")
 def hls_segment_m4s(item_id: int, profile: str, n: int, audio: int = 0, player: str = "",
                     disp: int = 0, dec: int = 0, nocap: int = 0, surr: int = 0, burn: int = 0,
-                    acopy: int = 0, u=Depends(auth.require_user)):
+                    acopy: int = 0, full: int = 0, u=Depends(auth.require_user)):
     it = _get_item(item_id)
     if transcode.split_profile(profile)[1] != "hevc" and not (profile == "remux" and transcode.remux_codec(it) == "hevc"):
         raise HTTPException(404)
-    return _hls_segment_response(item_id, profile, n, audio, u, player, disp, dec, nocap, surr, burn, acopy)
+    return _hls_segment_response(item_id, profile, n, audio, u, player, disp, dec, nocap, surr, burn, acopy, full)
 
 
 @app.get("/api/items/{item_id}/hls/{profile}/seg{n}.ts")
 def hls_segment(item_id: int, profile: str, n: int, audio: int = 0, player: str = "",
                 disp: int = 0, dec: int = 0, nocap: int = 0, surr: int = 0, burn: int = 0,
-                acopy: int = 0, u=Depends(auth.require_user)):
-    return _hls_segment_response(item_id, profile, n, audio, u, player, disp, dec, nocap, surr, burn, acopy)
+                acopy: int = 0, full: int = 0, u=Depends(auth.require_user)):
+    return _hls_segment_response(item_id, profile, n, audio, u, player, disp, dec, nocap, surr, burn, acopy, full)
 
 
 @app.post("/api/items/{item_id}/stop")

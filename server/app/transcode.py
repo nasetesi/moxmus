@@ -1236,6 +1236,16 @@ class Session:
             done = [f for f in self.dir.glob("init*.mp4") if f.stem[4:].isdigit() and self._ready(int(f.stem[4:]))]
             if done:
                 return max(done, key=lambda f: f.stat().st_mtime)
+            # 2.13.1: a long-running encode has had its first segment deleted by housekeep(), but its init file
+            # is still there and fits every segment. Serve it. Going through get_segment(start_seg) instead
+            # failed the init reload of any seek outside the buffer (500), or restarted the encode at its old start.
+            cur = self.dir / ("init%d.mp4" % int(self.start_seg or 0))
+            try:
+                alive = self.proc is not None and self.proc.poll() is None
+                if alive and self._has_output() and cur.stat().st_size > 0:
+                    return cur
+            except OSError:
+                pass
             if not self.running() and not self.failed and not getattr(self, "destroyed", False):
                 self._handle_not_running(self._clamp_start(max(0, min(hint, self.nseg - 1))))
             first = self.start_seg
